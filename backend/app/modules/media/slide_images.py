@@ -3,10 +3,14 @@ import uuid
 from collections.abc import Awaitable, Callable
 from hashlib import sha256
 
+from pydantic import BaseModel, Field
+
+from app.core.config import get_settings
 from app.engine.content.content import ImageBlock, Slide
 from app.engine.layout.geometry import CANVAS_HEIGHT_PT, CANVAS_WIDTH_PT, Rect
 from app.engine.layout.slide_geometry import placed_by_block_id
 from app.engine.layout.theme import Theme
+from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
 from app.infrastructure.providers.images.base import ImageRequest
 from app.infrastructure.providers.images.errors import ImageFetchError
 from app.infrastructure.providers.images.pipeline import ImagePipeline
@@ -14,6 +18,31 @@ from app.infrastructure.providers.images.validate import ImageRejected, validate
 from app.infrastructure.storage.media import media_url, store_image
 
 logger = logging.getLogger(__name__)
+
+
+class _VisualScene(BaseModel):
+    scene: str = Field(min_length=10, max_length=600)
+
+
+async def _visualize_concept(subject: str, *, deck_title: str) -> str:
+    """Turn an abstract fallback title into a concrete scene before image generation."""
+    settings = get_settings()
+    client = StructuredChatClient(model=create_chat_model(settings), api_key=settings.llm_api_key)
+    result = await client.complete(
+        _VisualScene,
+        system=(
+            '你是配图策划，只返回 JSON：{"scene":"英文画面描述"}。'
+            "根据主题领域把抽象概念转为一个具体可见的场景或视觉隐喻。"
+            "用 30-60 个英文单词描述具体物体、动作和空间关系，保留主题领域的辨识元素。"
+            "不要翻译或复述标题和正文，不要把软件功能画成界面。"
+            "画面中不能有文字、字母、数字、图表标签、标志或可读屏幕，"
+            "也不要描述幻灯片、海报、按钮、卡片排版或纯装饰性的几何背景。"
+        ),
+        user=f"主题领域：{deck_title}\n需表达的概念：{subject}",
+        purpose="规划配图画面",
+        max_tokens=512,
+    )
+    return result.scene
 
 
 def _image_aspect(rect: Rect) -> float:
@@ -93,6 +122,13 @@ async def _resolve_one(
         aspect = _image_aspect(rect)
         # prompt 给生图、query 给图库：同一语义在两边的最佳措辞不同
         plan = block.image_plan
+        subject = plan.subject if plan else block.alt
+        # Older fallback plans concatenated the deck title, page title and body.
+        # Strip that known format so retrying an existing image also benefits.
+        if deck_title and subject.startswith(f"{deck_title}："):
+            subject = subject.removeprefix(f"{deck_title}：").split("；", 1)[0].strip()
+        if plan and not plan.require_real and subject == page_title:
+            subject = await _visualize_concept(subject, deck_title=deck_title)
         palette = (
             f"整套配图统一使用主题强调色 {theme.palette.accent}、"
             f"背景色 {theme.palette.background} 和辅助色 {theme.palette.accent_soft}，"
@@ -107,11 +143,15 @@ async def _resolve_one(
         )
         request = ImageRequest(
             prompt=(
-                f"画面主体：{plan.subject if plan else block.alt}。"
-                f"用于「{deck_title}」的「{page_title}」页面。{style}{palette}"
+                "只生成一幅独立的无字配图素材，用人物、实物、环境或几何造型表达主题。"
+                "不要生成幻灯片、海报、网页、应用截图或带标题、正文、按钮的版式。"
+                f"主题语义（仅供理解，不要写在画面上）：{subject}。"
+                "将主题转化为一个具体可见的场景或视觉隐喻，只突出一到两个相关主体，"
+                "画面完整，避免纯色底板、文字占位区和装饰性边框。"
+                f"{style}{palette}"
                 f"画幅宽高比约 {aspect:.2f}:1，主体完整清晰，四周保留约 15% 裁切余量。"
                 "背景简洁，突出一个与本页直接相关的场景，不拼贴无关元素。"
-                "画面中不要出现文字、水印、品牌标志或虚构的可读界面。"
+                "画面中不要出现文字、字母、数字、水印、品牌标志或虚构的可读界面。"
             ),
             query=block.alt,
             aspect_ratio=aspect,

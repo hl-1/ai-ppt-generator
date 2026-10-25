@@ -306,6 +306,52 @@ def test_evidence_alignment_accepts_actions_cards() -> None:
 # --- 导出前检查 ---
 
 
+@pytest.mark.parametrize("density", ["medium", "detailed"])
+def test_complete_flat_evidence_groups_do_not_require_bullets(density) -> None:
+    from app.engine.quality.quality import check_thin_content
+
+    records = [
+        "功能回归：六次无模型换歌、幂等、冷却及耗尽保留，算法路径已验证。",
+        "预算与画像：独立预算、跨日未知占用、证据及版本冲突有测试覆盖。",
+        "浏览器验收：覆盖桌面与手机宽度、深浅主题，反馈及空态已检查。",
+        "验证边界：模拟模型响应不证明长期质量提升，真实模型质量仍待评估。",
+    ]
+    slide = Slide(
+        id="flat-evidence",
+        layout_id="bullets",
+        layout_mode="flex",
+        blocks=[
+            TextBlock(id="title", slot_id="title", text="验收证据与边界"),
+            *[
+                TextBlock(id=f"record-{i}", slot_id="body", text=text)
+                for i, text in enumerate(records)
+            ],
+        ],
+    )
+    assert check_thin_content(slide, content_density=density) == []
+
+
+def test_short_labels_do_not_count_as_substantive_flat_evidence() -> None:
+    from app.engine.quality.quality import check_thin_content
+
+    slide = Slide(
+        id="thin-labels",
+        layout_id="bullets",
+        layout_mode="flex",
+        blocks=[
+            TextBlock(id="title", slot_id="title", text="验收记录"),
+            *[
+                TextBlock(id=f"label-{i}", slot_id="body", text=text)
+                for i, text in enumerate(["功能", "预算", "画像", "浏览器", "已通过"])
+            ],
+        ],
+    )
+    assert any(
+        issue.code == "thin_content"
+        for issue in check_thin_content(slide, content_density="detailed")
+    )
+
+
 def test_allow_export_blocks_on_error() -> None:
     from app.engine.quality.validation import StructureIssue
 

@@ -99,7 +99,7 @@ async def test_theme_api_after_outline_confirmed(client: AsyncClient) -> None:
                         "id": str(page_id),
                         "title": "页",
                         "objective": "目标",
-                        "key_points": ["要点"],
+                        "key_points": ["要点一", "要点二"],
                         "source_refs": [],
                         "layout_id": "bullets",
                     }
@@ -123,7 +123,8 @@ async def test_theme_api_after_outline_confirmed(client: AsyncClient) -> None:
                         "type": "text",
                         "text": "标题",
                         "locked": False,
-                    }
+                    },
+                    {"id": "b1", "slot_id": "body", "type": "bullets", "items": ["完整正文"]},
                 ],
                 issues=[],
                 revision=1,
@@ -155,7 +156,7 @@ async def test_theme_api_after_outline_confirmed(client: AsyncClient) -> None:
         headers=headers,
         json={"theme_id": "midnight"},
     )
-    assert switched.status_code == 200
+    assert switched.status_code == 200, switched.text
     assert switched.json()["theme_id"] == "midnight"
     assert switched.json()["theme_overrides"] == {}
 

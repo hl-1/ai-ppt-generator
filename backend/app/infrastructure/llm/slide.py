@@ -165,7 +165,7 @@ class DeepSeekSlideGenerator:
             "6. speaker_notes 用 2–3 句话给出讲稿提示。\n"
             "7. 不要生成来源说明块，不要在画布上写“来源：...”或 S1:1 这类引用编号。\n"
             "8. 简单的先后步骤、五步推进路径、阶段清单、输入-处理-输出必须使用 "
-            "cards、bullets 或 numbered steps，禁止用 diagram 充数；只有存在分流、判断、"
+            "cards、bullets 或 numbered steps；显式指定 flow 允许线性流程。其他页面只有分流、判断、"
             "并行、异常、审批、驳回、汇聚等关系时才使用 flow diagram。\n"
             f"本页布局为 {layout.id}（{layout.name}）：{layout.usage}"
         )
@@ -344,7 +344,7 @@ _FLEX_SYSTEM_PROMPT = (
     "8. 财务对比优先使用 financial_table、waterfall 或 combo_chart；"
     "这些高级块必须绑定来源中的真实数字，不能编造数据。"
     "简单顺序步骤、五步推进路径、阶段清单和输入-处理-输出使用 cards、bullets 或 "
-    "numbered steps，禁止为了凑视觉而使用 flow diagram；只有分流、判断、并行、异常、"
+    "numbered steps；显式指定 flow 允许线性流程。其他页面只有分流、判断、并行、异常、"
     "审批、驳回或汇聚关系才使用 flow diagram。"
     "不要在画布上写“来源：...”或 S1:1 这类引用编号；引用信息只放在 speaker_notes。"
 )
@@ -380,8 +380,8 @@ def _page_directives(payload: SlideGenerationInput) -> str:
     if payload.visual_hint:
         rules.append(
             f"本页必须包含且仅包含一个 image 块，alt 严格写成「{payload.visual_hint}」，"
-            "且不得设 bleed。图片是本页主视觉，图文并列时图片约占一半宽度；"
-            "正文只保留2–3条具体解读，不重复描述画面，较长说明放进 speaker_notes。"
+            "且不得设 bleed。图片作为辅助视觉，表格、参数、约束和关键结论须完整呈现在画布；"
+            "正文使用简洁完整的表达；speaker_notes 仅作补充，不能承接本页标题承诺的核心内容。"
         )
     if payload.skeleton_hint:
         rules.append(f"本页版式必须按此骨架组织：{payload.skeleton_hint}。")
@@ -397,10 +397,9 @@ def _page_directives(payload: SlideGenerationInput) -> str:
             "pie": "解释占比最高项、最低项和结构偏向，不要写成时间趋势。",
             "bar": "写最高项、最低项和差距，不要把分类比较写成时间趋势。",
             "column": "写分类项之间的高低差异，不要把分类比较写成时间趋势。",
-            "flow": "先检查原文逻辑复杂度。只有原文明确支持条件分支、并行汇合或循环回退，"
-            "且 nodes/edges 确实包含这些关系时才生成 flow diagram。"
-            "纯线性顺序、阶段清单和并列规则必须改用编号步骤或正文；"
-            "即使指定 flow 也不得生成线性流程图，不得为通过校验编造分支。保留完整文字。",
+            "flow": "必须输出可编辑 diagram 的 nodes/edges。原文有顺序时允许线性流程；"
+            "条件分支、并行汇合、异步任务和循环回退必须保留原文拓扑与条件标签。"
+            "并列规则不连成依赖，不得编造分支或把异步后台任务画成前台等待。",
             "timeline": "使用并列卡片网格表达阶段、时间和交付物；禁止纵向串联节点、连接轴和箭头。",
             "financial_table": "使用财务明细表表达同一指标在多个期间的对照，突出最新期间和重点行。",
             "waterfall": "使用起点、增减项和终点表达桥接变化；增减项必须来自 evidence。",
@@ -428,12 +427,16 @@ def _enterprise_writing_rules(payload: SlideGenerationInput) -> str:
         "图表页的解读说明变化与影响，不逐项重复读数；相关性不能表述为因果。"
         "事实、推断、建议、预测须明确区分。行动页缺负责人或日期时注明尚未确定。"
         "正文用短句，cards 不使用装饰性 emoji，图表图例保持可读。"
+        "卡片标题简短、解释放 desc；不得用省略号截断任何事实。"
+        "已确认或已配置的事项不能改写为待决策；模拟测试不能推导为运行时未启用。"
+        "区分历史方案、最终配置和后续局部修复，不合并不同迭代的测试数量或迁移结论。"
         "主标题块 id=title，主体图表 id=chart；"
         "图表只使用已支持的 line/column/bar/pie 类型；财务对照可使用 financial_table、"
         "waterfall 或 combo_chart；简单步骤、阶段清单和推进路径使用 cards、bullets 或 "
-        "numbered steps，不要生硬使用 diagram。只有分流、判断、并行、异常、审批、驳回、"
+        "numbered steps。显式指定 flow 时允许有依据的线性顺序；"
+        "其他页面只有分流、判断、并行、异常、审批、驳回、"
         "汇聚等关系才使用 flow diagram。"
-        "flow diagram 只连接有依据的分支、判断、并行或汇聚关系，不要把单一路径画成箭头流程；"
+        "flow diagram 只连接原文有依据的顺序、分支、判断、并行或汇聚关系；"
         "节点只保留短标题和短描述，不把解释段落塞进节点。"
         "来源 diagrams 是已确认的原始关系，必须保留节点、方向、条件标签与回路；"
         "判断节点 kind=decision，其余 kind=process。表格字段名、标识符和数据不得用省略号截断；"
@@ -447,7 +450,7 @@ def _enterprise_writing_rules(payload: SlideGenerationInput) -> str:
             "不能只改写标题、卡片名称或句式来制造表面差异。"
         )
     if payload.visual_type == "flow":
-        rules += "指定 flow 不能覆盖复杂度限制；线性内容必须输出编号步骤，禁止编造分支或回路。"
+        rules += "本页明确指定 flow，输出 diagram；原文顺序允许线性连接，关系仅来自原文。"
     return rules
 
 

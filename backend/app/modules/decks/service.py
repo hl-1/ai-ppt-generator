@@ -241,7 +241,7 @@ def deck_image_coverage(project: Project, slides: list[Slide]) -> ImageCoverage:
     }
     return summarize_images(
         [block for slide in slides if slide.status == "ready" for block in slide.blocks],
-        minimum=min(2, len(pages) or len(slides)),
+        minimum=min(2, len(planned | filled)),
         unfilled_plans=len(planned - filled),
     )
 

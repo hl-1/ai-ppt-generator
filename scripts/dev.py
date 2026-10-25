@@ -9,6 +9,7 @@ import signal
 import socket
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,6 +103,39 @@ def alive(pid):
 
 def read_state():
     return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
+
+
+@contextmanager
+def operation_lock():
+    """Keep concurrent launchers from overwriting or deleting each other's process state."""
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    with STATE.with_suffix(".lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            if lock.seek(0, os.SEEK_END) == 0:
+                lock.write(b"\0")
+                lock.flush()
+            lock.seek(0)
+        else:
+            import fcntl
+
+        try:
+            if os.name == "nt":
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError(
+                "Another start, stop, or restart is in progress. Wait for it to finish."
+            ) from None
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def process_identity(pid):
@@ -221,12 +255,12 @@ def main():
         initialize()
     elif args.action == "install":
         install()
-    elif args.action == "stop":
-        stop()
     else:
-        if args.action == "restart":
-            stop()
-        start()
+        with operation_lock():
+            if args.action in {"stop", "restart"}:
+                stop()
+            if args.action != "stop":
+                start()
 
 
 if __name__ == "__main__":

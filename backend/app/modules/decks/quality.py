@@ -14,7 +14,7 @@ from app.engine.quality.validation import StructureIssue
 from app.infrastructure.llm.base import OutlineSourceSection
 from app.infrastructure.storage.media import load_image, media_key_from_url
 from app.modules.decks.models import Slide
-from app.modules.decks.service import outline_pages, to_content_slide
+from app.modules.decks.service import deck_image_coverage, outline_pages, to_content_slide
 from app.modules.projects.models import Project
 
 
@@ -136,7 +136,7 @@ def build_quality_report(project: Project, slides: list[Slide]) -> ExportCheckRe
         slide_evidence=slide_evidence_map(project, slides),
         load_image=load_image,
         media_key_from_url=media_key_from_url,
-        minimum_images=min(2, len(deck.slides)),
+        minimum_images=deck_image_coverage(project, slides).minimum,
     )
     report.issues.extend(
         StructureIssue(

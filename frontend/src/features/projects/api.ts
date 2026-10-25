@@ -35,6 +35,7 @@ export function useUpdateProject(id: string) {
     onSuccess: (project) => {
       queryClient.setQueryData(detailKey(id), project)
       void queryClient.invalidateQueries({ queryKey: listKey })
+      void queryClient.invalidateQueries({ queryKey: deckKey(id) })
     },
   })
 }

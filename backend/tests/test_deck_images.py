@@ -70,6 +70,17 @@ def test_deck_planning_spreads_distinct_images_and_is_idempotent():
     assert all(item.image_plan is None for item in original)
 
 
+def test_fallback_image_concept_excludes_project_name_and_body_copy():
+    title = "执行摘要：推荐从批次生成转向画像驱动的候选池重排"
+    body = "换一批改为从候选池算法重排，无每日三次限制，每批固定 6 首。"
+    planned = plan_deck_images(
+        [page(1, title=title, key_points=[body, "保留原有歌曲记录"])],
+        deck_title="daily-music-discovery",
+    )
+    assert planned[0].image_plan.subject == title
+    assert body not in planned[0].image_plan.subject
+
+
 async def test_outline_workflow_fills_missing_image_plans_before_confirmation():
     workflow = build_outline_workflow(FakeOutlineGenerator([page(index) for index in range(10)]))
     draft = await run_outline_workflow(workflow, _input(page_count=10))
@@ -197,6 +208,45 @@ async def test_image_retry_recovers_and_shares_theme_and_crop_constraints():
     assert slide.blocks[0].image_asset_id == f"sha256:{sha256(MINIMAL_PNG).hexdigest()}"
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_existing_fallback_image_prompt_does_not_typeset_slide_copy(monkeypatch, legacy):
+    provider = SequenceProvider([asset()])
+    title = "执行摘要：推荐从批次生成转向画像驱动的候选池重排"
+    body = "换一批改为从候选池算法重排，无每日三次限制，每批固定 6 首。"
+    subject = f"daily-music-discovery：{title}；{body}" if legacy else title
+    scene = "A listener wearing headphones selects colorful vinyl records from a collection."
+    visualize = AsyncMock(return_value=scene)
+    monkeypatch.setattr("app.modules.media.slide_images._visualize_concept", visualize)
+    await resolve_slide_images(
+        ImagePipeline([provider]),
+        user_id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        deck_title="daily-music-discovery",
+        page_title=title,
+        slide=Slide(
+            id="slide",
+            layout_id="image-right",
+            blocks=[
+                ImageBlock(
+                    id="image",
+                    slot_id="image",
+                    alt=subject,
+                    source="placeholder",
+                    image_plan=ImagePlan(subject=subject, source="generated"),
+                )
+            ],
+        ),
+    )
+    prompt = provider.requests[0].prompt
+    visualize.assert_awaited_once_with(title, deck_title="daily-music-discovery")
+    assert scene in prompt
+    assert title not in prompt
+    assert "daily-music-discovery" not in prompt
+    assert body not in prompt
+    assert "独立的无字配图素材" in prompt
+    assert "不要生成幻灯片、海报、网页、应用截图" in prompt
+
+
 async def test_exhausted_retry_leaves_visible_failure():
     provider = SequenceProvider([None, ImageFetchError("图库暂时不可用")])
     slide = await resolve(provider, attempts=2)
@@ -269,6 +319,30 @@ def test_missing_planned_image_is_reported_even_without_a_block():
     coverage = deck_image_coverage(project, [slide])
     assert coverage.planned == coverage.missing == 1
     assert coverage.ready == 0
+
+
+def test_native_technical_deck_does_not_require_decorative_images():
+    outline_id = uuid.uuid4()
+    project = SimpleNamespace(
+        outline=SimpleNamespace(
+            pages=[
+                {
+                    **page().model_dump(),
+                    "id": str(outline_id),
+                    "evidence_kind": "table",
+                    "visual_type": "auto",
+                    "image_plan": None,
+                }
+            ]
+        )
+    )
+    slide = SimpleNamespace(
+        outline_page_id=outline_id,
+        status="ready",
+        blocks=[{"type": "table", "header": ["参数", "值"], "rows": [["上限", "300"]]}],
+    )
+    coverage = deck_image_coverage(project, [slide])
+    assert coverage.minimum == coverage.missing == 0
 
 
 def test_export_checks_loaded_bytes_for_duplicates_placeholders_and_minimum():

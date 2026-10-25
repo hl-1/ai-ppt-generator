@@ -6,12 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from app.engine.content.content import Slide
+from app.engine.content.content import Slide, TextBlock
 from app.engine.content.content_format import has_temporal_sequence, unnumber_heading
 from app.engine.content.content_pagination import split_generated_slide
 from app.engine.content.outline import OutlinePageDraft
 from app.engine.content.slide_draft import FlexSlideDraft
+from app.engine.layout.block_style import BlockStyle
 from app.engine.layout.enterprise_layout import compose_report_slide
+from app.engine.layout.flex_layout import FlexContainer, FlexLeaf
 from app.engine.layout.generated_layout import fit_generated_slide, normalize_generated_diagrams
 from app.engine.layout.theme import get_theme, load_themes
 from app.engine.quality.validation import validate_slide
@@ -95,6 +97,53 @@ def test_nested_card_fitting_does_not_accumulate_spacers_or_clip():
     twice = fit_generated_slide(once, theme)
     assert not [issue for issue in validate_slide(twice, theme=theme) if issue.severity == "error"]
     assert once.layout_tree.model_dump() == twice.layout_tree.model_dump()
+
+
+def test_compact_label_rows_are_not_flattened_into_overflowing_text():
+    blocks = [
+        TextBlock(id="title", slot_id="title", text="后台状态与恢复", style=BlockStyle(size_pt=28))
+    ]
+    rows = []
+    for index in range(6):
+        label, detail = f"label-{index}", f"detail-{index}"
+        blocks.extend(
+            [
+                TextBlock(
+                    id=label, slot_id="body", text=f"状态{index}", style=BlockStyle(size_pt=18)
+                ),
+                TextBlock(
+                    id=detail,
+                    slot_id="body",
+                    text="候选不足时创建补充任务并保留当前列表，校验合格后写回候选池。",
+                    style=BlockStyle(size_pt=17),
+                ),
+            ]
+        )
+        rows.append(
+            FlexContainer(
+                type="row",
+                id=f"row-{index}",
+                ratios=[18, 82],
+                children=[FlexLeaf(id=label, block_id=label), FlexLeaf(id=detail, block_id=detail)],
+            )
+        )
+    original = Slide(
+        id="state-groups",
+        layout_id="bullets",
+        layout_mode="flex",
+        blocks=blocks,
+        layout_tree=FlexContainer(
+            type="column",
+            id="root",
+            gap_pt=12,
+            children=[FlexLeaf(id="title-leaf", block_id="title", text_style="title"), *rows],
+        ),
+    )
+    theme = get_theme("financial-tech")
+    fitted = fit_generated_slide(original, theme)
+    assert not [issue for issue in validate_slide(fitted, theme=theme) if issue.severity == "error"]
+    assert len(split_generated_slide(original, theme)) == 1
+    assert sum(child.type == "row" for child in fitted.layout_tree.children) == 6
 
 
 def test_pagination_fails_at_page_limit_without_discarding_content():

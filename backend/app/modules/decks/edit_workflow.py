@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -109,21 +110,29 @@ def build_slide_edit_workflow(generator: SlideEditGenerator):
             if not isinstance(block, DiagramBlock) or block.diagram_type not in {"flow", "cycle"}:
                 continue
             original = originals.get(block.id)
-            if (
+            same_topology = (
                 isinstance(original, DiagramBlock)
-                and original.diagram_type == "flow"
-                and original.nodes == block.nodes
-                and original.edges == block.edges
+                and original.diagram_type == block.diagram_type
+                and {node.id for node in original.nodes} == {node.id for node in block.nodes}
+                and {(edge.source, edge.target) for edge in original.edges}
+                == {(edge.source, edge.target) for edge in block.edges}
+            )
+            requested = bool(
+                re.search(r"流程图|流程示意|flow\s*chart", state["input"].instruction, re.I)
+            )
+            if not should_keep_flow_diagram(
+                block.nodes,
+                block.edges,
+                context=() if same_topology else context,
+                allow_linear=requested or isinstance(original, DiagramBlock),
             ):
-                continue
-            if not should_keep_flow_diagram(block.nodes, block.edges, context=context):
                 issues.append(
                     StructureIssue(
                         severity="error",
                         slide_id=slide.id,
                         slot_id=block.slot_id,
                         code="flow_complexity",
-                        message="线性内容禁止生成流程图；请改用完整编号步骤。流程图须有原文支持的分支、并行或循环，禁止编造关系。",
+                        message="流程图须保持有效连线；明确要求的流程允许顺序步骤，分支、并行和循环须有原文支持，禁止编造关系。",
                     )
                 )
         return {

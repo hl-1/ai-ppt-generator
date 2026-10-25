@@ -48,10 +48,11 @@ def should_keep_flow_diagram(
     edges: Sequence[DiagramEdge],
     *,
     context: Sequence[str] = (),
+    allow_linear: bool = False,
 ) -> bool:
-    """Require connected nonlinear topology and, when supplied, original text evidence."""
+    """Validate topology; explicitly requested flows may use a simple sequence."""
     ids = {node.id for node in nodes}
-    if len(ids) < 3 or len(ids) != len(nodes) or not edges:
+    if len(ids) < (2 if allow_linear else 3) or len(ids) != len(nodes) or not edges:
         return False
     if any(edge.source not in ids or edge.target not in ids for edge in edges):
         return False
@@ -88,7 +89,7 @@ def should_keep_flow_diagram(
     cyclic = removed != len(ids)
     branching = has_branching_edges(edges)
     if not branching and not cyclic:
-        return False
+        return allow_linear
     if not context:
         return True
     # Generated labels cannot serve as evidence for their own invented relationships.
@@ -100,6 +101,11 @@ def should_keep_flow_diagram(
             blob,
         )
         or re.search(r"(?:通过|成功)[\s\S]{0,100}(?:不通过|未通过|失败|驳回)", blob)
+        or re.search(
+            r"(?:不足|充足|低于|达到阈值|有结果|无偏好)[^\n。；]{0,80}"
+            r"(?:后台|补充|保留|展示|引导|评估|等待)",
+            blob,
+        )
     )
     parallel = bool(
         re.search(
@@ -132,14 +138,18 @@ def flow_as_steps(block: DiagramBlock) -> BulletsBlock:
     )
 
 
-def enforce_text_flow_policy(slide: Slide, *, context: Sequence[str]) -> Slide:
+def enforce_text_flow_policy(
+    slide: Slide, *, context: Sequence[str], requested: bool = False
+) -> Slide:
     return slide.model_copy(
         update={
             "blocks": [
                 flow_as_steps(block)
                 if isinstance(block, DiagramBlock)
                 and block.diagram_type in {"flow", "cycle"}
-                and not should_keep_flow_diagram(block.nodes, block.edges, context=context or ("",))
+                and not should_keep_flow_diagram(
+                    block.nodes, block.edges, context=context or ("",), allow_linear=requested
+                )
                 else block
                 for block in slide.blocks
             ]

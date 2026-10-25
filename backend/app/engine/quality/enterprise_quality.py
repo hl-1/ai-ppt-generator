@@ -189,6 +189,8 @@ def check_report_quality(
     previous_signature = None
     layout_run = 0
     text_run = 0
+    content_pages = []
+    table_pages = []
     for slide in deck.slides:
         issues.extend(check_page_readability(slide))
         plan = plans.get(slide.id)
@@ -198,6 +200,9 @@ def check_report_quality(
             previous_signature = None
             layout_run = text_run = 0
             continue
+        content_pages.append(slide)
+        if any(block.type == "table" for block in slide.blocks):
+            table_pages.append(slide)
         if plan:
             for note in plan.planning_notes:
                 warn("evidence_gap", note, slide.id)
@@ -230,6 +235,16 @@ def check_report_quality(
                 "连续三页以文字为主，可用对比或流程表达关系；没有数据时无需凑图表",
                 slide.id,
             )
+    # Count the evidence form across the deck: different footers or trees must
+    # not hide table overuse. This remains advisory for legitimate data decks.
+    if len(content_pages) >= 6 and len(table_pages) / len(content_pages) > 0.6:
+        warn(
+            "table_overuse",
+            f"{len(content_pages)} 页内容中有 {len(table_pages)} 页使用表格，"
+            "请核对验收、状态、参数概览和总结是否更适合分组表达；"
+            "需要逐项查对的数据表可保留，调整时须保留全部事实与口径",
+            table_pages[0].id,
+        )
     return issues
 
 

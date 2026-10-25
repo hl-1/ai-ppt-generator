@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.engine.content.content import (
     BulletsBlock,
@@ -138,6 +138,29 @@ class DiagramNodeContent(BaseModel):
     desc: str = ""
     status: Literal["default", "active", "done", "risk"] = "default"
     kind: Literal["process", "decision"] = "process"
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, value):
+        # Status controls decoration, not graph semantics. Common model aliases
+        # must not discard an otherwise valid graph during JSON validation.
+        aliases = {
+            "pending": "default",
+            "normal": "default",
+            "idle": "default",
+            "running": "active",
+            "in_progress": "active",
+            "processing": "active",
+            "completed": "done",
+            "complete": "done",
+            "success": "done",
+            "failed": "risk",
+            "error": "risk",
+            "warning": "risk",
+        }
+        token = str(value or "default").strip().lower().replace("-", "_")
+        token = aliases.get(token, token)
+        return token if token in {"default", "active", "done", "risk"} else "default"
 
 
 class DiagramEdgeContent(BaseModel):
@@ -476,7 +499,7 @@ def _to_block(block_id: str, content: SlotContent):  # noqa: ANN202
                 edges=edges,
             )
             if content.diagram_type in {"flow", "cycle"} and not should_keep_flow_diagram(
-                nodes, edges
+                nodes, edges, allow_linear=True
             ):
                 return flow_as_steps(block)
             return block
@@ -594,7 +617,7 @@ def _to_flex_block(block_id: str, content: FlexBlockContent):  # noqa: ANN202
                 edges=edges,
             )
             if content.diagram_type in {"flow", "cycle"} and not should_keep_flow_diagram(
-                nodes, edges
+                nodes, edges, allow_linear=True
             ):
                 return flow_as_steps(block)
             return block

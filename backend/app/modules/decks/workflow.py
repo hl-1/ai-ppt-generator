@@ -203,6 +203,7 @@ def build_slide_workflow(generator: SlideGenerator):
         payload = state["input"]
         slide = enforce_text_flow_policy(
             slide,
+            requested=payload.evidence_kind == "flow" or payload.visual_type == "flow",
             context=[section.text for section in payload.sections]
             or [payload.page_title, payload.objective, *payload.key_points],
         )

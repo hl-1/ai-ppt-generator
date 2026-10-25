@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.engine.layout.theme import (
+    Theme,
     dump_overrides,
     empty_overrides,
     fonts_are_whitelisted,
@@ -17,6 +18,7 @@ from app.engine.layout.theme_layout import theme_requires_reflow
 from app.infrastructure.database.session import get_session
 from app.modules.auth.models import User
 from app.modules.decks.service import load_slides, refresh_slide_issues
+from app.modules.decks.table_pagination import paginate_generated_slides
 from app.modules.projects.ingest.base import UnsupportedDocument
 from app.modules.projects.ingest.upload import UploadRejected
 from app.modules.projects.models import Project, ProjectSource
@@ -113,6 +115,7 @@ async def update_project(
     _ensure_outline_unlocked(project)
     _ensure_known_theme(body.theme_id)
 
+    previous_theme = resolve_project_theme(project)
     data = body.model_dump(exclude_unset=True, mode="json")
     limit = max(MAX_PAGE_COUNT, project.page_count if is_travel(project) else 0)
     if body.page_count is not None and body.page_count > limit:
@@ -129,6 +132,9 @@ async def update_project(
         project.theme_overrides = empty_overrides()
     for field, value in data.items():
         setattr(project, field, value)
+
+    if "theme_id" in data:
+        await _refresh_theme_slides(session, project, previous_theme)
 
     await session.commit()
     await session.refresh(project)
@@ -165,6 +171,16 @@ async def update_project_theme(
                 )
             project.theme_overrides = dump_overrides(body.overrides)
 
+    await _refresh_theme_slides(session, project, previous_theme)
+
+    await session.commit()
+    await session.refresh(project)
+    return project
+
+
+async def _refresh_theme_slides(
+    session: AsyncSession, project: Project, previous_theme: Theme
+) -> None:
     theme = resolve_project_theme(project)
     reflow = theme_requires_reflow(previous_theme, theme)
     page_roles = {
@@ -172,18 +188,36 @@ async def update_project_theme(
         for page in (project.outline.pages if project.outline else [])
     }
     slides = await load_slides(session, project.id)
-    for slide in slides:
-        if slide.status == "ready" and slide.blocks:
-            refresh_slide_issues(
-                slide,
-                theme=theme,
-                reflow=reflow,
-                page_role=page_roles.get(str(slide.outline_page_id)),
+    if project.status == "generating" or any(slide.status == "generating" for slide in slides):
+        await session.rollback()
+        raise HTTPException(409, "页面正在生成中，请完成后再修改主题")
+    try:
+        for slide in slides:
+            if slide.status == "ready" and slide.blocks:
+                refresh_slide_issues(
+                    slide,
+                    theme=theme,
+                    reflow=reflow,
+                    page_role=page_roles.get(str(slide.outline_page_id)),
+                )
+        if reflow:
+            # Existing continuations contain authored content too. Split each
+            # independently; only regeneration may replace the whole family.
+            slides = await paginate_generated_slides(
+                session, project, slides, preserve_continuations=True, strict=True
             )
-
-    await session.commit()
-    await session.refresh(project)
-    return project
+            errors = [
+                issue["message"]
+                for slide in slides
+                if slide.status == "ready"
+                for issue in slide.issues
+                if issue.get("severity") == "error"
+            ]
+            if errors:
+                raise ValueError("；".join(errors))
+    except ValueError as error:
+        await session.rollback()
+        raise HTTPException(422, f"主题修改未保存：{error}") from error
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)

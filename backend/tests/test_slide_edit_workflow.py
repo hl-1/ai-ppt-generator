@@ -8,7 +8,8 @@ from app.modules.decks.edit_workflow import build_slide_edit_workflow, run_slide
 
 
 @pytest.mark.asyncio
-async def test_ai_edit_cannot_create_linear_flowchart():
+@pytest.mark.parametrize("requested", [False, True])
+async def test_ai_edit_respects_explicit_linear_flowchart_request(requested):
     from app.engine.content.content import DiagramBlock
     from app.infrastructure.llm.base import SlideEditResult
     from app.infrastructure.llm.errors import InvalidSlideEditOutputError
@@ -26,15 +27,37 @@ async def test_ai_edit_cannot_create_linear_flowchart():
     )
     result = SlideEditResult(operations=[], blocks=[_blocks()[0], diagram])
     generator = ScriptedEditGenerator([result])
-    with pytest.raises(InvalidSlideEditOutputError, match="线性内容禁止生成流程图"):
-        await run_slide_edit_workflow(
+    tree = FlexContainer(
+        type="column",
+        id="root",
+        children=[
+            FlexLeaf(id="title", block_id="t1", text_style="title", grow=0.5),
+            FlexLeaf(id="body", block_id="b1", grow=3),
+        ],
+    )
+
+    async def run():
+        return await run_slide_edit_workflow(
             build_slide_edit_workflow(generator),
-            payload=_payload(instruction="将输入、处理、输出做成流程图"),
+            payload=_payload(
+                instruction="将输入、处理、输出做成流程图" if requested else "调整排版"
+            ),
             slide_id="s",
             layout_id="bullets",
             blocks=_blocks(),
+            layout_mode="flex",
+            layout_tree=tree,
         )
-    assert len(generator.prompts) == 2
+
+    if requested:
+        _, _, issues, blocks = await run()
+        assert not [issue for issue in issues if issue.severity == "error"]
+        assert blocks[-1].edges == diagram.edges
+        assert len(generator.prompts) == 1
+    else:
+        with pytest.raises(InvalidSlideEditOutputError, match="流程图须保持有效连线"):
+            await run()
+        assert len(generator.prompts) == 2
 
 
 def _blocks() -> list[TextBlock | BulletsBlock]:

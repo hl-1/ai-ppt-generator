@@ -553,6 +553,16 @@ def _validate_flex_slide(slide: Slide, *, theme: Theme) -> list[StructureIssue]:
 
     block_by_id = {block.id: block for block in slide.blocks}
     leaf_ids = iter_leaf_block_ids(slide.layout_tree)
+    if len(block_by_id) != len(slide.blocks) or len(set(leaf_ids)) != len(leaf_ids):
+        issues.append(
+            StructureIssue(
+                severity="error",
+                slide_id=slide.id,
+                slot_id=None,
+                code="duplicate_block",
+                message="内容块或布局引用重复，同一内容块必须只出现一次",
+            )
+        )
     for block_id in leaf_ids:
         if block_id not in block_by_id:
             issues.append(

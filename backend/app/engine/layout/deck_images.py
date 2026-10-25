@@ -10,7 +10,24 @@ from app.engine.layout.image_planning import plan_page_image, search_queries
 
 _VISUAL_TOPICS = ("旅游", "旅行", "景点", "产品介绍", "产品发布", "travel", "product")
 _IMAGE_TOPICS = ("场景", "案例", "应用", "体验", "外观", "设备", "人物", "建筑", "景点")
-_DENSE_TOPICS = ("接口", "字段", "数据库", "明细", "预算", "参数", "财务", "权限")
+_DENSE_TOPICS = (
+    "接口",
+    "字段",
+    "数据库",
+    "明细",
+    "预算",
+    "参数",
+    "财务",
+    "权限",
+    "规则",
+    "评分",
+    "计分",
+    "约束",
+    "迁移",
+    "校验",
+    "验收",
+    "agent",
+)
 _STRUCTURED_KINDS = {
     "trend",
     "chart",
@@ -45,7 +62,7 @@ def _candidate_score(page: OutlinePageDraft) -> int | None:
         return None
     if page.evidence_kind == "table":
         return None
-    text = " ".join([page.title, page.objective])
+    text = " ".join([page.title, page.objective]).lower()
     if any(word in text for word in _DENSE_TOPICS):
         return None
     if page.page_role == "cover":
@@ -57,12 +74,13 @@ def _candidate_score(page: OutlinePageDraft) -> int | None:
     return 40
 
 
-def _subject(page: OutlinePageDraft, deck_title: str) -> str:
+def _subject(page: OutlinePageDraft) -> str:
     if page.visual:
         return page.visual[:120]
     title = re.sub(r"^(?:第\s*\d+\s*[页章节]|\d+[.、])\s*", "", page.title).strip()
-    context = page.objective if page.page_role == "cover" else page.key_points[0]
-    return f"{deck_title}：{title}；{context}"[:120]
+    # The title supplies a concept when no scene was planned. Body copy and the
+    # deck name encourage image models to typeset a poster instead of an asset.
+    return title[:120]
 
 
 def plan_deck_images(
@@ -91,7 +109,7 @@ def plan_deck_images(
         )
         candidates.pop(index)
         page = result[index]
-        subject = _subject(page, deck_title)
+        subject = _subject(page)
         identity = re.sub(r"\s+", "", subject).casefold()
         if identity in used:
             continue

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from app.engine.content.content import Slide
+from app.engine.content.integrity import assert_pagination_preserves_content
 from app.engine.layout.generated_layout import fit_generated_slide, safe_layout, title_block
 from app.engine.layout.table_pagination import split_table_slide
 from app.engine.layout.theme import Theme
@@ -13,6 +14,13 @@ from app.engine.quality.validation import validate_slide
 
 
 def split_generated_slide(slide: Slide, theme: Theme, *, max_parts: int = 100) -> list[Slide]:
+    parts = _split_generated_slide(slide, theme, max_parts=max_parts)
+    heading = title_block(slide)
+    assert_pagination_preserves_content(slide, parts, heading_id=heading.id if heading else None)
+    return parts
+
+
+def _split_generated_slide(slide: Slide, theme: Theme, *, max_parts: int) -> list[Slide]:
     fitted = fit_generated_slide(slide, theme)
     errors = [issue for issue in validate_slide(fitted, theme=theme) if issue.severity == "error"]
     if not errors:
@@ -21,7 +29,9 @@ def split_generated_slide(slide: Slide, theme: Theme, *, max_parts: int = 100) -
         return [fitted]
     if any(block.locked for block in slide.blocks):
         raise ValueError("溢出页面包含已锁定内容，无法自动拆页")
-    if any(block.type in {"table", "financial_table"} for block in fitted.blocks):
+    if fitted.layout_mode != "flex" and any(
+        block.type in {"table", "financial_table"} for block in fitted.blocks
+    ):
         chunks = split_table_slide(fitted)
         if len(chunks) > max_parts:
             raise ValueError("自动续页超出项目页数上限，请调整内容或页数")
@@ -55,6 +65,10 @@ def split_generated_slide(slide: Slide, theme: Theme, *, max_parts: int = 100) -
             previous = body[-1]
             if atom.type in {"cards", "bullets"}:
                 merged = previous.model_copy(update={"items": [*previous.items, *atom.items]})
+            elif atom.type in {"table", "financial_table"}:
+                merged = previous.model_copy(
+                    update={"rows": [*previous.rows, *atom.rows], "geometry": None}
+                )
             elif atom.type == "text":
                 merged = previous.model_copy(update={"text": previous.text + atom.text})
             else:
@@ -90,6 +104,10 @@ def split_generated_slide(slide: Slide, theme: Theme, *, max_parts: int = 100) -
             continue
         if block.type in {"cards", "bullets"}:
             atoms = [block.model_copy(update={"items": [item]}) for item in block.items]
+        elif block.type in {"table", "financial_table"}:
+            atoms = [
+                block.model_copy(update={"rows": [row], "geometry": None}) for row in block.rows
+            ]
         elif block.type == "text":
             # Split at sentence/paragraph boundaries and retain every character.
             parts = re.findall(r".+?(?:[。！？；\n]+|$)", block.text, flags=re.DOTALL)

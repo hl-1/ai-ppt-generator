@@ -12,6 +12,7 @@ from app.engine.layout.layout_switch import (
     list_layout_candidates,
     plan_layout_switch,
 )
+from app.engine.layout.theme import resolve_project_theme
 from app.infrastructure.llm.errors import InvalidSlideOutputError, LLMNotConfiguredError
 from app.infrastructure.llm.factory import create_relayout_generator
 from app.infrastructure.llm.relayout import build_relayout_candidates
@@ -47,7 +48,10 @@ layouts_router = APIRouter(prefix=_PREFIX, tags=["deck"])
 def _apply_flex_tree(slide: Slide, layout_tree: FlexContainer) -> None:
     # 用户显式调过的版面不再按标题上限回钳，否则拖出来的高度会被改回去
     tree = normalize(layout_tree, clamp_title_grow=False)
-    leaf_ids = set(iter_leaf_block_ids(tree))
+    leaves = iter_leaf_block_ids(tree)
+    leaf_ids = set(leaves)
+    if len(leaves) != len(leaf_ids):
+        raise HTTPException(status_code=400, detail="同一内容块只能在布局树中出现一次")
     block_ids = {str(block.get("id")) for block in slide.blocks}
     unknown = leaf_ids - block_ids
     if unknown:
@@ -149,7 +153,10 @@ async def propose_relayout(
         blocks=slide.blocks,
         current_tree=tree,
         limit=3,
+        theme=resolve_project_theme(project),
     )
+    if not pairs:
+        raise HTTPException(422, "当前内容无法在备选排布中完整展示，请先拆分内容或扩大可用区域")
     return RelayoutProposalPublic(
         revision=slide.revision,
         candidates=[

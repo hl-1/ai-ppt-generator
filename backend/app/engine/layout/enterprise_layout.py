@@ -34,7 +34,6 @@ from app.engine.content.evidence import (
 from app.engine.content.outline import OutlinePageDraft
 from app.engine.diagram.flow_policy import (
     card_items_from_flow_nodes,
-    compact_card_items,
     compact_flow_nodes,
     flow_as_steps,
     is_numbered_steps,
@@ -162,13 +161,16 @@ def bind_planned_evidence(
     if evidence_kind in {"flow", "timeline"} and not any(
         isinstance(b, DiagramBlock) for b in blocks
     ):
-        nodes = _diagram_nodes(page, blocks=blocks)
+        # A fallback may connect the planned steps, never an unrelated set of
+        # generated cards (which may describe parallel rules or exceptions).
+        nodes = _diagram_nodes(page, blocks=[] if evidence_kind == "flow" else blocks)
         if len(nodes) >= 2:
             block_id = _unique_id("report-diagram", blocks)
             if evidence_kind == "flow" and not should_keep_flow_diagram(
                 nodes,
                 _sequential_edges(nodes),
                 context=_page_flow_context(page),
+                allow_linear=True,
             ):
                 if not any(isinstance(block, (CardsBlock, BulletsBlock)) for block in blocks):
                     blocks.append(
@@ -1110,32 +1112,30 @@ def _summary_body(
     page: OutlinePageDraft,
     decision_request: str,
 ) -> tuple[list[Block], list[str]]:
-    result: list[Block] = []
-    if page.key_message:
-        result.append(
+    result = list(body)
+    visible = "\n".join(_note_for_hidden_block(block) or "" for block in body)
+    if page.key_message and page.key_message not in visible:
+        result.insert(
+            0,
             TextBlock(
                 id=_unique_id("report-conclusion", body),
                 slot_id="conclusion",
                 text=page.key_message,
-            )
+            ),
         )
-    result.extend(block for block in body if isinstance(block, KpiBlock))
-    structured = next(
-        (block for block in body if isinstance(block, (CardsBlock, TableBlock))), None
-    )
-    if isinstance(structured, CardsBlock):
-        result.append(_limit_cards(structured, 3))
-    elif isinstance(structured, TableBlock):
-        result.append(_limit_table(structured))
-    else:
+    if not body:
         result.append(
             BulletsBlock(
-                id=_unique_id("report-findings", [*body, *result]),
+                id=_unique_id("report-findings", result),
                 slot_id="findings",
-                items=[_compact_text(point, 90) for point in page.key_points[:3]],
+                items=list(page.key_points),
             )
         )
-    if decision_request and page.narrative_role != "executive_summary":
+    if (
+        decision_request
+        and page.narrative_role != "executive_summary"
+        and decision_request not in visible
+    ):
         result.append(
             TextBlock(
                 id=_unique_id("report-decision", [*body, *result]),
@@ -1143,14 +1143,7 @@ def _summary_body(
                 text=f"待决策：{decision_request}",
             )
         )
-    kept_ids = {block.id for block in result}
-    notes = [
-        note
-        for block in body
-        if block.id not in kept_ids and (note := _note_for_hidden_block(block))
-    ]
-    notes.extend(page.key_points[3:])
-    return result, notes
+    return result, []
 
 
 def _summary_tree(
@@ -1370,219 +1363,28 @@ def _effective_visual_type(page: OutlinePageDraft, visuals: list[Block]) -> str:
 def _curate_report_body(
     body: list[Block], page: OutlinePageDraft, visuals: list[Block]
 ) -> tuple[list[Block], list[str]]:
-    """按页面主视觉裁掉生成期无法共存的表达。
+    """Preserve complete canvas content; capacity is handled by lossless pagination.
 
-    AI 可以同时返回 cards、table、长正文和视觉块，但一页的版式不能无条件
-    接受这些块。这里是生成期的确定性收口；真实文档的图表数值仍由
-    ``bind_planned_evidence`` 绑定，绝不会因为裁剪而补造数据。
+    Decorative images cannot replace a table or a planned structural explanation.
+    Never select one structured block at the expense of another or move core text
+    to notes merely to make a preferred template fit.
     """
-    planned_images = [block for block in visuals if block.type == "image"]
-    if planned_images and (page.image_plan or page.visual_type in {"photo", "illustration"}):
-        support, hidden = _visual_support_blocks(
-            [block for block in body if block not in visuals],
-            limit=2,
-            text_limit=120,
-            max_source_chars=240,
-        )
-        return [planned_images[0], *support], hidden
     body = [
-        block.model_copy(update={"items": compact_card_items(block.items)})
-        if isinstance(block, CardsBlock)
+        flow_as_steps(block)
+        if isinstance(block, DiagramBlock)
+        and block.diagram_type == "flow"
+        and not block.edges
+        and not block.mermaid
         else block
         for block in body
     ]
-    chart = next((block for block in visuals if isinstance(block, ChartBlock)), None)
-    advanced = next(
-        (
-            block
-            for block in visuals
-            if isinstance(block, (FinancialTableBlock, WaterfallBlock, ComboChartBlock))
-        ),
-        None,
-    )
-    diagram = next((block for block in visuals if isinstance(block, DiagramBlock)), None)
-    if (
-        diagram is not None
-        and diagram.diagram_type == "flow"
-        and not diagram.edges
-        and not diagram.mermaid
-        and not should_keep_flow_diagram(
-            diagram.nodes,
-            diagram.edges,
-            context=_page_flow_context(page),
-        )
-    ):
-        replacement = flow_as_steps(diagram)
-        body = [replacement if block is diagram else block for block in body]
-        support, hidden = _visual_support_blocks(
-            [
-                block
-                for block in body
-                if block is not replacement
-                and block.type not in {"cards", "table", "kpi", "callout", "diagram"}
-            ],
-            limit=1,
-            text_limit=76,
-            max_source_chars=90,
-        )
-        return [replacement, *support], hidden
-    visual_type = _effective_visual_type(page, visuals)
-
-    if diagram is not None and visual_type in {"flow", "timeline"}:
-        compact = _compact_diagram(diagram)
-        # 结构图页不再同时承载表格或第二套卡片表达，但保留一段
-        # 压缩后的关键说明，避免为了防止挤压而把正文全部丢掉。
-        support, hidden = _visual_support_blocks(
-            [
-                block
-                for block in body
-                if block not in visuals and block.type not in {"cards", "table", "kpi", "callout"}
-            ],
-            limit=1,
-            text_limit=76,
-            max_source_chars=90,
-        )
-        return [compact, *support], hidden
-
-    if chart is not None:
-        if chart.chart_type == "pie" or visual_type == "pie":
-            cards = next((block for block in body if isinstance(block, CardsBlock)), None)
-            if cards is not None:
-                return [chart, _limit_cards(cards, 3)], []
-        support, hidden = _chart_support(
-            [
-                block
-                for block in body
-                if block not in visuals and block.type not in {"cards", "table", "kpi", "callout"}
-            ],
-            page,
-        )
-        charts = [block for block in visuals if isinstance(block, ChartBlock)]
-        return [*charts, *support], hidden
-
-    if advanced is not None:
-        support, hidden = _chart_support(
-            [
-                block
-                for block in body
-                if block not in visuals
-                and block.type
-                not in {"cards", "table", "chart", "diagram", "image", "kpi", "callout"}
-            ],
-            page,
-        )
-        return [advanced, *support], hidden
-
-    if (page.evidence_kind == "flow" or page.visual_type == "flow") and any(
-        isinstance(block, BulletsBlock) for block in body
-    ):
-        return body, []
-
-    if page.evidence_kind in {"actions", "table"} or page.narrative_role in {"action", "risk"}:
-        structured = _choose_structured_block(body, page)
-        support = _short_support_blocks(
-            [
-                block
-                for block in body
-                if block is not structured
-                and block.type not in {"cards", "table", "chart", "diagram", "image", "kpi"}
-            ],
-            limit=1,
-        )
-        return [block for block in [structured, *support] if block is not None], []
-
-    if visuals:
-        support, hidden = _visual_support_blocks(
-            [block for block in body if block not in visuals],
-            limit=1,
-            text_limit=84,
-            max_source_chars=140,
-        )
-        return [*visuals, *support], hidden
+    structured = any(
+        block.type in {"table", "financial_table", "diagram", "chart", "waterfall", "combo_chart"}
+        for block in body
+    ) or page.evidence_kind in {"table", "flow", "timeline", "actions"}
+    if structured:
+        body = [block for block in body if block.type != "image"]
     return body, []
-
-
-def _chart_support(blocks: list[Block], page: OutlinePageDraft) -> tuple[list[Block], list[str]]:
-    support, hidden = _visual_support_blocks(
-        blocks,
-        limit=2,
-        text_limit=120,
-        max_source_chars=240,
-    )
-    if not support:
-        points = list(
-            dict.fromkeys(point for point in [page.key_message, *page.key_points] if point)
-        )
-        if points:
-            support.append(
-                BulletsBlock(
-                    id=_unique_id("report-insights", blocks),
-                    slot_id="insights",
-                    items=[_compact_text(point, 90) for point in points[:3]],
-                )
-            )
-            hidden.extend(points[3:])
-    return support, hidden
-
-
-def _visual_support_blocks(
-    blocks: list[Block],
-    *,
-    limit: int,
-    text_limit: int,
-    max_source_chars: int,
-) -> tuple[list[Block], list[str]]:
-    """视觉页只保留短洞察；长解释进入讲稿，避免形成固定四段挤压。"""
-    visible: list[Block] = []
-    hidden: list[str] = []
-    for block in blocks:
-        note = _note_for_hidden_block(block)
-        if len(visible) >= limit:
-            if note:
-                hidden.append(note)
-            continue
-        if block.type == "text":
-            text = " ".join(block.text.split())
-            if len(text) <= max_source_chars:
-                visible.append(block.model_copy(update={"text": _compact_text(text, text_limit)}))
-            elif note:
-                hidden.append(note)
-            continue
-        if block.type == "bullets":
-            joined = "；".join(item.strip() for item in block.items if item.strip())
-            if len(joined) <= max_source_chars:
-                visible.append(
-                    block.model_copy(
-                        update={
-                            "items": [
-                                _compact_text(item, max(24, text_limit // 2))
-                                for item in block.items[:2]
-                            ]
-                        }
-                    )
-                )
-            elif note:
-                hidden.append(note)
-            continue
-        if note:
-            hidden.append(note)
-    return visible, hidden
-
-
-def _short_support_blocks(blocks: list[Block], *, limit: int) -> list[Block]:
-    result: list[Block] = []
-    for block in blocks:
-        if len(result) >= limit:
-            break
-        if block.type == "text":
-            result.append(block.model_copy(update={"text": _compact_text(block.text, 180)}))
-        elif block.type == "bullets":
-            result.append(
-                block.model_copy(
-                    update={"items": [_compact_text(item, 90) for item in block.items[:3]]}
-                )
-            )
-    return result
 
 
 def _note_for_hidden_block(block: Block) -> str | None:
@@ -1615,52 +1417,6 @@ def _append_hidden_notes(current: str | None, notes: list[str]) -> str | None:
     extra = "\n".join(f"- {note}" for note in notes)
     section = "未放入画布的补充说明：\n" + extra
     return f"{prefix}\n\n{section}" if prefix else section
-
-
-def _choose_structured_block(body: list[Block], page: OutlinePageDraft) -> Block | None:
-    table = next((block for block in body if isinstance(block, TableBlock)), None)
-    cards = next((block for block in body if isinstance(block, CardsBlock)), None)
-    if table is None and cards is None:
-        return None
-    if page.evidence_kind == "table":
-        return _limit_table(table) if table is not None else _limit_cards(cards, 4)  # type: ignore[arg-type]
-    if page.narrative_role == "risk":
-        if cards is not None and len(cards.items) <= 4:
-            return _limit_cards(cards, 4)
-        return _limit_table(table) if table is not None else _limit_cards(cards, 4)  # type: ignore[arg-type]
-    if table is not None and len(table.header) <= 5 and len(table.rows) <= 6:
-        return _limit_table(table)
-    return _limit_cards(cards, 4) if cards is not None else _limit_table(table)  # type: ignore[arg-type]
-
-
-def _limit_cards(block: CardsBlock | None, limit: int) -> CardsBlock | None:
-    if block is None:
-        return None
-    items = [
-        item.model_copy(
-            update={
-                "title": _compact_text(item.title, 34),
-                "desc": _compact_text(item.desc, 78),
-            }
-        )
-        for item in block.items[:limit]
-    ]
-    return block.model_copy(update={"items": items})
-
-
-def _limit_table(block: TableBlock | None) -> TableBlock | None:
-    return block
-
-
-def _compact_diagram(block: DiagramBlock) -> DiagramBlock:
-    return block
-
-
-def _compact_text(text: str, limit: int) -> str:
-    text = " ".join(text.split())
-    if len(text) <= limit:
-        return text
-    return text[: max(1, limit - 1)].rstrip() + "…"
 
 
 def _diagram_direction_from_mermaid(mermaid: str | None) -> str | None:

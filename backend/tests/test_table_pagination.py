@@ -34,6 +34,9 @@ async def test_pagination_persists_order_outline_and_rows_and_is_retryable(clien
         assert record.page_count == len(record.outline.pages) == len(ordered)
         assert [s.position for s in ordered] == list(range(1, len(ordered) + 1))
         assert [row for s in ordered for row in s.blocks[0]["rows"]] == full.rows
+        assert all(s.status == "ready" for s in ordered)
+        assert record.outline.pages[1]["key_points"] != record.outline.pages[0]["key_points"]
+        assert "music_recommendation_runs_" in record.outline.pages[1]["key_points"][0]
         original_ids = [s.id for s in ordered]
         again = await paginate_tables(session, record, ordered)
         await session.commit()

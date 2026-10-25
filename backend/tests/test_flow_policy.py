@@ -87,7 +87,7 @@ def test_concurrency_budget_is_not_evidence_of_parallel_execution():
     )
 
 
-def test_fixed_draft_also_rejects_linear_mermaid_without_truncating_nodes():
+def test_draft_defers_linear_flow_policy_until_page_intent_is_available():
     nodes = [DiagramNode(id=f"n{i}", title=f"步骤 {i}", desc="长说明" * 30) for i in range(10)]
     draft = SlideDraft(
         blocks=[
@@ -102,6 +102,14 @@ def test_fixed_draft_also_rejects_linear_mermaid_without_truncating_nodes():
             )
         ]
     )
-    steps = draft_to_slide(uuid.uuid4(), "bullets", draft).blocks[0]
+    slide = draft_to_slide(uuid.uuid4(), "bullets", draft)
+    assert slide.blocks[0].type == "diagram"
+    assert (
+        enforce_text_flow_policy(slide, context=["先输入，再处理，最后输出"], requested=True)
+        .blocks[0]
+        .type
+        == "diagram"
+    )
+    steps = enforce_text_flow_policy(slide, context=["先输入，再处理，最后输出"]).blocks[0]
     assert steps.type == "bullets" and len(steps.items) == 10
     assert all(node.desc in item for node, item in zip(nodes, steps.items, strict=True))

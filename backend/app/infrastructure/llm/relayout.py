@@ -9,9 +9,13 @@ from typing import Any
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field, ValidationError
 
+from app.engine.content.content import Slide
 from app.engine.layout.flex_layout import FlexContainer, iter_leaf_block_ids
 from app.engine.layout.flex_normalize import normalize
 from app.engine.layout.flex_presets import BlockRef, alternate_preset_trees
+from app.engine.layout.theme import Theme, get_theme
+from app.engine.layout.theme_layout import reflow_slide_to_theme
+from app.engine.quality.validation import validate_slide
 from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.llm.errors import InvalidModelOutputError, InvalidSlideOutputError
 
@@ -65,7 +69,8 @@ class DeepSeekRelayoutGenerator:
         for tree in draft.trees:
             try:
                 normalized = normalize(tree)
-                if set(iter_leaf_block_ids(normalized)) != block_ids:
+                leaves = iter_leaf_block_ids(normalized)
+                if set(leaves) != block_ids or len(leaves) != len(block_ids):
                     continue
                 accepted.append(normalized)
             except Exception:
@@ -81,13 +86,35 @@ def build_relayout_candidates(
     blocks: list[dict[str, Any]],
     current_tree: FlexContainer | None,
     limit: int = 3,
+    theme: Theme | None = None,
 ) -> list[tuple[str, FlexContainer]]:
     """合并 LLM 树与预设适配树，去重后截到 limit。"""
     refs = [BlockRef(id=str(b["id"]), type=str(b["type"])) for b in blocks]
+    block_ids = {ref.id for ref in refs}
+    theme = theme or get_theme("ivory")
     candidates: list[FlexContainer] = []
     seen: set[str] = set()
 
     def add(tree: FlexContainer) -> None:
+        leaves = iter_leaf_block_ids(tree)
+        if set(leaves) != block_ids or len(leaves) != len(block_ids):
+            return
+        candidate = Slide.model_validate(
+            {
+                "id": "relayout",
+                "layout_id": "bullets",
+                "layout_mode": "flex",
+                "blocks": blocks,
+                "layout_tree": tree,
+            }
+        )
+        try:
+            candidate = reflow_slide_to_theme(candidate, theme)
+        except (ValueError, RuntimeError):
+            return
+        if any(issue.severity == "error" for issue in validate_slide(candidate, theme=theme)):
+            return
+        tree = candidate.layout_tree
         sig = json.dumps(tree.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
         if sig in seen:
             return
@@ -99,7 +126,7 @@ def build_relayout_candidates(
     for tree in alternate_preset_trees(refs, exclude_tree=current_tree, limit=2):
         add(tree)
 
-    # 仍不足时再用当前树的 normalize 副本凑数（至少保证有候选）
+    # 当前树也必须通过容量检查，不能为凑数返回会裁切正文的方案。
     if not candidates and current_tree is not None:
         add(normalize(current_tree))
 

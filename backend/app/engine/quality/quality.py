@@ -369,11 +369,25 @@ def check_thin_content(
         )
 
     bullet_blocks = [block for block in slide.blocks if block.type == "bullets"]
+    b_lo, _b_hi = profile.target_bullets
+    body_texts = [
+        block.text.strip()
+        for block in slide.blocks
+        if block.type == "text" and block.slot_id not in {"title", "heading", "display", "kicker"}
+    ]
+    # Flat groups and label/value compositions can carry the same evidence as
+    # bullets. Judge their substance instead of requiring a specific component.
+    supported_text = (
+        sum(len(_normalize(text)) >= profile.min_chars_per_bullet / 2 for text in body_texts)
+        >= b_lo
+        and sum(len(_normalize(text)) for text in body_texts) >= b_lo * profile.min_chars_per_bullet
+    )
     if (
         slide.layout_mode == "flex"
         and role == "content"
         and not bullet_blocks
         and not structured
+        and not supported_text
         and density in {"medium", "detailed"}
     ):
         issues.append(
@@ -381,12 +395,11 @@ def check_thin_content(
                 severity="warning",
                 slide_id=slide.id,
                 slot_id=None,
-                message=f"内容偏瘦：{profile.label}档内容页应包含要点列表",
+                message=f"内容偏瘦：{profile.label}档正文缺少足够的具体结论或支撑事实",
                 code="thin_content",
             )
         )
 
-    b_lo, _b_hi = profile.target_bullets
     for block in bullet_blocks:
         if len(block.items) < b_lo:
             issues.append(

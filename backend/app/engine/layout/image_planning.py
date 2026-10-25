@@ -86,6 +86,26 @@ def subject_terms(subject: str, queries: list[str]) -> list[str]:
 
 
 def plan_page_image(page: OutlinePageDraft, *, deck_title: str = "") -> OutlinePageDraft:
+    if page.page_role == "content" and page.evidence_kind in {
+        "table",
+        "flow",
+        "timeline",
+        "actions",
+        "chart",
+        "trend",
+        "comparison",
+        "composition",
+    }:
+        # An outline's optional illustration must not erase its evidence contract.
+        return page.model_copy(
+            update={
+                "visual": None,
+                "image_plan": None,
+                "visual_type": "auto"
+                if page.visual_type in IMAGE_VISUAL_TYPES
+                else page.visual_type,
+            }
+        )
     explicit = page.visual_type in IMAGE_VISUAL_TYPES
     plan = page.image_plan
     if not explicit and page.visual_type != "auto":

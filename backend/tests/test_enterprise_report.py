@@ -149,7 +149,7 @@ def test_flow_without_numeric_evidence_keeps_diagram_intent():
     assert result.visual_type == "flow"
 
 
-def test_explicit_simple_flow_becomes_complete_numbered_steps():
+def test_explicit_simple_flow_keeps_editable_nodes_and_sequential_edges():
     page = plan(
         evidence_kind="flow",
         visual_type="flow",
@@ -157,9 +157,16 @@ def test_explicit_simple_flow_becomes_complete_numbered_steps():
         evidence=[],
     )
     result = bind_planned_evidence(slide(), page)
-    steps = next(block for block in result.blocks if block.type == "bullets")
-    assert steps.items == ["1. 输入\n识别问题", "2. 处理\n拆解任务", "3. 输出\n形成方案"]
-    assert not any(block.type == "diagram" for block in result.blocks)
+    diagram = next(block for block in result.blocks if block.type == "diagram")
+    assert [(n.title, n.desc) for n in diagram.nodes] == [
+        ("输入", "识别问题"),
+        ("处理", "拆解任务"),
+        ("输出", "形成方案"),
+    ]
+    assert [(e.source, e.target) for e in diagram.edges] == [
+        ("step-1", "step-2"),
+        ("step-2", "step-3"),
+    ]
 
 
 def test_incident_keywords_do_not_invent_branch_edges():
@@ -193,7 +200,8 @@ def test_incident_keywords_do_not_invent_branch_edges():
         }
     )
     result = bind_planned_evidence(source, page)
-    assert not any(block.type == "diagram" for block in result.blocks)
+    diagram = next(block for block in result.blocks if block.type == "diagram")
+    assert all(sum(e.source == n.id for e in diagram.edges) <= 1 for n in diagram.nodes)
 
 
 def test_authored_mermaid_is_preserved():
@@ -219,7 +227,7 @@ def test_authored_mermaid_is_preserved():
     )
 
 
-def test_generated_linear_flex_flow_becomes_steps_and_keeps_tree_reference():
+def test_linear_flex_flow_keeps_topology_until_intent_check():
     nodes = [{"id": f"n{index}", "title": f"步骤{index}"} for index in range(1, 6)]
     edges = [{"source": f"n{index}", "target": f"n{index + 1}"} for index in range(1, 5)]
     draft = FlexSlideDraft(
@@ -239,10 +247,9 @@ def test_generated_linear_flex_flow_becomes_steps_and_keeps_tree_reference():
     )
 
     result = flex_draft_to_slide(uuid.uuid4(), draft)
-    steps = next(block for block in result.blocks if block.type == "bullets")
-    assert steps.items == [f"{i}. {n['title']}" for i, n in enumerate(nodes, 1)]
-    assert result.layout_tree.children[0].block_id == steps.id
-    assert not any(block.type == "diagram" for block in result.blocks)
+    diagram = next(b for b in result.blocks if b.type == "diagram")
+    assert len(diagram.nodes) == 5 and len(diagram.edges) == 4
+    assert iter_leaf_block_ids(result.layout_tree) == [diagram.id]
 
 
 def test_fixed_and_flex_cards_preserve_complete_content():
@@ -440,7 +447,7 @@ def test_composition_preserves_confirmed_outline_title():
     assert title.text == page.title
 
 
-def test_simple_flow_plan_binds_numbered_steps():
+def test_simple_flow_plan_binds_native_diagram():
     page = plan(
         evidence_kind="flow",
         visual_type="auto",
@@ -448,11 +455,12 @@ def test_simple_flow_plan_binds_numbered_steps():
         evidence=[],
     )
     result = bind_planned_evidence(slide(), page)
-    steps = next(b for b in result.blocks if b.type == "bullets")
-    assert steps.items == ["1. 采集\n汇总业务输入", "2. 校验\n核对口径", "3. 输出\n形成汇报"]
+    diagram = next(b for b in result.blocks if b.type == "diagram")
+    assert [n.title for n in diagram.nodes] == ["采集", "校验", "输出"]
+    assert len(diagram.edges) == 2
 
 
-def test_flow_visual_type_cannot_override_linear_content_policy():
+def test_explicit_flow_visual_type_retains_linear_content():
     page = plan(
         evidence_kind="narrative",
         visual_type="flow",
@@ -461,11 +469,9 @@ def test_flow_visual_type_cannot_override_linear_content_policy():
     )
 
     result = bind_planned_evidence(slide(), page)
-    assert not any(block.type == "diagram" for block in result.blocks)
-    assert next(b for b in result.blocks if b.type == "bullets").items == [
-        "1. 识别问题",
-        "2. 拆解任务",
-    ]
+    diagram = next(b for b in result.blocks if b.type == "diagram")
+    assert [n.title for n in diagram.nodes] == ["识别问题", "拆解任务"]
+    assert len(diagram.edges) == 1
 
 
 def test_timeline_reuses_table_rows_as_diagram_nodes():
@@ -516,7 +522,7 @@ def test_qualitative_driver_page_gets_semantic_diagram_fallback():
     assert [item.title for item in cards.items] == ["工具普及", "需求变化", "协作升级"]
 
 
-def test_unconnected_flow_becomes_full_width_steps_and_drops_competing_structures():
+def test_unconnected_flow_becomes_steps_without_dropping_other_evidence():
     page = plan(
         evidence_kind="flow",
         visual_type="flow",
@@ -557,10 +563,12 @@ def test_unconnected_flow_becomes_full_width_steps_and_drops_competing_structure
 
     result = compose_report_slide(source, page)
 
-    assert [block.type for block in result.blocks] == ["text", "bullets"]
+    assert [b.type for b in result.blocks] == ["text", "bullets", "cards", "table"]
+    assert result.blocks[1].items == ["1. 输入\n识别问题", "2. 处理\n拆解任务", "3. 输出\n形成方案"]
+    assert set(iter_leaf_block_ids(result.layout_tree)) == {b.id for b in result.blocks}
 
 
-def test_flow_page_keeps_one_compact_support_text_without_squeezing():
+def test_flow_page_keeps_all_complete_support_for_pagination():
     page = plan(
         evidence_kind="flow",
         visual_type="flow",
@@ -610,11 +618,11 @@ def test_flow_page_keeps_one_compact_support_text_without_squeezing():
 
     result = compose_report_slide(source, page)
 
-    assert [block.id for block in result.blocks] == ["title", "diagram", "support"]
-    assert [block.type for block in result.blocks] == ["text", "bullets", "text"]
+    assert [b.id for b in result.blocks] == ["title", "diagram", "support", "extra", "cards"]
+    assert set(iter_leaf_block_ids(result.layout_tree)) == {b.id for b in result.blocks}
 
 
-def test_chart_page_drops_table_and_cards():
+def test_chart_page_preserves_table_and_cards():
     page = plan(evidence_kind="comparison", visual_type="bar")
     blocks = [
         TextBlock(id="title", slot_id="title", text="方案比较"),
@@ -647,14 +655,11 @@ def test_chart_page_drops_table_and_cards():
 
     result = compose_report_slide(source, page)
 
-    assert [block.type for block in result.blocks] == ["text", "chart", "text"]
-    stage = result.layout_tree.children[1]
-    assert isinstance(stage, FlexLeaf)
-    assert stage.type == "block"
-    assert iter_leaf_block_ids(result.layout_tree) == ["title", "chart", "insight"]
+    assert [b.type for b in result.blocks] == ["text", "chart", "text", "cards", "table"]
+    assert set(iter_leaf_block_ids(result.layout_tree)) == {b.id for b in result.blocks}
 
 
-def test_chart_page_moves_long_support_to_speaker_notes_instead_of_fourth_band():
+def test_chart_page_retains_complete_support_on_canvas_for_capacity_pagination():
     page = plan(evidence_kind="comparison", visual_type="bar")
     long_support = (
         "决策请求：确认下一阶段推进方向与资源安排。建议按照明确目标、盘点现状、"
@@ -686,17 +691,12 @@ def test_chart_page_moves_long_support_to_speaker_notes_instead_of_fourth_band()
 
     result = compose_report_slide(source, page)
 
-    assert [block.id for block in result.blocks] == ["title", "chart", "report-insights"]
-    assert result.layout_tree.children[0].block_id == "title"
-    stage = result.layout_tree.children[1]
-    assert stage.type == "block"
-    assert iter_leaf_block_ids(result.layout_tree) == ["title", "chart", "report-insights"]
-    assert result.speaker_notes is not None
-    assert "未放入画布的补充说明" in result.speaker_notes
-    assert "决策请求" in result.speaker_notes
+    assert [block.id for block in result.blocks] == ["title", "chart", "support"]
+    assert next(b for b in result.blocks if b.id == "support").text == long_support
+    assert set(iter_leaf_block_ids(result.layout_tree)) == {"title", "chart", "support"}
 
 
-def test_action_page_chooses_cards_or_table_once():
+def test_action_page_retains_both_card_summary_and_table_evidence():
     page = plan(
         evidence_kind="actions",
         narrative_role="action",
@@ -736,12 +736,8 @@ def test_action_page_chooses_cards_or_table_once():
     result = compose_report_slide(source, page)
     structured = [block for block in result.blocks if block.type in {"cards", "table"}]
 
-    assert len(structured) == 1
-    assert all(
-        block.type not in {"cards", "table"}
-        for block in result.blocks
-        if block is not structured[0]
-    )
+    assert [block.id for block in structured] == ["cards", "table"]
+    assert set(iter_leaf_block_ids(result.layout_tree)) == {block.id for block in result.blocks}
 
 
 def test_summary_cards_and_bullets_stack_instead_of_compressing_into_a_row():
@@ -889,6 +885,56 @@ def test_travel_category_does_not_require_enterprise_summary_or_decision():
     assert not {"missing_summary", "missing_decision", "missing_close"} & codes
 
 
+@pytest.mark.parametrize(
+    ("table_positions", "expected"),
+    [
+        ({2, 3, 5, 7, 8, 10, 11, 12, 13, 14}, True),
+        ({2, 7, 11, 12}, False),
+        (set(range(2, 15)), True),
+    ],
+)
+def test_table_rhythm_counts_across_different_layouts_without_blocking_data_decks(
+    table_positions, expected
+):
+    slides = []
+    plans = {}
+    for position in range(1, 15):
+        current = slide().model_copy(update={"id": str(position)}, deep=True)
+        if position in table_positions:
+            current.blocks.append(
+                TableBlock(
+                    id="data",
+                    slot_id="body",
+                    header=["项目", "口径"],
+                    rows=[[f"项目{position}", "完整口径"]],
+                )
+            )
+        # Different layouts/footers used to conceal the same dominant form.
+        current.layout_id = "table" if position % 2 else "bullets"
+        current.blocks.extend(
+            TextBlock(id=f"footer-{i}", slot_id="body", text=f"边界{i}")
+            for i in range(position % 3)
+        )
+        slides.append(current)
+        plans[current.id] = plan(
+            evidence=[],
+            evidence_kind="narrative",
+            narrative_role="supporting",
+            page_role="cover" if position == 1 else "content",
+        )
+    issues = check_report_quality(
+        Deck(id="d", title="项目评审", theme_id="enterprise", slides=slides),
+        plans,
+        {},
+        DeckBlueprint(),
+        ReportBrief(),
+    )
+    warnings = [issue for issue in issues if issue.code == "table_overuse"]
+    assert bool(warnings) == expected
+    assert all(issue.severity == "warning" for issue in warnings)
+    assert "repeated_layout" not in {issue.code for issue in issues}
+
+
 def test_preview_fingerprint_changes_with_content_and_theme():
     deck = Deck(id="d", title="报告", theme_id="enterprise", slides=[slide()])
     original = preview_fingerprint(deck, get_theme("enterprise"))
@@ -906,7 +952,7 @@ def test_preview_timeout_is_retryable(monkeypatch):
     assert load_preview_status(key)["status"] == "failed"
 
 
-def test_curated_table_keeps_every_original_row_in_notes():
+def test_curated_summary_keeps_every_original_table_row_on_canvas():
     table = TableBlock(
         id="details",
         slot_id="body",
@@ -939,5 +985,5 @@ def test_curated_table_keeps_every_original_row_in_notes():
         ),
         curate=True,
     )
-    for row in table.rows:
-        assert " / ".join(row) in result.speaker_notes
+    assert next(b for b in result.blocks if b.id == table.id).rows == table.rows
+    assert table.id in iter_leaf_block_ids(result.layout_tree)

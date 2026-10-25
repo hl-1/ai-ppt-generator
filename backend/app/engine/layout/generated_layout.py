@@ -97,7 +97,10 @@ def safe_layout(slide: Slide, *, paired: bool = False) -> Slide:
 
 def _score(slide: Slide, theme: Theme) -> float:
     issues = validate_slide(slide, theme=theme)
-    score = 1000 * sum(issue.severity == "error" and issue.code != "overflow" for issue in issues)
+    # A cosmetic grouping preference must never beat a layout that actually
+    # fits. Count overflow errors before comparing the size of any remaining
+    # shortage; otherwise compact label/detail rows get flattened and clipped.
+    score = 1000 * sum(issue.severity == "error" for issue in issues)
     placed = placed_by_block_id(slide)
     block_map = {block.id: block for block in slide.blocks}
 
