@@ -35,6 +35,7 @@ class Project(Base):
     # 整份文字量：concise / medium / detailed
     content_density: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
     report_brief: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    instructions: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, default=list)
     travel_conditions: Mapped[dict | None] = mapped_column(JSONB)
     travel_research_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     travel_booking_states: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

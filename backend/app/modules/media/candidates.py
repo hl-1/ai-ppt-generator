@@ -10,6 +10,7 @@ from app.infrastructure.providers.images.base import ImageCandidate, ImageReques
 from app.infrastructure.providers.images.errors import ImageFetchError
 from app.infrastructure.providers.images.unsplash import UnsplashImageProvider
 from app.infrastructure.redis.client import get_redis
+from app.infrastructure.redis.namespace import redis_key
 from app.modules.media.schemas import ImageSearchPublic
 
 TTL = 30 * 60
@@ -28,7 +29,7 @@ def stock_provider(client: httpx.AsyncClient) -> UnsplashImageProvider:
 async def search_candidates(project_id: uuid.UUID, request: ImageRequest) -> ImageSearchPublic:
     signature = hashlib.sha256(request.model_dump_json().encode()).hexdigest()[:32]
     search_id = signature
-    key = f"image-candidates:{project_id}:{search_id}"
+    key = redis_key(f"image-candidates:{project_id}:{search_id}")
     cached = await get_redis().get(key)
     if cached:
         return ImageSearchPublic.model_validate_json(cached)
@@ -48,7 +49,7 @@ async def load_candidate(
 ) -> ImageCandidate:
     if not search_id.isalnum():
         raise ImageFetchError("候选结果已过期，请重新搜索")
-    cached = await get_redis().get(f"image-candidates:{project_id}:{search_id}")
+    cached = await get_redis().get(redis_key(f"image-candidates:{project_id}:{search_id}"))
     if not cached:
         raise ImageFetchError("候选结果已过期，请重新搜索")
     result = ImageSearchPublic.model_validate(json.loads(cached))

@@ -1,11 +1,12 @@
 import { ArrowRight, ArrowUp, Check, FileText, Loader2, Monitor } from 'lucide-react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { request } from '@/api/client'
 import { AssistantMessage, ConversationHeader } from '@/components/WorkspaceLayout'
 import type { Outline } from '@/features/outline/types'
-import type { ProjectDetail, ProjectSource } from '@/features/projects/types'
+import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
+import { AgentTaskCenter } from '@/features/agents/AgentTaskCenter'
 
 export function ProjectBrief({
   project,
@@ -16,6 +17,10 @@ export function ProjectBrief({
   outline?: Outline | null
   ready?: boolean
 }) {
+  const instructions = useQuery({
+    queryKey: ['projects', project.id, 'instructions'],
+    queryFn: () => request<Array<{ id: string; content: string }>>(`/projects/${project.id}/instructions`),
+  })
   return (
     <div className="space-y-5">
       <p className="text-center text-[12px] text-ink-muted">
@@ -43,6 +48,14 @@ export function ProjectBrief({
                 {source.char_count > 600 && <span className="text-ink-muted">…</span>}
               </p>
             )}
+          </div>
+        </div>
+      ))}
+      {instructions.data?.map((instruction) => (
+        <div key={instruction.id} className="flex justify-end">
+          <div className="max-w-[94%] rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">
+            <p className="mb-1 text-[12px] text-ink-muted">补充要求</p>
+            <p className="whitespace-pre-wrap break-words">{instruction.content}</p>
           </div>
         </div>
       ))}
@@ -109,7 +122,7 @@ export function ProjectBrief({
   )
 }
 
-/** 大纲阶段补充要求沿用真实素材与生成接口，修改后由右侧再次确认。 */
+/** 补充要求独立存储；大纲仍由用户确认。 */
 export function OutlineConversation({
   project,
   outline,
@@ -122,17 +135,18 @@ export function OutlineConversation({
   const [draft, setDraft] = useState('')
   const [savedSource, setSavedSource] = useState<{
     instruction: string
-    source: ProjectSource
+    id: string
   } | null>(null)
   const queryClient = useQueryClient()
   const update = useMutation({
     mutationFn: async (instruction: string) => {
       if (savedSource?.instruction !== instruction) {
-        const source = await request<ProjectSource>(`/projects/${project.id}/sources`, {
+        const id = crypto.randomUUID()
+        await request(`/projects/${project.id}/instructions`, {
           method: 'POST',
-          body: JSON.stringify({ kind: 'text', content: `补充要求：${instruction}` }),
+          body: JSON.stringify({ content: instruction, request_key: id }),
         })
-        setSavedSource({ instruction, source })
+        setSavedSource({ instruction, id })
       }
       await request(`/projects/${project.id}/outline/generate`, { method: 'POST' })
     },
@@ -153,6 +167,7 @@ export function OutlineConversation({
       <ConversationHeader title={project.title} stage={1} />
       <div className="conversation-scroll">
         <ProjectBrief project={project} outline={outline} />
+        <div className="mt-4"><AgentTaskCenter projectId={project.id} /></div>
         {update.isError && (
           <p
             role="alert"

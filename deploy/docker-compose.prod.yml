@@ -40,6 +40,7 @@ services:
       APP_ENV: production
       DATABASE_URL: postgresql+asyncpg://aippt:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/aippt
       REDIS_URL: redis://redis:6379/0
+      REDIS_PREFIX: ${REDIS_PREFIX-}
     volumes:
       - ../shared:/app/shared:ro
     # 直接用镜像里的 venv 可执行文件，避免 uv run 在运行期再做一次环境同步
@@ -58,6 +59,7 @@ services:
       APP_ENV: production
       DATABASE_URL: postgresql+asyncpg://aippt:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/aippt
       REDIS_URL: redis://redis:6379/0
+      REDIS_PREFIX: ${REDIS_PREFIX-}
     volumes:
       - ../shared:/app/shared:ro
       - storage_data:/app/.local/runtime/storage
@@ -84,6 +86,7 @@ services:
       APP_ENV: production
       DATABASE_URL: postgresql+asyncpg://aippt:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/aippt
       REDIS_URL: redis://redis:6379/0
+      REDIS_PREFIX: ${REDIS_PREFIX-}
     volumes:
       - ../shared:/app/shared:ro
       - storage_data:/app/.local/runtime/storage

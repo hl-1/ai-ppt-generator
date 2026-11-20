@@ -1,7 +1,8 @@
 # AI PPT Generator
 
 从主题、长文本或 PDF / Word / Markdown 文档生成大纲，通过异步任务生成和编辑幻灯片，
-导出可编辑的 PPTX。项目提供 React 前端、FastAPI API/ARQ Worker，以及可选 Java 后端。
+导出可编辑的 PPTX。后端统一使用 Python，提供 FastAPI API 和 ARQ Worker；
+前端使用 React，流程图渲染使用 Node.js 引擎。
 
 ## 项目结构
 
@@ -9,11 +10,10 @@
 ai-ppt-generator/
 ├── backend/                # Python API、Worker、迁移和测试
 ├── frontend/               # React 前端
-├── java-backend/            # 可选 Java 后端
-├── shared/                 # 跨端设计规则、主题、布局和样例
-├── tools/diagram-engine/   # Python、Java 共用流程图引擎
+├── shared/                 # 版本化技能、跨端设计规则、主题、布局和样例
+├── tools/diagram-engine/   # Python 后端调用的 Node.js 流程图引擎
 ├── scripts/                # 初始化、启动、停止、重启和检查
-├── ops/                    # 开发环境 Compose
+├── ops/                    # 历史开发 Compose，本机共享中间件不从此启动
 ├── deploy/                 # 全部生产配置、Dockerfile、环境模板
 ├── docs/                   # 当前文档及 archive/ 历史记录
 ├── .local/                 # 本地运行数据、日志、报告、截图和缓存
@@ -22,7 +22,9 @@ ai-ppt-generator/
 ```
 
 后端应用按 `api / core / infrastructure / modules / engine / worker` 组织，
-业务模块包括认证、项目、大纲、幻灯片、媒体和旅行。目录职责见
+业务模块包括任务执行、认证、项目、大纲、幻灯片、媒体和旅行。八类技能由
+`shared/skills/` 注册，支持有预算的工具循环、持久化任务、取消、恢复和编辑提案。
+实现与回退方式见 [Skill 与任务架构](docs/skill-agent-refactor.md)。目录职责见
 [架构说明](docs/architecture.md)。
 
 ## 快速开始
@@ -30,10 +32,12 @@ ai-ppt-generator/
 需要 Python 3.12+、uv、Node.js 22+ 和 Docker Compose v2。在根目录执行：
 
 ```bash
-python scripts/dev.py init
+python3 scripts/dev.py init
 make install
 make fonts
 # 编辑 backend/.env，填写模型与外部服务配置
+make up       # 检查既有项目 PostgreSQL 与共享 Redis
+make migrate  # 显式应用数据库迁移
 make start
 ```
 
@@ -41,7 +45,9 @@ make start
 后台日志位于 `.local/logs/`。使用 `make stop` 停止本项目管理的服务，
 `make restart` 同时重启 API、Worker 和前端。
 
-需要分别调试时使用 `make up`、`make migrate`，再分别运行
+共享中间件由相邻的 `dev-infra/` 管理。本地复用 PostgreSQL 39432 和共享 Redis 16379/15，
+应用命令不会创建或停止中间件。共享服务需启动时，在 `dev-infra/` 按其文档执行 `make dev`。
+需要分别调试时，在连接检查和迁移后运行
 `make dev-api`、`make dev-worker`、`make dev-web`。
 
 ## 常用命令
@@ -50,7 +56,6 @@ make start
 | --- | --- |
 | `make test` / `make lint` | Python 测试和代码检查 |
 | `make build-web` | 前端类型检查和生产构建 |
-| `make test-java` | 可选 Java 后端测试 |
 | `make check` | 后端检查、测试与前端检查、构建 |
 | `make gen-api` | 从 OpenAPI 更新前端接口类型 |
 | `make regression` | 固定语料的可编辑性、排版和主题回归 |
@@ -69,6 +74,7 @@ docker compose --env-file deploy/.env.production -f deploy/docker-compose.prod.y
 ## 文档
 
 - [架构与依赖](docs/architecture.md)
+- [Skill、任务恢复与迁移回退](docs/skill-agent-refactor.md)
 - [安装、开发、调试和测试](docs/development.md)
 - [配置位置与读取顺序](docs/configuration.md)
 - [当前生产部署](docs/deployment.md)

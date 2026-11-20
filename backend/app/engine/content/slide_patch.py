@@ -17,6 +17,9 @@ from app.engine.content.content import (
     CalloutVariant,
     CardItem,
     CardsBlock,
+    DiagramBlock,
+    DiagramEdge,
+    DiagramNode,
     KpiBlock,
     TableBlock,
     TextBlock,
@@ -75,8 +78,17 @@ class CalloutPatch(BaseModel):
     variant: CalloutVariant = "note"
 
 
+class DiagramPatch(BaseModel):
+    block_id: str
+    type: Literal["diagram"] = "diagram"
+    diagram_type: Literal["flow", "timeline", "cycle"]
+    direction: Literal["TB", "LR", "BT", "RL"] = "TB"
+    nodes: list[DiagramNode] = Field(min_length=1)
+    edges: list[DiagramEdge] = Field(default_factory=list)
+
+
 BlockPatch = Annotated[
-    TextPatch | BulletsPatch | KpiPatch | TablePatch | CardsPatch | CalloutPatch,
+    TextPatch | BulletsPatch | KpiPatch | TablePatch | CardsPatch | CalloutPatch | DiagramPatch,
     Field(discriminator="type"),
 ]
 
@@ -128,7 +140,7 @@ def filter_patches(blocks: list[Block], patches: list[BlockPatch]) -> PatchFilte
         if block is None:
             discarded.append(DiscardedPatch(block_id=patch.block_id, reason="内容块不存在"))
             continue
-        if not is_editable_block(block):
+        if not is_editable_block(block) and not isinstance(block, DiagramBlock):
             discarded.append(
                 DiscardedPatch(block_id=patch.block_id, reason="该类型块不支持 AI 文字修改")
             )
@@ -173,7 +185,7 @@ def apply_patches(blocks: list[Block], patches: list[BlockPatch]) -> list[Block]
 
 def content_snapshot(
     block: Block,
-) -> TextPatch | BulletsPatch | KpiPatch | TablePatch | CardsPatch | CalloutPatch:
+) -> BlockPatch:
     """抽出块的可写内容，供提案 before/after 对比。"""
     match block:
         case TextBlock():
@@ -207,6 +219,14 @@ def content_snapshot(
                 text=block.text,
                 icon=block.icon,
                 variant=block.variant,
+            )
+        case DiagramBlock():
+            return DiagramPatch(
+                block_id=block.id,
+                diagram_type=block.diagram_type,
+                direction=block.direction,
+                nodes=block.nodes,
+                edges=block.edges,
             )
         case _:
             raise TypeError(f"块类型 {block.type} 不支持内容快照")
@@ -244,6 +264,21 @@ def _apply_one(block: Block, patch: BlockPatch) -> Block:
                     "text": patch.text,
                     "icon": patch.icon,
                     "variant": patch.variant,
+                }
+            )
+        case DiagramBlock(), DiagramPatch():
+            from app.engine.diagram.mermaid import mermaid_for_diagram
+
+            return block.model_copy(
+                update={
+                    "diagram_type": patch.diagram_type,
+                    "direction": patch.direction,
+                    "nodes": patch.nodes,
+                    "edges": patch.edges,
+                    "geometry": None,
+                    "mermaid": mermaid_for_diagram(
+                        patch.diagram_type, patch.nodes, patch.edges, direction=patch.direction
+                    ),
                 }
             )
         case _:

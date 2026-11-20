@@ -1,28 +1,38 @@
-"""Run the repository's checks; add --java for the optional Java backend."""
+"""Run the Python backend and React frontend checks."""
 
 import argparse
 import subprocess
 import sys
 
-from dev import ROOT, executable
+from dev import PYTHON, ROOT, executable
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--java", action="store_true")
-    args = parser.parse_args()
+    parser.parse_args()
     commands = [
-        ("backend", ["uv", "run", "ruff", "check", "."]),
-        ("backend", ["uv", "run", "ruff", "check", "../scripts", "--config", "pyproject.toml"]),
-        ("backend", ["uv", "run", "pytest"]),
+        ("backend", [str(PYTHON), "-m", "ruff", "check", "."]),
+        (
+            "backend",
+            [
+                str(PYTHON),
+                "-m",
+                "ruff",
+                "check",
+                "../scripts",
+                "--config",
+                "pyproject.toml",
+            ],
+        ),
+        ("backend", [str(PYTHON), str(ROOT / "scripts/test_local.py")]),
         ("frontend", ["npm", "run", "lint"]),
         ("frontend", ["npm", "run", "build"]),
     ]
-    if args.java:
-        commands.append(("java-backend", ["mvn", "test"]))
     for directory, command in commands:
         print(f"[{directory}] {' '.join(command)}", flush=True)
-        result = subprocess.run([executable(command[0]), *command[1:]], cwd=ROOT / directory)
+        result = subprocess.run(
+            [executable(command[0]), *command[1:]], cwd=ROOT / directory, check=False
+        )
         if result.returncode:
             return result.returncode
     return 0

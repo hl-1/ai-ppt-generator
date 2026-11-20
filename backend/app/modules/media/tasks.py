@@ -9,6 +9,7 @@ from app.engine.layout.theme import resolve_project_theme
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.providers.images.pipeline import create_image_pipeline
 from app.infrastructure.redis.client import get_redis
+from app.infrastructure.redis.namespace import redis_key
 from app.modules.decks.service import load_slides, to_content_slide
 from app.modules.media.jobs import lock_slide
 from app.modules.media.slide_images import resolve_slide_images
@@ -69,7 +70,10 @@ async def generate_slide_images(
     async def reserve(asset_id: str) -> bool:
         return bool(
             await get_redis().set(
-                f"image-reservation:{project_id}:{asset_id}", job_id, nx=True, ex=6 * 60 * 60
+                redis_key(f"image-reservation:{project_id}:{asset_id}"),
+                job_id,
+                nx=True,
+                ex=6 * 60 * 60,
             )
         )
 

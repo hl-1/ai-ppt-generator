@@ -46,6 +46,20 @@ async def _enqueue(
     # 放在任务里清会与「先取消再立刻重发」的时序抢跑。
     await clear_cancel(project.id)
     job_id = f"deck-{project.id}-{uuid.uuid4().hex}"
+    from app.core.config import get_settings
+
+    if get_settings().agent_runs_enabled:
+        from app.modules.agents.service import dispatch, track_domain_run
+
+        run = await track_domain_run(
+            session,
+            project,
+            "slide-writing",
+            {"kind": "deck", "slide_ids": [str(s) for s in slide_ids]},
+            job_id,
+        )
+        await dispatch(run, queue)
+        return job_id
     try:
         job = await queue.enqueue_job(
             "generate_deck",
@@ -91,7 +105,10 @@ async def generate_deck(
     pending_ids = [slide.id for slide in pending]
     previous_status = project.status
     project.status = "generating"
-    await session.commit()
+    from app.core.config import get_settings
+
+    if not get_settings().agent_runs_enabled:
+        await session.commit()
 
     job_id = await _enqueue(queue, session, project, pending_ids, previous_status=previous_status)
     await deck_events.publish(
@@ -131,7 +148,10 @@ async def retry_slide(
     previous_status = project.status
     reset_slide_for_regeneration(target, layout_mode=project.layout_mode)
     project.status = "generating"
-    await session.commit()
+    from app.core.config import get_settings
+
+    if not get_settings().agent_runs_enabled:
+        await session.commit()
 
     job_id = await _enqueue(queue, session, project, [slide_id], previous_status=previous_status)
     return DeckGenerateAccepted(job_id=job_id, total=len(slides), pending=1)
@@ -143,6 +163,10 @@ async def cancel_deck(project: OwnedProject, session: SessionDep) -> Response:
     if deck_status(slides, project_status=project.status) != "generating":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="当前没有生成任务")
     await request_cancel(project.id)
+    from app.modules.agents.service import request_domain_cancel
+
+    await request_domain_cancel(session, project.id, "slide-writing")
+    await session.commit()
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 

@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+import copy
+import uuid
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.modules.agents.models import AgentConversation, AgentEvent, AgentMessage, AgentRun
+from app.modules.agents.schemas import RunCreate, RunPublic
+from app.modules.agents.skills import load_skill
+from app.modules.decks.models import Slide
+from app.modules.projects.models import Project
+
+TERMINAL = {"completed", "failed", "cancelled", "budget_exhausted"}
+
+
+def public_run(run: AgentRun) -> RunPublic:
+    result = RunPublic.model_validate(run)
+    # The detailed source snapshot belongs to execution, not list responses.
+    result.input = {
+        k: v
+        for k, v in run.input.items()
+        if k in {"slide_id", "revision", "slide_title", "regenerate_all", "input_version"}
+    }
+    result.usage = run.state.get("usage", {})
+    result.progress = run.state.get("progress", "")
+    return result
+
+
+async def add_event(session: AsyncSession, run: AgentRun, kind: str, data: dict):
+    run.event_seq += 1
+    session.add(AgentEvent(run_id=run.id, seq=run.event_seq, kind=kind, data=copy.deepcopy(data)))
+
+
+async def conversation(session: AsyncSession, project: Project) -> AgentConversation:
+    # All callers lock the project first, so creation is unique without a race.
+    row = await session.scalar(
+        select(AgentConversation).where(AgentConversation.project_id == project.id)
+    )
+    if row is None:
+        row = AgentConversation(project_id=project.id)
+        session.add(row)
+        await session.flush()
+    return row
+
+
+def source_snapshot(project: Project) -> list[dict]:
+    return [
+        {"ref": f"S{i}:{j}", **section}
+        for i, source in enumerate(project.sources, 1)
+        for j, section in enumerate(source.sections, 1)
+    ]
+
+
+async def create_run(session: AsyncSession, project: Project, body: RunCreate) -> AgentRun:
+    if not get_settings().agent_runs_enabled:
+        raise HTTPException(503, "任务服务尚未启用")
+    await session.refresh(project, with_for_update=True)
+    old = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.project_id == project.id, AgentRun.request_key == body.request_key
+        )
+    )
+    if old:
+        if (
+            old.skill_name != body.skill
+            or old.instruction != body.instruction.strip()
+            or old.input.get("slide_id") != (str(body.slide_id) if body.slide_id else None)
+            or old.input.get("revision") != body.revision
+            or old.input.get("regenerate_all") != body.regenerate_all
+        ):
+            raise HTTPException(409, "请求标识已用于其他内容")
+        return old
+    from app.modules.outlines.inputs import project_input_signature
+
+    snapshot = {
+        "sources": source_snapshot(project),
+        "input_version": project_input_signature(project),
+        "outline_revision": project.outline.revision if project.outline else None,
+        "title": project.title,
+        "audience": project.audience,
+        "tone": project.tone,
+        "page_count": project.page_count,
+        "theme_id": project.theme_id,
+        "theme_overrides": project.theme_overrides,
+        "instructions": project.instructions,
+        **body.model_dump(mode="json", exclude={"instruction", "skill", "request_key"}),
+    }
+    if body.skill == "slide-editing":
+        if not body.slide_id or not body.instruction.strip() or len(body.instruction.strip()) > 500:
+            raise HTTPException(422, "页面修改需要页面、版本和 1–500 字指令")
+        slide = await session.scalar(
+            select(Slide).where(Slide.id == body.slide_id, Slide.project_id == project.id)
+        )
+        if slide is None:
+            raise HTTPException(404, "页面不存在")
+        from app.modules.decks.router._shared import _ensure_editable
+
+        _ensure_editable(slide, body.revision)
+        snapshot["slide"] = {
+            key: copy.deepcopy(getattr(slide, key))
+            for key in ("blocks", "layout_tree", "layout_mode", "layout_id", "title", "revision")
+        }
+        snapshot["slide_title"] = slide.title
+    if body.skill == "outline-planning":
+        if project.outline and project.outline.status in {"generating", "confirmed"}:
+            raise HTTPException(409, "请等待当前大纲完成或先取消确认")
+        if not any(source.char_count for source in project.sources):
+            raise HTTPException(422, "请先添加输入材料")
+    if body.skill == "slide-writing" and (
+        not project.outline or project.outline.status != "confirmed"
+    ):
+        raise HTTPException(409, "请先确认大纲")
+    skill = load_skill(body.skill)
+    thread = await conversation(session, project)
+    if body.skill == "slide-editing":
+        previous = (
+            await session.scalars(
+                select(AgentMessage)
+                .where(
+                    AgentMessage.conversation_id == thread.id,
+                    AgentMessage.role == "user",
+                    AgentMessage.details["slide_id"].astext == str(body.slide_id),
+                )
+                .order_by(AgentMessage.created_at.desc())
+                .limit(5)
+            )
+        ).all()
+        snapshot["history"] = [
+            {"instruction": m.content[:500], "note": None} for m in reversed(previous)
+        ]
+    run = AgentRun(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        conversation_id=thread.id,
+        request_key=body.request_key,
+        skill_name=skill.name,
+        skill=skill.model_dump(),
+        instruction=body.instruction.strip(),
+        input=copy.deepcopy(snapshot),
+        state={},
+        event_seq=0,
+    )
+    session.add(run)
+    await session.flush()
+    session.add(
+        AgentMessage(
+            conversation_id=thread.id,
+            run_id=run.id,
+            role="user",
+            content=run.instruction or skill.description,
+            details={
+                "skill": skill.name,
+                "slide_id": snapshot.get("slide_id"),
+                "slide_title": snapshot.get("slide_title"),
+            },
+        )
+    )
+    await add_event(session, run, "queued", {"message": "任务已保存，等待执行"})
+    await session.commit()
+    return run
+
+
+async def dispatch(run: AgentRun, queue) -> None:
+    # The durable queued row is the outbox. Reconciliation retries any enqueue gap.
+    try:
+        await queue.enqueue_job(
+            "execute_agent_run", str(run.id), _job_id=f"agent-{run.id}-{run.attempt}"
+        )
+    except Exception:
+        pass
+
+
+async def request_domain_cancel(session, project_id, skill_name):
+    rows = (
+        await session.scalars(
+            select(AgentRun)
+            .where(
+                AgentRun.project_id == project_id,
+                AgentRun.skill_name == skill_name,
+                AgentRun.status.in_(["queued", "running"]),
+            )
+            .with_for_update()
+        )
+    ).all()
+    for row in rows:
+        row.cancel_requested = True
+        await add_event(session, row, "cancel_requested", {"message": "已请求取消"})
+
+
+async def track_domain_run(session, project, skill_name, prepared, request_key):
+    """Compatibility routes commit their domain state and outbox together."""
+    from app.modules.outlines.inputs import project_input_signature
+
+    await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
+    thread = await conversation(session, project)
+    skill = load_skill(skill_name)
+    run = AgentRun(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        conversation_id=thread.id,
+        request_key=request_key,
+        skill_name=skill_name,
+        skill=skill.model_dump(),
+        instruction="",
+        input={
+            "sources": source_snapshot(project),
+            "input_version": project_input_signature(project),
+            "title": project.title,
+            "page_count": project.page_count,
+            "regenerate_all": False,
+            "outline_revision": project.outline.revision if project.outline else None,
+        },
+        state={"prepared": prepared, "legacy_domain": True},
+        event_seq=0,
+    )
+    session.add(run)
+    await session.flush()
+    session.add(
+        AgentMessage(
+            conversation_id=thread.id,
+            run_id=run.id,
+            role="user",
+            content=skill.description,
+            details={"skill": skill.name},
+        )
+    )
+    await add_event(session, run, "queued", {"message": "任务已保存，等待执行"})
+    await session.commit()
+    return run

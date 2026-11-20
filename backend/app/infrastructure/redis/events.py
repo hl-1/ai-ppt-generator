@@ -3,6 +3,7 @@ import uuid
 from pydantic import BaseModel
 
 from app.infrastructure.redis.client import get_redis
+from app.infrastructure.redis.namespace import redis_key
 
 SNAPSHOT_TTL_SECONDS = 60 * 60
 
@@ -15,7 +16,7 @@ class EventStream[EventT: BaseModel]:
     """
 
     def __init__(self, name: str, event_type: type[EventT]) -> None:
-        self._name = name
+        self._name = redis_key(name)
         self._event_type = event_type
 
     def channel(self, key: uuid.UUID) -> str:

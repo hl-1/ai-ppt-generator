@@ -5,12 +5,13 @@ from pathlib import Path
 
 import httpx
 import pytest
+from langchain_openai import ChatOpenAI
+
 from app.core import paths
 from app.core.config import Settings
 from app.infrastructure.llm import client as llm_client
 from app.infrastructure.providers.images.base import ImageRequest
 from app.infrastructure.providers.images.generated import GeneratedImageProvider
-from langchain_openai import ChatOpenAI
 
 
 @pytest.mark.parametrize("enabled", [False, True])

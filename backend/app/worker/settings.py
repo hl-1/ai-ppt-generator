@@ -1,7 +1,10 @@
+from arq import cron
 from arq.connections import RedisSettings
 
 from app.core.config import get_settings
 from app.infrastructure.database import models  # noqa: F401  # Worker 独立启动时注册全部模型
+from app.infrastructure.redis.namespace import redis_key
+from app.modules.agents.tasks import execute_agent_run, reconcile_agent_runs
 from app.modules.decks.preview_tasks import generate_preview
 from app.modules.decks.tasks import generate_deck
 from app.modules.media.tasks import generate_slide_images
@@ -18,6 +21,7 @@ class WorkerSettings:
         generate_preview,
         generate_slide_images,
         generate_travel_research,
+        execute_agent_run,
     ]
     on_startup = startup
     on_shutdown = shutdown
@@ -27,3 +31,7 @@ class WorkerSettings:
     job_timeout = 15 * 60
     max_tries = MAX_TRIES
     allow_abort_jobs = True
+    queue_name = redis_key("arq:queue")
+    cron_jobs = [cron(reconcile_agent_runs, second={0, 30}, run_at_startup=True)]
+    job_completion_wait = 15
+    log_results = False

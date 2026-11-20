@@ -95,10 +95,20 @@ class StructuredChatClient:
             if max_tokens is None
             else self._model.model_copy(update={"max_tokens": max_tokens})
         )
+        from app.modules.agents.runtime import execution_context
+
+        context = execution_context.get()
+        if context and context.state.get("task_instruction"):
+            system += "\n当前用户任务要求：\n" + context.state["task_instruction"]
         chain = _PROMPT | model.with_structured_output(schema, method="json_mode", include_raw=True)
+        reserved = max(256, (len(system) + len(user)) // 2) + (max_tokens or 4096)
+        if context:
+            await context.before_model(reserved)
         try:
             response = await chain.ainvoke({"system": system, "user": user})
             raw = response.get("raw") if isinstance(response, dict) else None
+            if context:
+                await context.after_model(raw, reserved)
             if not isinstance(raw, BaseMessage):
                 raise InvalidModelOutputError("模型未返回可解析的内容")
             if raw.response_metadata.get("finish_reason") == "length":

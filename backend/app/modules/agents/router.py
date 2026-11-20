@@ -1,0 +1,381 @@
+import asyncio
+import copy
+import hashlib
+import json
+import uuid
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from app.engine.layout.flex_layout import FlexContainer
+from app.engine.layout.theme import resolve_project_theme
+from app.infrastructure.database.session import async_session_factory
+from app.modules.agents.models import (
+    AgentArtifact,
+    AgentConversation,
+    AgentEvent,
+    AgentMessage,
+    AgentRun,
+)
+from app.modules.agents.schemas import (
+    InstructionCreate,
+    MessagePublic,
+    ProposalApply,
+    RunCreate,
+    RunPublic,
+)
+from app.modules.agents.service import (
+    TERMINAL,
+    add_event,
+    conversation,
+    create_run,
+    dispatch,
+    public_run,
+)
+from app.modules.decks.models import Slide
+from app.modules.decks.router._shared import QueueDep, SessionDep, _ensure_editable
+from app.modules.decks.schemas import AiEditApplyRequest, SlidePublic
+from app.modules.projects.router import OwnedProject
+
+router = APIRouter(prefix="/projects/{project_id}", tags=["agents"])
+
+
+async def owned_run(session, project, run_id, *, lock=False):
+    query = select(AgentRun).where(AgentRun.id == run_id, AgentRun.project_id == project.id)
+    if lock:
+        query = query.with_for_update()
+    row = await session.scalar(query)
+    if row is None:
+        raise HTTPException(404, "任务不存在")
+    return row
+
+
+@router.post("/agent-runs", response_model=RunPublic, status_code=202)
+async def start_run(body: RunCreate, project: OwnedProject, session: SessionDep, queue: QueueDep):
+    row = await create_run(session, project, body)
+    await dispatch(row, queue)
+    return public_run(row)
+
+
+@router.get("/agent-runs", response_model=list[RunPublic])
+async def list_runs(project: OwnedProject, session: SessionDep):
+    rows = await session.scalars(
+        select(AgentRun)
+        .where(AgentRun.project_id == project.id)
+        .order_by(AgentRun.created_at.desc())
+        .limit(100)
+    )
+    return [public_run(row) for row in rows]
+
+
+@router.get("/agent-runs/{run_id}", response_model=RunPublic)
+async def get_run(run_id: uuid.UUID, project: OwnedProject, session: SessionDep):
+    return public_run(await owned_run(session, project, run_id))
+
+
+@router.post("/agent-runs/{run_id}/cancel", response_model=RunPublic)
+async def cancel_run(run_id: uuid.UUID, project: OwnedProject, session: SessionDep):
+    await session.refresh(project, with_for_update=True)
+    row = await owned_run(session, project, run_id, lock=True)
+    if row.status not in TERMINAL:
+        row.cancel_requested = True
+        if row.status == "queued":
+            row.status, row.finish_reason = "cancelled", "cancelled"
+            session.add(
+                AgentMessage(
+                    conversation_id=row.conversation_id,
+                    run_id=row.id,
+                    role="assistant",
+                    content="任务已取消",
+                    details={"status": "cancelled"},
+                )
+            )
+        prepared = row.state.get("prepared", {})
+        if (
+            prepared.get("kind") == "outline"
+            and project.outline
+            and project.outline.job_id == prepared.get("job_id")
+            and project.outline.status == "generating"
+        ):
+            project.outline.status = "cancelled"
+        if (
+            row.status == "cancelled"
+            and prepared.get("kind") == "deck"
+            and project.status == "generating"
+        ):
+            project.status = "outline_ready"
+        if row.status == "cancelled" and prepared.get("kind") == "travel":
+            from app.modules.travel.models import TravelResearch
+
+            research = await session.get(TravelResearch, uuid.UUID(prepared["research_id"]))
+            if research and research.status == "queued":
+                research.status, research.error_code = "failed", "cancelled"
+        await add_event(session, row, "cancel_requested", {"message": "已请求取消"})
+        await session.commit()
+    return public_run(row)
+
+
+class RetryRequest(BaseModel):
+    request_key: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/agent-runs/{run_id}/retry", response_model=RunPublic, status_code=202)
+async def retry_run(
+    run_id: uuid.UUID,
+    body: RetryRequest,
+    project: OwnedProject,
+    session: SessionDep,
+    queue: QueueDep,
+):
+    row = await owned_run(session, project, run_id)
+    if row.status not in TERMINAL:
+        raise HTTPException(409, "任务仍在执行")
+    slide_id = row.input.get("slide_id")
+    revision = row.input.get("revision")
+    if slide_id:
+        slide = await session.get(Slide, uuid.UUID(slide_id))
+        revision = slide.revision if slide else revision
+    new = await create_run(
+        session,
+        project,
+        RunCreate(
+            skill=row.skill_name,
+            instruction=row.instruction,
+            request_key=body.request_key,
+            slide_id=slide_id,
+            revision=revision,
+            regenerate_all=row.input.get("regenerate_all", False),
+        ),
+    )
+    await dispatch(new, queue)
+    return public_run(new)
+
+
+@router.get("/conversation/messages", response_model=list[MessagePublic])
+async def messages(project: OwnedProject, session: SessionDep):
+    rows = (
+        await session.scalars(
+            select(AgentMessage)
+            .join(AgentConversation, AgentConversation.id == AgentMessage.conversation_id)
+            .where(AgentConversation.project_id == project.id)
+            .order_by(AgentMessage.created_at.desc())
+            .limit(200)
+        )
+    ).all()
+    return list(reversed(rows))
+
+
+@router.get("/instructions")
+async def instructions(project: OwnedProject):
+    return project.instructions
+
+
+@router.post("/instructions", status_code=201)
+async def add_instruction(body: InstructionCreate, project: OwnedProject, session: SessionDep):
+    await session.refresh(project, with_for_update=True)
+    if project.outline and project.outline.status in {"confirmed", "generating"}:
+        raise HTTPException(409, "请先等待大纲完成或取消确认")
+    existing = next((i for i in project.instructions if i["id"] == body.request_key), None)
+    if existing:
+        if existing["content"] != body.content.strip():
+            raise HTTPException(409, "请求标识已用于其他内容")
+        return existing
+    entry = {"id": body.request_key, "content": body.content.strip()}
+    if not entry["content"]:
+        raise HTTPException(422, "要求不能为空")
+    if len(project.instructions) >= 100:
+        raise HTTPException(422, "补充要求已达 100 条上限")
+    project.instructions = [*project.instructions, entry]
+    thread = await conversation(session, project)
+    session.add(
+        AgentMessage(
+            conversation_id=thread.id,
+            role="user",
+            content=entry["content"],
+            details={"kind": "outline_instruction"},
+        )
+    )
+    await session.commit()
+    return entry
+
+
+@router.get("/agent-runs/{run_id}/events")
+async def events(
+    run_id: uuid.UUID,
+    request: Request,
+    project: OwnedProject,
+    session: SessionDep,
+    after_seq: int = 0,
+):
+    await owned_run(session, project, run_id)
+    try:
+        cursor = max(0, after_seq, int(request.headers.get("last-event-id", "0")))
+    except ValueError:
+        raise HTTPException(422, "事件序号无效") from None
+
+    async def stream():
+        nonlocal cursor
+        while not await request.is_disconnected():
+            async with async_session_factory() as db:
+                rows = (
+                    await db.scalars(
+                        select(AgentEvent)
+                        .where(AgentEvent.run_id == run_id, AgentEvent.seq > cursor)
+                        .order_by(AgentEvent.seq)
+                        .limit(100)
+                    )
+                ).all()
+                current = await db.get(AgentRun, run_id)
+            for event in rows:
+                cursor = event.seq
+                payload = json.dumps(
+                    {"seq": event.seq, "type": event.kind, **event.data}, ensure_ascii=False
+                )
+                yield f"id: {event.seq}\nevent: message\ndata: {payload}\n\n"
+            if not current or (current.status in TERMINAL and cursor >= current.event_seq):
+                return
+            yield ": heartbeat\n\n"
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/proposals/{proposal_id}/dismiss", status_code=204)
+async def dismiss_proposal(proposal_id: uuid.UUID, project: OwnedProject, session: SessionDep):
+    await session.refresh(project, with_for_update=True)
+    artifact = await session.scalar(
+        select(AgentArtifact)
+        .join(AgentRun, AgentRun.id == AgentArtifact.run_id)
+        .where(
+            AgentArtifact.id == proposal_id,
+            AgentRun.project_id == project.id,
+            AgentArtifact.kind == "proposal",
+        )
+        .with_for_update(of=AgentArtifact)
+    )
+    if artifact is None:
+        raise HTTPException(404, "提案不存在")
+    artifact.data = {**artifact.data, "dismissed": True}
+    run = await session.get(AgentRun, artifact.run_id)
+    run.result = {**run.result, "dismissed": True}
+    await session.commit()
+
+
+@router.post("/proposals/{proposal_id}/apply", response_model=SlidePublic)
+async def apply_proposal(
+    proposal_id: uuid.UUID, body: ProposalApply, project: OwnedProject, session: SessionDep
+):
+    # Lock order is project -> proposal -> slide for all partial applications.
+    await session.refresh(project, with_for_update=True)
+    artifact = await session.scalar(
+        select(AgentArtifact)
+        .join(AgentRun, AgentRun.id == AgentArtifact.run_id)
+        .where(
+            AgentArtifact.id == proposal_id,
+            AgentRun.project_id == project.id,
+            AgentArtifact.kind == "proposal",
+        )
+        .with_for_update(of=AgentArtifact)
+    )
+    if artifact is None:
+        raise HTTPException(404, "提案不存在")
+    if artifact.data.get("dismissed"):
+        raise HTTPException(409, "该提案已放弃，请重新生成")
+    signature = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    receipt_key = f"apply:{body.request_key}"
+    receipt = await session.scalar(
+        select(AgentArtifact).where(
+            AgentArtifact.run_id == artifact.run_id, AgentArtifact.artifact_key == receipt_key
+        )
+    )
+    if receipt:
+        if receipt.data["signature"] != signature:
+            raise HTTPException(409, "请求标识已用于其他应用操作")
+        return SlidePublic.model_validate(receipt.data["slide"])
+    run = await session.get(AgentRun, artifact.run_id)
+    slide = await session.scalar(
+        select(Slide)
+        .where(Slide.id == uuid.UUID(run.input["slide_id"]), Slide.project_id == project.id)
+        .with_for_update()
+    )
+    if slide is None:
+        raise HTTPException(404, "页面不存在")
+    _ensure_editable(slide, body.revision)
+    expected = artifact.data.get("applied_revision") or artifact.data["revision"]
+    if expected != slide.revision:
+        raise HTTPException(409, "页面已更新，请重新生成提案")
+    operation = next(
+        (o for o in artifact.data["operations"] if o["block_id"] == body.block_id), None
+    )
+    if operation is None:
+        raise HTTPException(422, "该内容块不在提案内")
+    from app.engine.content.edit_ops import EditStructureError
+    from app.modules.decks.edit_workflow import parse_slide_blocks
+    from app.modules.decks.router.ai_edit import _apply_one
+    from app.modules.decks.service import refresh_slide_issues
+
+    blocks = parse_slide_blocks(slide.blocks)
+    if any(b.id == body.block_id and b.locked for b in blocks):
+        # AI-applied blocks are not marked locked; manual locks always win.
+        raise HTTPException(409, "该内容块已锁定，请重新生成提案")
+    tree = FlexContainer.model_validate(slide.layout_tree) if slide.layout_tree else None
+    content = operation[body.side]
+    request = AiEditApplyRequest(
+        revision=body.revision,
+        op=operation["op"],
+        block_id=body.block_id,
+        after_block_id=operation.get("after_block_id"),
+        side=body.side,
+        replace=content if operation["op"] == "replace" else None,
+        block=content if operation["op"] != "replace" else None,
+    )
+    try:
+        blocks, tree = _apply_one(request, blocks, tree)
+    except (EditStructureError, ValueError) as error:
+        raise HTTPException(422, str(error)) from error
+    slide.blocks = [b.model_dump(mode="json") for b in blocks]
+    slide.layout_tree = tree.model_dump(mode="json") if tree else None
+    refresh_slide_issues(slide, theme=resolve_project_theme(project))
+    if any(i.get("severity") == "error" for i in slide.issues):
+        raise HTTPException(422, "本次应用未通过页面校验，请刷新提案或调整选择顺序")
+    slide.revision += 1
+    await session.flush()
+    await session.refresh(slide, ["updated_at"])
+    data = SlidePublic.model_validate(slide).model_dump(mode="json")
+    artifact.data = {
+        **artifact.data,
+        "applied_revision": slide.revision,
+        "active_sides": {**artifact.data.get("active_sides", {}), body.block_id: body.side},
+    }
+    session.add(
+        AgentArtifact(
+            run_id=run.id,
+            artifact_key=receipt_key,
+            kind="apply_receipt",
+            data={"signature": signature, "slide": copy.deepcopy(data)},
+        )
+    )
+    run.result = {
+        **run.result,
+        "applied_revision": slide.revision,
+        "active_sides": artifact.data["active_sides"],
+    }
+    await add_event(
+        session,
+        run,
+        "proposal_applied",
+        {
+            "message": "已应用所选修改",
+            "block_id": body.block_id,
+            "side": body.side,
+            "revision": slide.revision,
+        },
+    )
+    await session.commit()
+    return SlidePublic.model_validate(data)

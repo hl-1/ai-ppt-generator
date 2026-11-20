@@ -168,6 +168,16 @@ async def generate_outline(
         travel=is_travel(project),
         max_attempts=MAX_TRIES,
     ).model_dump(mode="json")
+    from app.core.config import get_settings
+
+    if get_settings().agent_runs_enabled:
+        from app.modules.agents.service import dispatch, track_domain_run
+
+        run = await track_domain_run(
+            session, project, "outline-planning", {"kind": "outline", "job_id": job_id}, job_id
+        )
+        await dispatch(run, queue)
+        return OutlineGenerateAccepted(job_id=job_id)
     await session.commit()
 
     try:
@@ -281,6 +291,9 @@ async def cancel_outline(
         attempt=execution.attempt if execution else 1,
     )
     outline.status, outline.error, outline.error_code = "cancelled", None, None
+    from app.modules.agents.service import request_domain_cancel
+
+    await request_domain_cancel(session, project.id, "outline-planning")
     if execution:
         event.execution = apply_event(execution, event)
         event.timestamp = event.execution.updated_at

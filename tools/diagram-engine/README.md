@@ -1,9 +1,16 @@
 # Diagram Runtime
 
-The Python and Java backends invoke `engine.mjs` through JSON stdin/stdout. Mermaid parses
+The Python API and worker invoke `engine.mjs` through JSON stdin/stdout. Mermaid parses
 authored source; ELK lays out measured nodes and orthogonal edges, including
 branches, cycles, condition labels and wrapped layers. The derived point geometry
 is saved with each slide and consumed by both the browser and editable PPTX export.
+
+The application workflow is defined by
+[`flowchart-generation`](../../shared/skills/flowchart-generation/SKILL.md).
+Its Python tools (`parse_flowchart`, `generate_flowchart`, `validate_flowchart`) live in
+[`flowchart_tools.py`](../../backend/app/modules/agents/flowchart_tools.py) and reuse this
+runtime. Skills own model guidance; this engine owns parsing and geometry. Page changes
+remain candidates until the existing proposal API applies them.
 
 Requires Node.js 22 or newer. Run `npm ci --no-audit --no-fund` here, or `make install`
 at the repository root. The API and worker both need this runtime. The backend

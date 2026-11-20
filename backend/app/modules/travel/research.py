@@ -303,7 +303,9 @@ async def current_research(session: AsyncSession, project: Project) -> TravelRes
     return None
 
 
-async def create_research(session: AsyncSession, project: Project) -> TravelResearch:
+async def create_research(
+    session: AsyncSession, project: Project, *, commit: bool = True
+) -> TravelResearch:
     await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
     await session.refresh(project, attribute_names=["travel_research_id", "travel_conditions"])
     active = await current_research(session, project)
@@ -328,8 +330,11 @@ async def create_research(session: AsyncSession, project: Project) -> TravelRese
     )
     session.add(research)
     project.travel_research_id = research.id
-    await session.commit()
-    await session.refresh(research)
+    if commit:
+        await session.commit()
+        await session.refresh(research)
+    else:
+        await session.flush()
     return research
 
 

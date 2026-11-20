@@ -2,12 +2,14 @@ import { ArrowUp, Loader2, MessageSquare, Monitor } from 'lucide-react'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AssistantMessage } from '@/components/WorkspaceLayout'
 import { useAuthStore } from '@/features/auth/store'
-import { ApiError } from '@/api/client'
+import { ApiError, request } from '@/api/client'
 import { Button } from '@/components/ui/Button'
 import { useApplyAiEdit, useProposeAiEdit } from '@/features/deck/api'
 import type { AiEditOperation, AiEditProposal, DeckSlide } from '@/features/deck/types'
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
+import { cancelAgentRun, runIsActive, useAgentRuns } from '@/features/agents/api'
+import { AgentTaskCenter } from '@/features/agents/AgentTaskCenter'
 
 const TYPE_LABEL: Record<string, string> = {
   text: '文字',
@@ -18,6 +20,7 @@ const TYPE_LABEL: Record<string, string> = {
   callout: '提示',
   image: '图片',
   chart: '图表',
+  diagram: '流程图',
 }
 
 const OP_LABEL: Record<string, string> = {
@@ -100,10 +103,12 @@ export function AiEditPanel({
   const [applyConflict, setApplyConflict] = useState(false)
 
   const propose = useProposeAiEdit(projectId, slide.id)
+  const runs = useAgentRuns(projectId)
+  const runningEdit = runs.data?.find((run) => run.skill_name === 'slide-editing' && runIsActive(run))
   const apply = useApplyAiEdit(projectId, slide.id)
 
   const generating = locked || slide.status !== 'ready'
-  const busy = propose.isPending || applyingBlockId != null
+  const busy = propose.isPending || !!runningEdit || applyingBlockId != null
   const isFlex = slide.layout_mode === 'flex'
   const editableUnlocked = slide.blocks.some((block) => !block.locked && block.type in TYPE_LABEL)
   const canPropose = !generating && !busy && (editableUnlocked || isFlex)
@@ -120,13 +125,42 @@ export function AiEditPanel({
   useEffect(() => {
     // 对话跨页保留；提案只属于当前页和当前版本，切页后必须重新生成。
     setDraft('')
-    setTurns((current) => current.map((turn) => ({ ...turn, proposal: null })))
     setActiveSide({})
     setWorkingRevision(currentSlide.current.revision)
     setApplyingBlockId(null)
     setApplyError(null)
     setApplyConflict(false)
   }, [slide.id])
+
+  useEffect(() => {
+    if (!runs.data) return
+    const edits = runs.data.filter((run) => run.skill_name === 'slide-editing' && run.input.slide_id)
+    setTurns((current) => {
+      const local = current.filter((turn) => !edits.some((run) => run.request_key === turn.id || run.id === turn.id))
+      const server = [...edits].reverse().map((run): ChatTurn => ({
+        id: run.request_key,
+        instruction: run.instruction,
+        slideId: run.input.slide_id!,
+        slideTitle: run.input.slide_title ?? '幻灯片',
+        proposal: edits.find((candidate) => candidate.input.slide_id === run.input.slide_id)?.id === run.id
+          && ['completed', 'budget_exhausted'].includes(run.status) && !run.result?.dismissed
+          && (run.input.slide_id !== currentSlide.current.id || (run.result?.applied_revision ?? run.result?.revision) === currentSlide.current.revision) ? run.result : null,
+        error: run.error,
+        note: runIsActive(run) ? (run.cancel_requested ? '正在取消…' : run.status === 'queued' ? '已进入任务队列' : '正在检查并修改页面…')
+          : run.status === 'cancelled' ? '本次修改已取消'
+          : run.result ? `已生成 ${run.result.operations?.length ?? 0} 处修改建议` : null,
+      }))
+      return [...local, ...server].slice(-100)
+    })
+  }, [runs.data, slide.id, slide.revision])
+
+  useEffect(() => {
+    const latest = runs.data?.find((run) => run.input.slide_id === slide.id && run.result)
+    if (latest?.result && (latest.result.applied_revision ?? latest.result.revision) === currentSlide.current.revision) {
+      setWorkingRevision(latest.result.applied_revision ?? latest.result.revision)
+      setActiveSide(latest.result.active_sides ?? {})
+    }
+  }, [runs.data, slide.id, slide.revision])
 
   useEffect(() => {
     try {
@@ -147,6 +181,10 @@ export function AiEditPanel({
   }, [turns, propose.isPending])
 
   const clearProposalSegments = () => {
+    if (latestProposal?.proposal_id) {
+      void request(`/projects/${projectId}/proposals/${latestProposal.proposal_id}/dismiss`, {method: 'POST'})
+        .then(() => runs.refetch()).catch((cause) => setApplyError(errorMessage(cause)))
+    }
     setTurns((current) =>
       current.map((turn) => ({
         ...turn,
@@ -187,6 +225,7 @@ export function AiEditPanel({
     propose.mutate(
       {
         revision: slide.revision,
+        request_key: turnId,
         instruction: instruction.slice(0, 500),
         history: turns
           .filter((turn) => turn.slideId === slide.id && turn.instruction.trim())
@@ -241,6 +280,8 @@ export function AiEditPanel({
     apply.mutate(
       {
         revision: workingRevision,
+        proposal_id: latestProposal?.proposal_id,
+        request_key: crypto.randomUUID(),
         op,
         block_id: operation.block_id,
         after_block_id: operation.after_block_id ?? null,
@@ -278,6 +319,7 @@ export function AiEditPanel({
       </h3>
       <div ref={listRef} className="conversation-scroll space-y-5">
         {intro}
+        <AgentTaskCenter projectId={projectId} />
         {!intro && (
           <AssistantMessage>
             <p>告诉我当前这一页需要怎样调整，我会先给出修改建议。</p>
@@ -345,10 +387,14 @@ export function AiEditPanel({
             ) : null}
           </div>
         ))}
-        {propose.isPending && (
+        {(propose.isPending || runningEdit) && (
           <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
             <Loader2 className="size-3.5 animate-spin" />
-            正在根据指令生成修改建议…
+            {runningEdit?.progress || (runningEdit?.status === 'queued' ? '修改任务已进入队列' : '正在根据指令生成修改建议…')}
+            <button type="button" className="text-accent hover:underline" onClick={() => {
+              const id = runningEdit?.id ?? propose.activeRun?.id
+              if (id) void cancelAgentRun(projectId, id).then(() => runs.refetch())
+            }}>取消</button>
           </p>
         )}
       </div>
@@ -674,6 +720,13 @@ function PatchContent({
   }
 
   const kind = asText(patch.type) || type
+
+  if (kind === 'diagram') {
+    const nodes = Array.isArray(patch.nodes) ? patch.nodes as Array<{ id: string; title: string }> : []
+    const titles = new Map(nodes.map((node) => [node.id, node.title]))
+    const edges = Array.isArray(patch.edges) ? patch.edges as Array<{ source: string; target: string; label?: string }> : []
+    return <div><p>{nodes.map((node) => node.title).join(' · ')}</p><ul className="mt-2 space-y-1">{edges.map((edge, i) => <li key={i}>{titles.get(edge.source)} → {titles.get(edge.target)}{edge.label ? `（${edge.label}）` : ''}</li>)}</ul></div>
+  }
 
   if (kind === 'text') {
     return <p className="whitespace-pre-wrap">{asText(patch.text) || '（空）'}</p>

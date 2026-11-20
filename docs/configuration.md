@@ -7,11 +7,11 @@
 | `backend/.env` | Python 开发 API/Worker 配置 | 忽略 |
 | `backend/.env.ai.ppt.generator.local` | 本机专用配置，存在时优先于 `backend/.env` | 忽略 |
 | `backend/.env.example` | 后端配置字段和示例 | 提交 |
-| `java-backend/.env` | 可选 Java 本机配置 | 忽略 |
+| `../dev-infra/projects/aippt.env` | 共享环境的本项目连接配置，启动器读取 | 仓库之外 |
 | `deploy/.env.production` | 生产 Compose 和 API/Worker 配置 | 忽略 |
 | `deploy/.env.production.example` | 生产配置模板 | 提交 |
 | `deploy/certs/` | 当前 Nginx 的 TLS 证书及私钥 | 忽略 |
-| `shared/` | 主题、布局和跨端设计规则 | 提交 |
+| `shared/` | 版本化技能、主题、布局和跨端设计规则 | 提交 |
 | `.local/` | 本机运行数据、日志、报告和缓存 | 忽略 |
 
 ## Python
@@ -26,15 +26,16 @@
 `APP_ENV`、`DATABASE_URL`、`REDIS_URL`，使数据库和队列走容器内服务名。
 根 `.env` 不作为 Python 开发设置的自动回退文件。
 
-## Java
-
-系统环境和 Spring 已有的非空配置优先。开发模式下使用 `java-backend/.env` 的非空值，
-缺失字段回退至 `backend/.env`。生产模式通过 `APP_ENV=production` 选择
-`deploy/.env.production`。目录统一由 `RepoPaths` 解析。
+本地使用 `scripts/local_backend.py` 启动 API、Worker 和迁移。它优先保留显式进程环境，
+再读取 `../dev-infra/projects/aippt.env` 的连接配置；共享 Redis 凭据也兼容现有共享私有 `.env`。
+共享目录可用 `AIPPT_DEV_INFRA` 指定。默认 Redis 为 16379/15，前缀 `aippt:`；
+数据库保留项目 PostgreSQL 39432 配置。启动器不输出凭据，不创建或重启中间件。
 
 ## 配置组
 
-- 数据库/队列：`DATABASE_URL`、`REDIS_URL`。
+- 数据库/队列：`DATABASE_URL`、`REDIS_URL`、`REDIS_PREFIX`；API 与 Worker 必须一致。
+- 任务执行：`AGENT_RUNS_ENABLED=true`、`AGENT_TIMEOUT_SECONDS=900`。
+- 前端任务面板：`VITE_AGENT_RUNS_ENABLED` 默认开启；`false` 使用旧同步编辑入口。
 - 认证/跨域：`JWT_SECRET`、`JWT_ALGORITHM`、`JWT_EXPIRE_MINUTES`、`CORS_ORIGINS`。
 - 文本模型：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_TIMEOUT_SECONDS`。
 - 图片：`IMAGE_PROVIDER`、`IMAGE_API_KEY`、`IMAGE_BASE_URL`、`IMAGE_MODEL`、`UNSPLASH_ACCESS_KEY`。
@@ -44,7 +45,7 @@
 - PPTX 预览：`PREVIEW_SOFFICE`、`PREVIEW_PDFTOPPM`、`EXPORT_REQUIRE_PREVIEW`。
 - Compose 数据库密码：`POSTGRES_PASSWORD`；生产环境必须填写。
 
-Python 和 Java 默认本地媒体目录为 `.local/runtime/storage/`。生产 Compose 将同一
+后端默认本地媒体目录为 `.local/runtime/storage/`。生产 Compose 将同一
 `storage_data` 卷挂载给 API 和 Worker。使用 COS 时通过 `STORAGE_DRIVER=cos` 选择驱动。
 自定义 `STORAGE_LOCAL_DIR` 应使用绝对路径，并确保 API 和 Worker 指向相同位置。
 
@@ -55,3 +56,7 @@ Python 的统一路径定义在 `backend/app/core/paths.py`：字体位于 `back
 两组 `BASE_URL` 均使用 `https://api.siliconflow.cn/v1`，生图设置 `IMAGE_PROVIDER=openai`。
 文本思考开关会映射为硅基流动的 `enable_thinking`，生图适配其 `image_size` 参数和
 `images` 响应格式；`Qwen/Qwen-Image` 使用官方推荐尺寸。
+
+任务层回退需同时关闭后端和前端开关，并先完成或取消活动任务。
+生产保留既有 Redis 命名空间（原来无前缀时设置 `REDIS_PREFIX=`），不要直接切换队列前缀。
+完整迁移、预算和回退说明见 [skill-agent-refactor.md](skill-agent-refactor.md)。

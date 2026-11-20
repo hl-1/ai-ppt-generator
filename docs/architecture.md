@@ -6,16 +6,20 @@
 | --- | --- |
 | `backend/` | Python API、Worker、数据库迁移、测试和后端专项脚本 |
 | `frontend/` | React 编辑器、浏览器渲染和前端校验脚本 |
-| `java-backend/` | 可选 Java 后端，与 Python 使用相同接口及共享设计资产 |
-| `shared/` | 前后端共用的主题、布局、排版规则、样例和对齐夹具 |
-| `tools/diagram-engine/` | Python、Java 共用的 Node.js Mermaid / ELK 流程图引擎 |
+| `shared/` | 版本化技能，以及前后端共用的主题、布局、排版规则、样例和对齐夹具 |
+| `tools/diagram-engine/` | Python 后端调用的 Node.js Mermaid / ELK 流程图引擎 |
 | `scripts/` | 工程初始化、启动、停止、重启和检查入口 |
-| `ops/compose/` | 本地开发 PostgreSQL、Redis 的 Compose 配置 |
+| `ops/compose/` | 历史单机 Compose；当前本机复用共享 Redis 和已有项目 PostgreSQL |
 | `deploy/` | 生产 Compose、Nginx、Dockerfile、环境变量模板及本机证书 |
 | `docs/` | 当前架构、开发、配置和部署说明；历史记录在 `archive/` |
 | `.local/` | 本机日志、报告、截图、缓存、临时文件和运行数据，Git 忽略 |
 
 ## Python 应用
+
+后端统一由 Python 实现：FastAPI 提供 API，ARQ 执行异步任务，Alembic 管理数据库迁移，
+python-pptx 导出可编辑演示文稿。React 前端与 Node.js 流程图引擎是应用的配套组件。
+`modules/agents` 加载 `shared/skills` 的技能规范，统一工具循环与任务持久化，
+并调用既有领域 Graph、质量检查和导出流程。详细机制见 [skill-agent-refactor.md](skill-agent-refactor.md)。
 
 ```text
 backend/app/
@@ -29,6 +33,7 @@ backend/app/
 │   ├── storage/            # 本地/COS 存储、媒体键和 URL 转换
 │   └── providers/          # 图片、天气、地图、网页研究等外部服务
 ├── modules/
+│   ├── agents/             # 技能、工具执行、任务/事件/提案、恢复及 API
 │   ├── auth/               # 用户、认证接口、密码和 JWT
 │   ├── projects/           # 项目、来源管理、输入文档解析
 │   ├── outlines/           # 大纲模型、接口、工作流、任务、进度
@@ -48,6 +53,7 @@ backend/app/
 幻灯片路由继续按编辑、分页、布局、图片和导出拆分到 `decks/router/`。
 ARQ 的函数名保持 `generate_outline`、`generate_deck`、`generate_preview`、
 `generate_slide_images`、`generate_travel_research`，已有任务按这些名字注册。
+启用任务层后，新请求由 `execute_agent_run` 包装领域流程，`reconcile_agent_runs` 定时补发未完成任务。
 
 ## 依赖约定
 
@@ -60,4 +66,5 @@ ARQ 的函数名保持 `generate_outline`、`generate_deck`、`generate_preview`
 - 来源契约位于 `engine/content/source.py`，文档解析器与内容引擎共同使用。
 - ORM 模型由 `infrastructure/database/models.py` 统一注册；API、测试和 Alembic 使用同一注册入口。
 
-本次迁移保留 `/api/v1` 接口、SQL 表名和 Alembic 修订历史，目录迁移不需要新增数据库迁移。
+保留既有 `/api/v1` 路径、表和迁移历史。技能任务通过追加迁移新增六张表和独立补充要求列；
+旧接口保留，前端从服务端任务恢复状态。页面更新继续执行版本、锁定块和结构检查。

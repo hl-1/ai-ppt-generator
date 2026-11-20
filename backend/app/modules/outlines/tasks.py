@@ -374,6 +374,9 @@ async def _load_generation_input(
         sections.extend(travel_sections(research))
 
         payload = OutlineGenerationInput(
+            instructions=[
+                item["content"] for item in (getattr(project, "instructions", None) or [])
+            ],
             travel_context=travel,
             report_brief=getattr(project, "report_brief", None) or {},
             title=project.title,

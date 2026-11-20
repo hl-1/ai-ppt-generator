@@ -15,6 +15,7 @@ from app.infrastructure.llm.base import SlideGenerationInput
 from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.llm.errors import InvalidModelOutputError, InvalidSlideOutputError
 from app.infrastructure.llm.topic import TOPIC_SCOPE_RULES
+from app.modules.agents.skills import skill_instructions
 from app.modules.travel.planning import TRAVEL_WRITING_RULES
 
 
@@ -82,7 +83,9 @@ class DeepSeekSlideGenerator:
         try:
             draft = await self._chat.complete(
                 SlideDraft,
-                system=self._system_prompt(layout)
+                system=skill_instructions("slide-writing")
+                + skill_instructions("flowchart-generation")
+                + self._system_prompt(layout)
                 + (TOPIC_SCOPE_RULES if payload.topic_mode else ""),
                 user=self._user_prompt(payload, layout),
                 purpose="生成页面内容",
@@ -97,7 +100,9 @@ class DeepSeekSlideGenerator:
         try:
             draft = await self._chat.complete(
                 FlexSlideDraft,
-                system=self._flex_system_prompt(payload),
+                system=skill_instructions("slide-writing")
+                + skill_instructions("flowchart-generation")
+                + self._flex_system_prompt(payload),
                 user=self._flex_user_prompt(payload),
                 purpose="生成灵活布局页面",
             )
@@ -164,9 +169,6 @@ class DeepSeekSlideGenerator:
             "5. 数字必须来自给定来源，缺少数据时不要编造，改用文字表述。\n"
             "6. speaker_notes 用 2–3 句话给出讲稿提示。\n"
             "7. 不要生成来源说明块，不要在画布上写“来源：...”或 S1:1 这类引用编号。\n"
-            "8. 简单的先后步骤、五步推进路径、阶段清单、输入-处理-输出必须使用 "
-            "cards、bullets 或 numbered steps；显式指定 flow 允许线性流程。其他页面只有分流、判断、"
-            "并行、异常、审批、驳回、汇聚等关系时才使用 flow diagram。\n"
             f"本页布局为 {layout.id}（{layout.name}）：{layout.usage}"
         )
 
@@ -343,9 +345,6 @@ _FLEX_SYSTEM_PROMPT = (
     "不强制添加要点列表、KPI 或装饰性图片；让核心证据占据主要空间。\n"
     "8. 财务对比优先使用 financial_table、waterfall 或 combo_chart；"
     "这些高级块必须绑定来源中的真实数字，不能编造数据。"
-    "简单顺序步骤、五步推进路径、阶段清单和输入-处理-输出使用 cards、bullets 或 "
-    "numbered steps；显式指定 flow 允许线性流程。其他页面只有分流、判断、并行、异常、"
-    "审批、驳回或汇聚关系才使用 flow diagram。"
     "不要在画布上写“来源：...”或 S1:1 这类引用编号；引用信息只放在 speaker_notes。"
 )
 
@@ -397,9 +396,7 @@ def _page_directives(payload: SlideGenerationInput) -> str:
             "pie": "解释占比最高项、最低项和结构偏向，不要写成时间趋势。",
             "bar": "写最高项、最低项和差距，不要把分类比较写成时间趋势。",
             "column": "写分类项之间的高低差异，不要把分类比较写成时间趋势。",
-            "flow": "必须输出可编辑 diagram 的 nodes/edges。原文有顺序时允许线性流程；"
-            "条件分支、并行汇合、异步任务和循环回退必须保留原文拓扑与条件标签。"
-            "并列规则不连成依赖，不得编造分支或把异步后台任务画成前台等待。",
+            "flow": "必须按 flowchart-generation 技能输出可编辑 diagram 的 nodes/edges。",
             "timeline": "使用并列卡片网格表达阶段、时间和交付物；禁止纵向串联节点、连接轴和箭头。",
             "financial_table": "使用财务明细表表达同一指标在多个期间的对照，突出最新期间和重点行。",
             "waterfall": "使用起点、增减项和终点表达桥接变化；增减项必须来自 evidence。",
@@ -432,14 +429,7 @@ def _enterprise_writing_rules(payload: SlideGenerationInput) -> str:
         "区分历史方案、最终配置和后续局部修复，不合并不同迭代的测试数量或迁移结论。"
         "主标题块 id=title，主体图表 id=chart；"
         "图表只使用已支持的 line/column/bar/pie 类型；财务对照可使用 financial_table、"
-        "waterfall 或 combo_chart；简单步骤、阶段清单和推进路径使用 cards、bullets 或 "
-        "numbered steps。显式指定 flow 时允许有依据的线性顺序；"
-        "其他页面只有分流、判断、并行、异常、审批、驳回、"
-        "汇聚等关系才使用 flow diagram。"
-        "flow diagram 只连接原文有依据的顺序、分支、判断、并行或汇聚关系；"
-        "节点只保留短标题和短描述，不把解释段落塞进节点。"
-        "来源 diagrams 是已确认的原始关系，必须保留节点、方向、条件标签与回路；"
-        "判断节点 kind=decision，其余 kind=process。表格字段名、标识符和数据不得用省略号截断；"
+        "waterfall 或 combo_chart。表格字段名、标识符和数据不得用省略号截断；"
         "过长表格由服务端续页，不得丢弃行或列。"
         "修复时参考 previous_draft 保留证据和核心结论，优先重排、精简重复措辞，"
         "不要通过添加无依据内容或不断缩小字号满足检查。"

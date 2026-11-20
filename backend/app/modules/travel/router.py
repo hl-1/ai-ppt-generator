@@ -88,10 +88,24 @@ async def refresh(project: OwnedProject, session: SessionDep, queue: QueueDep):
     if project.outline and project.outline.status == "generating":
         raise HTTPException(409, "大纲正在生成，请等待完成")
     try:
-        research = await create_research(session, project)
+        research = await create_research(
+            session, project, commit=not get_settings().agent_runs_enabled
+        )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     job_id = f"travel-{research.id}-{uuid.uuid4().hex}"
+    if get_settings().agent_runs_enabled:
+        from app.modules.agents.service import dispatch, track_domain_run
+
+        run = await track_domain_run(
+            session,
+            project,
+            "travel-planning",
+            {"kind": "travel", "research_id": str(research.id)},
+            job_id,
+        )
+        await dispatch(run, queue)
+        return TravelResearchAccepted(job_id=job_id, research_id=research.id)
     try:
         job = await queue.enqueue_job("generate_travel_research", str(research.id), _job_id=job_id)
         if job is None:

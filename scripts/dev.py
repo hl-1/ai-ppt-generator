@@ -15,33 +15,38 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / ".local"
 STATE = LOCAL / "runtime" / "dev-processes.json"
+PYTHON = ROOT / "backend" / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 SERVICES = {
     "api": (
         "backend",
+        [str(PYTHON), str(ROOT / "scripts/local_backend.py"), "api"],
+        39800,
+    ),
+    "worker": (
+        "backend",
+        [str(PYTHON), str(ROOT / "scripts/local_backend.py"), "worker"],
+        None,
+    ),
+    "web": (
+        "frontend",
         [
-            "uv",
+            "npm",
             "run",
-            "uvicorn",
-            "app.main:app",
-            "--reload",
+            "dev",
+            "--",
             "--host",
             "127.0.0.1",
             "--port",
-            "39800",
+            "39173",
+            "--strictPort",
         ],
-        39800,
-    ),
-    "worker": ("backend", ["uv", "run", "arq", "app.worker.settings.WorkerSettings"], None),
-    "web": (
-        "frontend",
-        ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", "39173", "--strictPort"],
         39173,
     ),
 }
 
 
 def executable(name):
-    result = shutil.which(name + ".cmd" if os.name == "nt" and name in {"npm", "mvn"} else name)
+    result = shutil.which(name + ".cmd" if os.name == "nt" and name == "npm" else name)
     if not result:
         raise RuntimeError(f"Required command is unavailable: {name}")
     return result
@@ -49,20 +54,6 @@ def executable(name):
 
 def run(command, directory=ROOT):
     subprocess.run([executable(command[0]), *command[1:]], cwd=directory, check=True)
-
-
-def compose(*args):
-    run(
-        [
-            "docker",
-            "compose",
-            "--env-file",
-            str(ROOT / ".env"),
-            "-f",
-            str(ROOT / "ops/compose/docker-compose.yml"),
-            *args,
-        ]
-    )
 
 
 def initialize():
@@ -84,7 +75,10 @@ def alive(pid):
     if os.name == "nt":
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.OpenProcess.restype = ctypes.c_void_p
-        kernel.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        kernel.GetExitCodeProcess.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_ulong),
+        ]
         kernel.CloseHandle.argtypes = [ctypes.c_void_p]
         handle = kernel.OpenProcess(0x1000, False, pid)
         if not handle:
@@ -189,7 +183,9 @@ def stop():
         pid = record["pid"]
         if os.name == "nt":
             subprocess.run(
-                ["taskkill", "/PID", str(pid), "/T", "/F"], check=True, stdout=subprocess.DEVNULL
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                check=True,
+                stdout=subprocess.DEVNULL,
             )
         else:
             os.killpg(pid, signal.SIGTERM)
@@ -210,8 +206,10 @@ def start():
     for _, _, port in SERVICES.values():
         if port and listening(port):
             raise RuntimeError(f"Port {port} is occupied. Stop the existing project service first.")
-    compose("up", "-d", "--wait")
-    run(["uv", "run", "alembic", "upgrade", "head"], ROOT / "backend")
+    if not PYTHON.is_file():
+        raise RuntimeError("Install backend dependencies first (uv sync).")
+    # Shared infrastructure is managed independently; startup never creates middleware.
+    run([str(PYTHON), str(ROOT / "scripts/local_backend.py"), "check-infra"])
     state = {}
     try:
         for name, (directory, command, _) in SERVICES.items():
@@ -229,7 +227,10 @@ def start():
                     stderr=subprocess.STDOUT,
                     **options,
                 )
-            state[name] = {"pid": process.pid, "identity": process_identity(process.pid)}
+            state[name] = {
+                "pid": process.pid,
+                "identity": process_identity(process.pid),
+            }
             STATE.write_text(json.dumps(state, indent=2), encoding="utf-8")
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
@@ -258,6 +259,7 @@ def main():
     else:
         with operation_lock():
             if args.action in {"stop", "restart"}:
+                run([str(PYTHON), str(ROOT / "scripts/local_backend.py"), "check-idle"])
                 stop()
             if args.action != "stop":
                 start()

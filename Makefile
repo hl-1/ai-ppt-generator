@@ -1,13 +1,13 @@
-.PHONY: up down install start stop restart check fonts dev-api dev-worker dev-java-api dev-java-worker dev-web migrate migration test test-java lint build-web gen-api regression prod-config
+.PHONY: up down install start stop restart check fonts dev-api dev-worker dev-web migrate migration test lint build-web gen-api regression prod-config
 
-COMPOSE = docker compose --env-file .env -f ops/compose/docker-compose.yml
 PROD_COMPOSE = docker compose --env-file deploy/.env.production -f deploy/docker-compose.prod.yml
+PYTHON ?= python3
+BACKEND_PYTHON = backend/.venv/bin/python
 
 up:
-	$(COMPOSE) up -d
+	$(BACKEND_PYTHON) scripts/local_backend.py check-infra
 
-down:
-	$(COMPOSE) down
+down: stop
 
 install:
 	cd backend && uv sync
@@ -15,16 +15,16 @@ install:
 	cd frontend && npm ci
 
 start:
-	python scripts/dev.py start
+	$(PYTHON) scripts/dev.py start
 
 stop:
-	python scripts/dev.py stop
+	$(PYTHON) scripts/dev.py stop
 
 restart:
-	python scripts/dev.py restart
+	$(PYTHON) scripts/dev.py restart
 
 check:
-	python scripts/check.py
+	$(PYTHON) scripts/check.py
 
 prod-config:
 	$(PROD_COMPOSE) config --quiet
@@ -34,22 +34,16 @@ fonts:
 	cd backend && uv run python scripts/fetch_fonts.py
 
 dev-api:
-	cd backend && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 39800
+	$(BACKEND_PYTHON) scripts/local_backend.py api
 
 dev-worker:
-	cd backend && uv run arq app.worker.settings.WorkerSettings
-
-dev-java-api: migrate
-	cd java-backend && mvn spring-boot:run -Dspring-boot.run.jvmArguments="-Dfile.encoding=UTF-8"
-
-dev-java-worker: migrate
-	cd java-backend && mvn spring-boot:run -Dspring-boot.run.profiles=worker -Dspring-boot.run.jvmArguments="-Dfile.encoding=UTF-8"
+	$(BACKEND_PYTHON) scripts/local_backend.py worker
 
 dev-web:
 	cd frontend && npm run dev
 
 migrate:
-	cd backend && uv run alembic upgrade head
+	$(BACKEND_PYTHON) scripts/local_backend.py migrate
 
 # 用法：make migration m="描述"
 # autogenerate 产出的代码不满足行宽约束，顺手格式化，免得每次手动收拾
@@ -65,10 +59,7 @@ gen-api:
 	cd frontend && npx openapi-typescript ../.local/reports/openapi.json -o src/api/schema.d.ts
 
 test:
-	cd backend && uv run pytest
-
-test-java:
-	cd java-backend && mvn test
+	$(BACKEND_PYTHON) scripts/test_local.py
 
 build-web:
 	cd frontend && npm run build

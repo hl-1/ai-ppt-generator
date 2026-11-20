@@ -25,6 +25,9 @@ def _core_payload(project: Project) -> dict:
     }
     from app.engine.content.outline import ReportBrief
 
+    if getattr(project, "instructions", None):
+        payload["instructions"] = project.instructions
+
     brief = ReportBrief.model_validate(getattr(project, "report_brief", None) or {})
     if brief != ReportBrief():
         payload["report_brief"] = brief.model_dump()

@@ -124,7 +124,8 @@ def should_keep_flow_diagram(
             blob,
         )
     )
-    return (branching and (conditional or parallel)) or (cyclic and loop)
+    # A conditional branch alone does not justify adding a retry cycle.
+    return (not branching or conditional or parallel or (cyclic and loop)) and (not cyclic or loop)
 
 
 def flow_as_steps(block: DiagramBlock) -> BulletsBlock:

@@ -106,6 +106,12 @@ def build_slide_edit_workflow(generator: SlideEditGenerator):
                 if not isinstance(block, DiagramBlock)
             ],
         ]
+        from app.modules.agents.flowchart_tools import matches_source_flowchart
+        from app.modules.agents.runtime import execution_context
+
+        execution = execution_context.get()
+        if execution:
+            context.extend(str(s.get("text", "")) for s in execution.state.get("sources", []))
         for block in patched:
             if not isinstance(block, DiagramBlock) or block.diagram_type not in {"flow", "cycle"}:
                 continue
@@ -120,10 +126,13 @@ def build_slide_edit_workflow(generator: SlideEditGenerator):
             requested = bool(
                 re.search(r"流程图|流程示意|flow\s*chart", state["input"].instruction, re.I)
             )
+            authored = execution and matches_source_flowchart(
+                block, execution.state.get("sources", [])
+            )
             if not should_keep_flow_diagram(
                 block.nodes,
                 block.edges,
-                context=() if same_topology else context,
+                context=() if same_topology or authored else context,
                 allow_linear=requested or isinstance(original, DiagramBlock),
             ):
                 issues.append(
@@ -177,19 +186,29 @@ async def run_slide_edit_workflow(
     theme_id: str | None = None,
     theme_overrides: dict[str, Any] | None = None,
 ) -> tuple[list[EditOperation], list[DiscardedPatch], list[StructureIssue], list[Block]]:
-    result = await workflow.ainvoke(
-        {
-            "input": payload,
-            "slide_id": slide_id,
-            "layout_id": layout_id,
-            "layout_mode": layout_mode,
-            "layout_tree": layout_tree,
-            "theme_id": theme_id or "ivory",
-            "theme_overrides": theme_overrides or {},
-            "original_blocks": blocks,
-            "repairs": 0,
-        }
-    )
+    from app.modules.agents.runtime import ExecutionContext, execution_context
+    from app.modules.agents.skills import load_skill
+
+    token = None
+    if execution_context.get() is None:
+        token = execution_context.set(ExecutionContext(skill=load_skill("slide-editing")))
+    try:
+        result = await workflow.ainvoke(
+            {
+                "input": payload,
+                "slide_id": slide_id,
+                "layout_id": layout_id,
+                "layout_mode": layout_mode,
+                "layout_tree": layout_tree,
+                "theme_id": theme_id or "ivory",
+                "theme_overrides": theme_overrides or {},
+                "original_blocks": blocks,
+                "repairs": 0,
+            }
+        )
+    finally:
+        if token is not None:
+            execution_context.reset(token)
     operations = list(result.get("operations") or [])
     discarded = list(result.get("discarded") or [])
     issues = list(result.get("issues") or [])

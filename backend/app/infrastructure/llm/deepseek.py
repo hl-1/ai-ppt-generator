@@ -36,6 +36,7 @@ from app.infrastructure.llm.normalization import (
     normalize_string_list,
 )
 from app.infrastructure.llm.topic import TOPIC_SCOPE_RULES
+from app.modules.agents.skills import skill_instructions
 
 __all__ = [
     "DeepSeekOutlineGenerator",
@@ -225,7 +226,9 @@ class DeepSeekOutlineGenerator:
             try:
                 model_draft = await self._chat.complete(
                     _ModelOutlineDraft,
-                    system=self._system_prompt(payload) + correction,
+                    system=skill_instructions("outline-planning")
+                    + self._system_prompt(payload)
+                    + correction,
                     user=self._user_prompt(payload),
                     purpose="生成大纲",
                 )
@@ -595,6 +598,7 @@ class DeepSeekOutlineGenerator:
             for section in payload.sections
         ]
         body = {
+            "user_instructions": payload.instructions,
             "title": payload.title,
             "audience": payload.audience,
             "tone": payload.tone,

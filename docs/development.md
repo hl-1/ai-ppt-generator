@@ -3,12 +3,12 @@
 ## 环境
 
 需要 Python 3.12+、uv、Node.js 22+、npm、Docker Compose v2。
-可选 Java 后端需要 JDK 21 和 Maven。Windows 终端推荐 PowerShell 7。
+Windows 终端推荐 PowerShell 7。
 
 在仓库根目录执行：
 
 ```bash
-python scripts/dev.py init
+python3 scripts/dev.py init
 make install
 make fonts
 make up
@@ -16,7 +16,7 @@ make migrate
 ```
 
 `init` 只补充缺失的根 `.env`、`backend/.env` 和本地运行目录。
-也可用 `python scripts/dev.py install` 完成初始化和依赖安装。
+也可用 `python3 scripts/dev.py install` 完成初始化和依赖安装。
 填写 `backend/.env` 中的模型及外部服务凭证后，分别启动：
 
 ```bash
@@ -26,7 +26,9 @@ make dev-web
 ```
 
 API 为 `http://127.0.0.1:39800`，前端为 `http://127.0.0.1:39173`。
-PostgreSQL 和 Redis 宿主机端口分别为 39432、39379。
+PostgreSQL 复用项目既有 39432 实例；Redis 复用共享环境 16379 端口的 DB 15，键前缀为 `aippt:`。
+`make up` 只检查连接。共享中间件由 `../dev-infra/` 管理，需要启动时在该目录按其文档执行 `make dev`。
+不要使用历史 `ops/compose/` 创建额外 Redis。
 
 也可在根目录使用统一后台管理入口：
 
@@ -36,22 +38,12 @@ make restart
 make stop
 ```
 
-对应 `python scripts/dev.py start|restart|stop`，可从任意工作目录调用脚本的完整路径。
-启动会等待基础设施就绪并执行迁移；服务输出保存在 `.local/logs/`，进程记录保存在
+对应 `python3 scripts/dev.py start|restart|stop`，可从任意工作目录调用脚本的完整路径。
+启动检查既有基础设施连接，迁移须提前显式执行 `make migrate`。服务输出保存在 `.local/logs/`，进程记录保存在
 `.local/runtime/dev-processes.json`。`stop` 关闭该入口启动的 API、Worker 和 Web；
-`make down` 关闭开发 Compose。独立启动的服务请在原终端停止后再使用后台入口。
+`make down` 与 `make stop` 一样只停止本项目应用，不停止中间件。
+重启和停止前会检查本项目队列是否空闲。独立启动的服务请在原终端停止后再使用后台入口。
 Windows 可运行 `scripts/restart.cmd` 或 `pwsh -File scripts/restart.ps1`。
-
-## 可选 Java 后端
-
-```bash
-make dev-java-api
-make dev-java-worker
-```
-
-Java API 与 Python API 共用 39800 端口，选择一种实现运行。
-Python 继续负责数据库迁移。Java 默认回退读取 `backend/.env`；独立配置放在
-`java-backend/.env`。两种实现均使用 `tools/diagram-engine/`。
 
 ## 检查
 
@@ -59,14 +51,14 @@ Python 继续负责数据库迁移。Java 默认回退读取 `backend/.env`；�
 make lint
 make test
 make build-web
-make test-java
 make regression
 make check
-# 包含可选 Java 后端：
-python scripts/check.py --java
 ```
 
-Python 测试固定从 `backend/tests/` 收集；集成测试需要迁移后的 PostgreSQL 和 Redis。
+Python 测试固定从 `backend/tests/` 收集。`make test` 使用既有 PostgreSQL 和共享 Redis，
+每次创建独立 `aippt_test_*` 数据库和 `aippt:test:*` 命名空间，迁移后运行，结束仅清理本次资源。
+可用 `backend/.venv/bin/python scripts/test_local.py tests/test_agents.py -q` 运行专项测试。
+不要将直接运行的 pytest 指向业务数据库。现有项目数据库账号需要创建临时测试库的权限。
 测试媒体使用临时目录，避免写入真实媒体存储。固定回归语料在
 `backend/regression/corpus/`，执行器在 `app/engine/quality/regression/`。
 
@@ -81,7 +73,8 @@ OpenAPI 中间文件写入 `.local/reports/openapi.json`，生成类型写入
 
 ## 旅行与渲染专项检查
 
-旅行视频读取需要系统 ffmpeg 和 Playwright Chromium。首次安装浏览器：
+旅行视频读取需要系统 ffmpeg 和 Playwright Chromium。以下是该功能依赖的安装说明；
+本机界面验收按工作区规则使用 Codex 内置浏览器，不自动安装或启动外部测试浏览器：
 
 ```bash
 cd backend
@@ -107,3 +100,4 @@ LibreOffice 和 Poppler，配置 `PREVIEW_SOFFICE`、`PREVIEW_PDFTOPPM`。
 修改 Python 生成逻辑后同时重启 API 和 Worker，再重新生成页面验证。
 
 历史功能说明和专项实施记录位于 [archive/](archive/)。
+任务表、技能版本、恢复和功能开关见 [skill-agent-refactor.md](skill-agent-refactor.md)。

@@ -313,6 +313,11 @@ class DiscardedOperationPublic(BaseModel):
 
 
 class AiEditProposalPublic(BaseModel):
+    dismissed: bool = False
+    proposal_id: str | None = None
+    run_id: str | None = None
+    applied_revision: int | None = None
+    active_sides: dict[str, Literal["before", "after"]] = Field(default_factory=dict)
     revision: int
     operations: list[AiEditOperationPublic]
     discarded: list[DiscardedOperationPublic]

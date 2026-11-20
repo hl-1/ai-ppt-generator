@@ -1,5 +1,8 @@
 # AI PPT Generator
 
+本文为历史快照。当前后端统一使用 Python，安装与运行方式以仓库根目录
+[README](../../README.md) 和 [开发说明](../development.md) 为准。
+
 AI PPT Generator 是一个前后端分离的 AI 幻灯片生成与编辑工具。项目支持从主题、长文本或文档生成大纲，并通过异步任务生成页面，最后导出可编辑的 PPTX 文件。
 
 ## 功能概览

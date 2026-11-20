@@ -22,10 +22,13 @@ class Settings(BaseSettings):
     )
 
     app_env: str = "development"
+    agent_runs_enabled: bool = True
+    redis_prefix: str = "aippt:"
+    agent_timeout_seconds: int = 900
     # 端口统一使用 39xxx 段，避开各服务默认端口，防止与本机已装的
     # PostgreSQL / Redis / 其他开发服务抢占端口
     database_url: str = "postgresql+asyncpg://aippt:aippt@localhost:39432/aippt"
-    redis_url: str = "redis://localhost:39379/0"
+    redis_url: str = "redis://localhost:16379/15"
     cors_origins: list[str] = ["http://localhost:39173"]
     llm_api_key: str = ""
     llm_base_url: str = "https://api.deepseek.com"

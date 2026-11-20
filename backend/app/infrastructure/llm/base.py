@@ -41,6 +41,7 @@ class OutlineSourceSection(SourceSection):
 
 
 class OutlineGenerationInput(BaseModel):
+    instructions: list[str] = Field(default_factory=list)
     travel_context: dict[str, Any] | None = None
     report_brief: ReportBrief = Field(default_factory=ReportBrief)
     title: str = Field(min_length=1, max_length=200)

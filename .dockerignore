@@ -15,7 +15,6 @@
 certs/
 deploy/certs/
 backend/var/
-java-backend/target/
 **/node_modules/
 **/.venv/
 **/__pycache__/

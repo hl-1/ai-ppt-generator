@@ -1,4 +1,6 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { type AgentRun, AGENT_UI_ENABLED, agentRunsKey, createAgentRun, runIsActive, cancelAgentRun } from '@/features/agents/api'
 import { request, requestBinary } from '@/api/client'
 import { replaceSlideInDeck, replaceSlidesInDeck } from '@/features/deck/cache'
 import type { FlexBlockType } from '@/features/deck/flexTree'
@@ -406,17 +408,39 @@ export function useProposeRelayout(projectId: string, slideId: string) {
 }
 
 export function useProposeAiEdit(projectId: string, slideId: string) {
-  return useMutation({
-    mutationFn: (body: {
+  const queryClient = useQueryClient()
+  const [activeRun, setActiveRun] = useState<AgentRun | null>(null)
+  const mutation = useMutation({
+    mutationFn: async (body: {
       revision: number
       instruction: string
+      request_key?: string
       history?: Array<{ instruction: string; note?: string | null }>
-    }) =>
-      request<AiEditProposal>(`/projects/${projectId}/deck/slides/${slideId}/ai-edit`, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }),
+    }) => {
+      if (!AGENT_UI_ENABLED) {
+        return request<AiEditProposal>(`/projects/${projectId}/deck/slides/${slideId}/ai-edit`, {
+          method: 'POST', body: JSON.stringify(body),
+        })
+      }
+      let run = await createAgentRun(projectId, {
+        skill: 'slide-editing', slide_id: slideId, revision: body.revision,
+        instruction: body.instruction, request_key: body.request_key ?? crypto.randomUUID(),
+      })
+      setActiveRun(run)
+      void queryClient.invalidateQueries({ queryKey: agentRunsKey(projectId) })
+      while (runIsActive(run)) {
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+        run = await request<AgentRun>(`/projects/${projectId}/agent-runs/${run.id}`)
+        setActiveRun(run)
+      }
+      if (!run.result || !['completed', 'budget_exhausted'].includes(run.status)) {
+        throw new Error(run.error ?? (run.status === 'cancelled' ? '本次修改已取消' : '任务未完成，请重试'))
+      }
+      return run.result as AiEditProposal
+    },
+    onSettled: () => { void queryClient.invalidateQueries({ queryKey: agentRunsKey(projectId) }) },
   })
+  return { ...mutation, activeRun, cancel: () => activeRun && cancelAgentRun(projectId, activeRun.id) }
 }
 
 export function useApplyAiEdit(projectId: string, slideId: string) {
@@ -424,6 +448,8 @@ export function useApplyAiEdit(projectId: string, slideId: string) {
   return useMutation({
     mutationFn: (body: {
       revision: number
+      proposal_id?: string | null
+      request_key?: string
       op: 'replace' | 'add' | 'delete' | 'change_type'
       block_id: string
       after_block_id?: string | null
@@ -431,11 +457,16 @@ export function useApplyAiEdit(projectId: string, slideId: string) {
       replace?: Record<string, unknown> | null
       block?: Record<string, unknown> | null
     }) =>
-      request<DeckSlide>(`/projects/${projectId}/deck/slides/${slideId}/ai-edit/apply`, {
+      request<DeckSlide>(body.proposal_id
+        ? `/projects/${projectId}/proposals/${body.proposal_id}/apply`
+        : `/projects/${projectId}/deck/slides/${slideId}/ai-edit/apply`, {
         method: 'POST',
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, request_key: body.request_key ?? crypto.randomUUID() }),
       }),
-    onSuccess: (slide) => commitSlideToCache(queryClient, projectId, slide),
+    onSuccess: (slide) => {
+      commitSlideToCache(queryClient, projectId, slide)
+      void queryClient.invalidateQueries({ queryKey: agentRunsKey(projectId) })
+    },
   })
 }
 

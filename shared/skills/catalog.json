@@ -1,0 +1,85 @@
+{
+  "slide-editing": {
+    "description": "根据用户要求修改当前页面并返回可校验的提案。",
+    "version": "1.1.0",
+    "requires": ["flowchart-generation"],
+    "tools": [
+      "replace_text",
+      "replace_bullets",
+      "replace_kpi",
+      "replace_table",
+      "replace_cards",
+      "replace_callout",
+      "add_block",
+      "delete_block",
+      "change_type",
+      "parse_flowchart",
+      "generate_flowchart",
+      "validate_flowchart",
+      "validate_slide",
+      "search_project_sources"
+    ],
+    "output": "AiEditProposalPublic"
+  },
+  "outline-planning": {
+    "description": "根据受众、材料和证据规划大纲。",
+    "version": "1.0.0",
+    "tools": [
+      "search_project_sources",
+      "generate_outline",
+      "validate_outline"
+    ],
+    "output": "OutlinePublic"
+  },
+  "slide-writing": {
+    "description": "根据已确认大纲生成可编辑页面。",
+    "version": "1.1.0",
+    "requires": ["flowchart-generation"],
+    "tools": [
+      "generate_deck",
+      "validate_slide"
+    ],
+    "output": "DeckPublic"
+  },
+  "flowchart-generation": {
+    "description": "将材料中的流程关系转成可编辑流程图，并校验拓扑、来源和布局。",
+    "version": "1.0.0",
+    "tools": ["search_project_sources", "parse_flowchart", "generate_flowchart", "validate_flowchart"],
+    "output": "FlowchartResult"
+  },
+  "deck-review": {
+    "description": "定位整稿的重复、证据、排版和一致性问题。",
+    "version": "1.0.0",
+    "tools": [
+      "review_deck",
+      "validate_slide"
+    ],
+    "output": "ExportCheckReport"
+  },
+  "material-research": {
+    "description": "检索项目材料并按需要补充带来源的网页资料。",
+    "version": "1.0.0",
+    "tools": [
+      "search_project_sources",
+      "search_web"
+    ],
+    "output": "SourceMatches"
+  },
+  "visual-assets": {
+    "description": "按页面主体和真实性要求规划视觉素材。",
+    "version": "1.0.0",
+    "tools": [
+      "plan_visual_assets",
+      "search_images"
+    ],
+    "output": "ImageSearchPublic"
+  },
+  "travel-planning": {
+    "description": "使用既有旅行条件、官方事实和来源规划行程。",
+    "version": "1.0.0",
+    "tools": [
+      "research_travel"
+    ],
+    "output": "TravelResearchPublic"
+  }
+}

@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, status
 
+from app.engine.content.content import DiagramBlock
 from app.engine.content.edit_ops import (
     EditStructureError,
     add_block,
@@ -59,7 +60,11 @@ async def propose_slide_ai_edit(
     blocks = parse_slide_blocks(slide.blocks)
     editable = unlocked_editable_blocks(blocks)
     flex = slide.layout_mode == "flex" and slide.layout_tree is not None
-    if not editable and not flex:
+    if (
+        not editable
+        and not flex
+        and not any(isinstance(b, DiagramBlock) and not b.locked for b in blocks)
+    ):
         return AiEditProposalPublic(
             revision=slide.revision,
             operations=[],

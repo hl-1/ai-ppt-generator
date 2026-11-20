@@ -110,6 +110,8 @@ def plan_deck_images(
         candidates.pop(index)
         page = result[index]
         subject = _subject(page)
+        if not subject:
+            continue
         identity = re.sub(r"\s+", "", subject).casefold()
         if identity in used:
             continue

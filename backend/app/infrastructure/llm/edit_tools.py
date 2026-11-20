@@ -35,6 +35,7 @@ class EditSession:
     tree: FlexContainer | None
     layout_mode: str
     messages: list[str] = field(default_factory=list)
+    flowchart_refs: dict[str, list[str]] = field(default_factory=dict)
 
     def by_id(self, block_id: str) -> Block | None:
         return next((block for block in self.blocks if block.id == block_id), None)

@@ -1,0 +1,233 @@
+"""Bounded tool execution shared by synchronous and durable task entry points."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Any
+
+from langchain_core.messages import ToolMessage, messages_from_dict, messages_to_dict
+from pydantic import BaseModel, Field, ValidationError
+
+from app.infrastructure.llm.errors import InvalidSlideEditOutputError
+
+Record = Callable[[str, dict, dict], Awaitable[None]]
+
+
+class BudgetExhausted(InvalidSlideEditOutputError):
+    pass
+
+
+class RunCancelled(Exception):
+    pass
+
+
+class ToolResult(BaseModel):
+    ok: bool
+    code: str = "ok"
+    retryable: bool = False
+    data: Any = None
+    artifacts: list[dict] = Field(default_factory=list)
+    message: str = ""
+
+
+@dataclass
+class ExecutionContext:
+    skill: Any
+    record: Record | None = None
+    state: dict = field(default_factory=dict)
+    max_model_calls: int = 12
+    max_tool_calls: int = 48
+    max_tokens: int = 64_000
+    timeout_seconds: int = 300
+    started: float = field(default_factory=time.monotonic)
+    finish_reason: str = "completed"
+
+    @property
+    def elapsed(self) -> float:
+        return self.state.get("elapsed_seconds", 0) + time.monotonic() - self.started
+
+    @property
+    def usage(self) -> dict:
+        return self.state.setdefault("usage", {"model_calls": 0, "tool_calls": 0, "tokens": 0})
+
+    async def emit(self, kind: str, data: dict) -> None:
+        if self.record:
+            await self.record(kind, data, self.state)
+
+    def check_budget(self) -> None:
+        if self.elapsed >= self.timeout_seconds:
+            raise BudgetExhausted("任务达到耗时上限")
+
+    async def before_model(self, estimated_tokens: int = 0) -> None:
+        self.check_budget()
+        if self.usage["model_calls"] >= self.max_model_calls:
+            raise BudgetExhausted("任务达到模型调用次数上限")
+        if self.usage["tokens"] + estimated_tokens > self.max_tokens:
+            raise BudgetExhausted("任务达到 Token 预算上限")
+        self.usage["model_calls"] += 1
+        # Reserve before the remote request. A crash cannot reset consumed budget.
+        self.usage["tokens"] += estimated_tokens
+        await self.emit("model_started", {"message": "正在整理内容", "usage": self.usage})
+
+    async def after_model(self, response: Any, reserved: int = 0) -> None:
+        usage = getattr(response, "usage_metadata", None) or {}
+        actual = usage.get("total_tokens")
+        if isinstance(actual, int):
+            self.usage["tokens"] += actual - reserved
+        await self.emit("model_completed", {"usage": self.usage})
+
+
+execution_context: ContextVar[ExecutionContext | None] = ContextVar("agent_execution", default=None)
+
+
+def normalize_tool_result(value: Any) -> ToolResult:
+    if isinstance(value, ToolResult):
+        return value
+    if isinstance(value, str):
+        failed = value.startswith("错误：")
+        return ToolResult(
+            ok=not failed,
+            code="operation_rejected" if failed else "ok",
+            retryable=failed,
+            message=value,
+        )
+    return ToolResult(ok=True, data=value)
+
+
+async def tool_loop(
+    *,
+    model: Any,
+    tools: list,
+    messages: list,
+    skill: Any,
+    snapshot: Callable[[], dict],
+    restore: Callable[[dict], None],
+    phase: str = "edit",
+    max_rounds: int = 4,
+) -> str:
+    context = execution_context.get() or ExecutionContext(skill=skill)
+    tool_map = {tool.name: tool for tool in tools if tool.name in skill.tools}
+    bound = model.bind_tools(list(tool_map.values()))
+    checkpoint = context.state.setdefault("loops", {}).get(phase)
+    rounds = 0
+    pending: list = []
+    if checkpoint:
+        restore(checkpoint["candidate"])
+        messages = messages_from_dict(checkpoint["messages"])
+        rounds = checkpoint["rounds"]
+        pending = checkpoint.get("pending", [])
+
+    async def save(kind: str, data: dict) -> None:
+        context.state.setdefault("loops", {})[phase] = {
+            "messages": safe_messages(messages),
+            "candidate": snapshot(),
+            "rounds": rounds,
+            "pending": pending,
+        }
+        await context.emit(kind, data)
+
+    try:
+        while rounds < max_rounds or pending:
+            context.check_budget()
+            if not pending:
+                reserved = max(256, len(str(messages)) // 2) + 4096
+                await context.before_model(reserved)
+                response = await asyncio.wait_for(
+                    bound.ainvoke(messages),
+                    timeout=max(1, context.timeout_seconds - context.elapsed),
+                )
+                await context.after_model(response, reserved)
+                messages.append(response)
+                rounds += 1
+                pending = list(getattr(response, "tool_calls", None) or [])
+                await save("decision", {"message": "正在检查修改步骤", "round": rounds})
+                if not pending:
+                    return "completed"
+            while pending:
+                context.check_budget()
+                if context.usage["tool_calls"] >= context.max_tool_calls:
+                    raise BudgetExhausted("任务达到工具调用次数上限")
+                call = pending[0]
+                name, args, call_id = call.get("name", ""), call.get("args", {}), call.get("id", "")
+                context.usage["tool_calls"] += 1
+                await save("tool_started", {"tool": name, "call_id": call_id})
+                before = snapshot()
+                tool = tool_map.get(name)
+                if tool is None:
+                    result = ToolResult(
+                        ok=False,
+                        code="unknown_tool",
+                        retryable=True,
+                        message="该工具不在本次任务允许的范围内",
+                    )
+                else:
+                    try:
+                        result = normalize_tool_result(
+                            await asyncio.wait_for(
+                                tool.ainvoke(args),
+                                timeout=min(900, max(1, context.timeout_seconds - context.elapsed)),
+                            )
+                        )
+                    except (RunCancelled, BudgetExhausted):
+                        raise
+                    except (ValidationError, ValueError, TypeError):
+                        result = ToolResult(
+                            ok=False,
+                            code="invalid_arguments",
+                            retryable=True,
+                            message="工具参数不符合约定，请核对类型和必填字段",
+                        )
+                    except TimeoutError:
+                        result = ToolResult(
+                            ok=False, code="tool_timeout", retryable=True, message="工具执行超时"
+                        )
+                    except Exception:
+                        result = ToolResult(
+                            ok=False, code="tool_failed", message="工具执行失败，候选结果尚未提交"
+                        )
+                if not result.ok:
+                    restore(before)
+                messages.append(ToolMessage(content=result.model_dump_json(), tool_call_id=call_id))
+                pending = pending[1:]
+                await save(
+                    "tool_completed",
+                    {
+                        "tool": name,
+                        "call_id": call_id,
+                        "ok": result.ok,
+                        "code": result.code,
+                        "message": result.message[:300],
+                    },
+                )
+        context.finish_reason = "budget_exhausted"
+        await save("budget_exhausted", {"message": "已达到本轮处理上限，保留已校验的修改"})
+        return "budget_exhausted"
+    except BudgetExhausted:
+        context.finish_reason = "budget_exhausted"
+        await save("budget_exhausted", {"message": "任务预算已用尽"})
+        return "budget_exhausted"
+
+
+def candidate_key(issues: list[str]) -> str:
+    import hashlib
+
+    return hashlib.sha256(json.dumps(issues, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def safe_messages(messages: list) -> list[dict]:
+    result = messages_to_dict(messages)
+    for item in result:
+        data = item["data"]
+        data["additional_kwargs"] = {}
+        data["response_metadata"] = {}
+        # Some providers include reasoning in typed content parts.
+        if isinstance(data.get("content"), list):
+            data["content"] = [
+                p for p in data["content"] if isinstance(p, str) or p.get("type") == "text"
+            ]
+    return result

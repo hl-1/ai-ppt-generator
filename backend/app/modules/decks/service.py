@@ -247,7 +247,9 @@ def deck_image_coverage(project: Project, slides: list[Slide]) -> ImageCoverage:
 
 
 def cancel_key(project_id: uuid.UUID) -> str:
-    return f"deck:{project_id}:cancel"
+    from app.infrastructure.redis.namespace import redis_key
+
+    return redis_key(f"deck:{project_id}:cancel")
 
 
 async def request_cancel(project_id: uuid.UUID) -> None:

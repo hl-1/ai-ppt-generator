@@ -422,7 +422,14 @@ def test_create_chat_model_disables_thinking_by_default() -> None:
 
 
 def test_create_chat_model_enables_thinking() -> None:
-    model = create_chat_model(Settings(llm_api_key="k", llm_thinking_enabled=True))
+    model = create_chat_model(
+        Settings(
+            llm_api_key="k",
+            llm_thinking_enabled=True,
+            llm_base_url="https://api.deepseek.com",
+            llm_model="deepseek-v4-flash",
+        )
+    )
     assert model.extra_body == {"thinking": {"type": "enabled"}}
 
 

@@ -1,3 +1,5 @@
+# Historical standalone configuration. Local development uses dev-infra shared
+# Redis and the existing project PostgreSQL; make start/up never runs this file.
 name: ai-ppt-generator
 
 services:

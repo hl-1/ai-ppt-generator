@@ -1,0 +1,67 @@
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+SkillName = Literal[
+    "outline-planning",
+    "slide-writing",
+    "slide-editing",
+    "flowchart-generation",
+    "deck-review",
+    "material-research",
+    "visual-assets",
+    "travel-planning",
+]
+
+
+class RunCreate(BaseModel):
+    skill: SkillName
+    instruction: str = Field(default="", max_length=2000)
+    request_key: str = Field(min_length=1, max_length=100)
+    slide_id: uuid.UUID | None = None
+    revision: int | None = Field(default=None, ge=1)
+    regenerate_all: bool = False
+
+
+class RunPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    request_key: str
+    skill_name: str
+    status: str
+    instruction: str
+    input: dict
+    result: dict | None
+    error: str | None
+    finish_reason: str | None
+    cancel_requested: bool
+    event_seq: int
+    attempt: int
+    created_at: datetime
+    updated_at: datetime
+    usage: dict = Field(default_factory=dict)
+    progress: str = ""
+
+
+class MessagePublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    run_id: uuid.UUID | None
+    role: str
+    content: str
+    details: dict
+    created_at: datetime
+
+
+class ProposalApply(BaseModel):
+    revision: int = Field(ge=1)
+    request_key: str = Field(min_length=1, max_length=100)
+    block_id: str
+    side: Literal["before", "after"] = "after"
+
+
+class InstructionCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+    request_key: str = Field(min_length=1, max_length=100)
