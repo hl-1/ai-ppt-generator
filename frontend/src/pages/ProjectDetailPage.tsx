@@ -1,5 +1,8 @@
+import { useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Link, useParams } from 'react-router'
+import { WorkspaceLayout } from '@/components/WorkspaceLayout'
+import { OutlineConversation } from '@/components/ProjectConversation'
 import { EditorWorkspace } from '@/features/deck/EditorWorkspace'
 import { useOutline } from '@/features/outline/api'
 import { OutlineWorkspace } from '@/features/outline/OutlineWorkspace'
@@ -12,12 +15,13 @@ import { useProject } from '@/features/projects/api'
  */
 export default function ProjectDetailPage() {
   const { projectId = '' } = useParams()
+  const [editorBusy, setEditorBusy] = useState(false)
   const project = useProject(projectId)
   const outline = useOutline(projectId)
 
   if (project.isPending || outline.isPending) {
     return (
-      <div className="grid min-h-screen place-items-center">
+      <div className="grid h-full place-items-center">
         <Loader2 className="size-5 animate-spin text-ink-muted" />
       </div>
     )
@@ -25,7 +29,7 @@ export default function ProjectDetailPage() {
 
   if (project.isError || !project.data) {
     return (
-      <div className="grid min-h-screen place-items-center px-6">
+      <div className="grid h-full place-items-center px-6">
         <div className="rounded-3xl border border-line bg-surface px-8 py-10 text-center shadow-card">
           <p className="text-sm text-ink-soft">这个 PPT 不存在，或你没有访问权限。</p>
           <Link
@@ -40,8 +44,19 @@ export default function ProjectDetailPage() {
   }
 
   return outline.data?.status === 'confirmed' ? (
-    <EditorWorkspace project={project.data} />
+    <EditorWorkspace key={projectId} project={project.data} />
   ) : (
-    <OutlineWorkspace project={project.data} />
+    <WorkspaceLayout
+      key={projectId}
+      chat={
+        <OutlineConversation
+          project={project.data}
+          outline={outline.data}
+          editorBusy={editorBusy}
+        />
+      }
+    >
+      <OutlineWorkspace project={project.data} onBusyChange={setEditorBusy} />
+    </WorkspaceLayout>
   )
 }

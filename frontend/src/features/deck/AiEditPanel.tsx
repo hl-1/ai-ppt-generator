@@ -1,12 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { ArrowUp, Loader2, MessageSquare, Monitor } from 'lucide-react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { AssistantMessage } from '@/components/WorkspaceLayout'
+import { useAuthStore } from '@/features/auth/store'
 import { ApiError } from '@/api/client'
 import { Button } from '@/components/ui/Button'
 import { useApplyAiEdit, useProposeAiEdit } from '@/features/deck/api'
-import type {
-  AiEditOperation,
-  AiEditProposal,
-  DeckSlide,
-} from '@/features/deck/types'
+import type { AiEditOperation, AiEditProposal, DeckSlide } from '@/features/deck/types'
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 
@@ -33,6 +32,9 @@ type ActiveSide = 'before' | 'after'
 type ChatTurn = {
   id: string
   instruction: string
+  slideId: string
+  slideTitle: string
+  note: string | null
   proposal: AiEditProposal | null
   error: string | null
 }
@@ -41,18 +43,56 @@ function newTurnId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+function readHistory(key: string): ChatTurn[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    if (!Array.isArray(stored)) return []
+    return stored
+      .filter(
+        (turn) =>
+          turn &&
+          typeof turn.id === 'string' &&
+          typeof turn.instruction === 'string' &&
+          typeof turn.slideId === 'string',
+      )
+      .slice(-100)
+      .map((turn) => ({
+        id: turn.id,
+        instruction: turn.instruction,
+        slideId: turn.slideId,
+        slideTitle: typeof turn.slideTitle === 'string' ? turn.slideTitle : '幻灯片',
+        note: typeof turn.note === 'string' ? turn.note : null,
+        error: typeof turn.error === 'string' ? turn.error : null,
+        proposal: null,
+      }))
+  } catch {
+    return []
+  }
+}
+
 export function AiEditPanel({
   projectId,
   slide,
+  intro,
+  locked = false,
+  onSelectSlide,
 }: {
   projectId: string
   slide: DeckSlide
+  intro?: ReactNode
+  locked?: boolean
+  onSelectSlide?: (id: string) => void
 }) {
+  const userId = useAuthStore((state) => state.user?.id ?? 'local')
+  const historyKey = `aippt.chat.${userId}.${projectId}`
+  const currentSlide = useRef(slide)
+  currentSlide.current = slide
   const titleId = useId()
   const inputId = useId()
   const listRef = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState('')
-  const [turns, setTurns] = useState<ChatTurn[]>([])
+  const [turns, setTurns] = useState<ChatTurn[]>(() => readHistory(historyKey))
+  const [storageError, setStorageError] = useState(false)
   const [activeSide, setActiveSide] = useState<Record<string, ActiveSide>>({})
   const [workingRevision, setWorkingRevision] = useState(slide.revision)
   const [applyingBlockId, setApplyingBlockId] = useState<string | null>(null)
@@ -62,31 +102,43 @@ export function AiEditPanel({
   const propose = useProposeAiEdit(projectId, slide.id)
   const apply = useApplyAiEdit(projectId, slide.id)
 
-  const generating = slide.status === 'generating'
+  const generating = locked || slide.status !== 'ready'
   const busy = propose.isPending || applyingBlockId != null
   const isFlex = slide.layout_mode === 'flex'
-  const editableUnlocked = slide.blocks.some(
-    (block) => !block.locked && block.type in TYPE_LABEL,
-  )
+  const editableUnlocked = slide.blocks.some((block) => !block.locked && block.type in TYPE_LABEL)
   const canPropose = !generating && !busy && (editableUnlocked || isFlex)
   const trimmedDraft = draft.trim()
   const canSend = canPropose && trimmedDraft.length > 0
 
   const latestProposal =
-    [...turns].reverse().find((turn) => turn.proposal != null)?.proposal ?? null
+    [...turns].reverse().find((turn) => turn.slideId === slide.id && turn.proposal != null)
+      ?.proposal ?? null
   const lastInstruction =
-    [...turns].reverse().find((turn) => turn.instruction)?.instruction ?? null
+    [...turns].reverse().find((turn) => turn.slideId === slide.id && turn.instruction)
+      ?.instruction ?? null
 
   useEffect(() => {
-    // 换页时清掉对话与提案，避免把旧页操作套到新页
+    // 对话跨页保留；提案只属于当前页和当前版本，切页后必须重新生成。
     setDraft('')
-    setTurns([])
+    setTurns((current) => current.map((turn) => ({ ...turn, proposal: null })))
     setActiveSide({})
-    setWorkingRevision(slide.revision)
+    setWorkingRevision(currentSlide.current.revision)
     setApplyingBlockId(null)
     setApplyError(null)
     setApplyConflict(false)
   }, [slide.id])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        historyKey,
+        JSON.stringify(turns.slice(-100).map(({ proposal: _proposal, ...turn }) => turn)),
+      )
+      setStorageError(false)
+    } catch {
+      setStorageError(true)
+    }
+  }, [turns, historyKey])
 
   useEffect(() => {
     const node = listRef.current
@@ -96,7 +148,12 @@ export function AiEditPanel({
 
   const clearProposalSegments = () => {
     setTurns((current) =>
-      current.map((turn) => ({ ...turn, proposal: null, error: null })),
+      current.map((turn) => ({
+        ...turn,
+        note: turn.proposal ? '已放弃此轮修改建议' : turn.note,
+        proposal: null,
+        error: null,
+      })),
     )
     setActiveSide({})
     setApplyError(null)
@@ -108,13 +165,22 @@ export function AiEditPanel({
   const sendInstruction = (instruction: string) => {
     if (!canPropose || !instruction) return
     const turnId = newTurnId()
+    const requestSlideId = slide.id
     setApplyError(null)
     setApplyConflict(false)
     apply.reset()
     // 新一轮提案替换当前预览；用户气泡保留
     setTurns((current) => [
       ...current.map((turn) => ({ ...turn, proposal: null, error: null })),
-      { id: turnId, instruction, proposal: null, error: null },
+      {
+        id: turnId,
+        instruction,
+        slideId: slide.id,
+        slideTitle: slide.title,
+        note: null,
+        proposal: null,
+        error: null,
+      },
     ])
     setActiveSide({})
     setDraft('')
@@ -123,30 +189,33 @@ export function AiEditPanel({
         revision: slide.revision,
         instruction: instruction.slice(0, 500),
         history: turns
-          .filter((turn) => turn.instruction.trim())
+          .filter((turn) => turn.slideId === slide.id && turn.instruction.trim())
           .slice(-5)
           .map((turn) => ({
             instruction: turn.instruction.slice(0, 500),
-            note: turn.proposal
-              ? `改了 ${turn.proposal.operations.length} 处`
-              : null,
+            note: turn.proposal ? `改了 ${turn.proposal.operations.length} 处` : null,
           })),
       },
       {
         onSuccess: (data) => {
-          setWorkingRevision(data.revision)
+          if (currentSlide.current.id === requestSlideId) setWorkingRevision(data.revision)
           setTurns((current) =>
             current.map((turn) =>
-              turn.id === turnId ? { ...turn, proposal: data, error: null } : turn,
+              turn.id === turnId
+                ? {
+                    ...turn,
+                    proposal: currentSlide.current.id === requestSlideId ? data : null,
+                    note: `已生成 ${data.operations.length} 处修改建议${currentSlide.current.id !== requestSlideId ? '，切回本页可重新生成预览' : '，选择改动后即可应用'}`,
+                    error: null,
+                  }
+                : turn,
             ),
           )
         },
         onError: (error) => {
           setTurns((current) =>
             current.map((turn) =>
-              turn.id === turnId
-                ? { ...turn, proposal: null, error: errorMessage(error) }
-                : turn,
+              turn.id === turnId ? { ...turn, proposal: null, error: errorMessage(error) } : turn,
             ),
           )
         },
@@ -163,6 +232,7 @@ export function AiEditPanel({
     if (applyingBlockId != null || generating) return
     if (activeSide[operation.block_id] === side) return
 
+    const requestSlideId = slide.id
     const snapshot = asSnapshot(side === 'after' ? operation.after : operation.before)
     const op = operation.op ?? 'replace'
     setApplyingBlockId(operation.block_id)
@@ -180,6 +250,14 @@ export function AiEditPanel({
       },
       {
         onSuccess: (updated) => {
+          setTurns((current) =>
+            current.map((turn) =>
+              turn.slideId === requestSlideId && turn.proposal
+                ? { ...turn, note: side === 'after' ? '已应用修改' : '已恢复修改前的内容' }
+                : turn,
+            ),
+          )
+          if (currentSlide.current.id !== requestSlideId) return
           setWorkingRevision(updated.revision)
           setActiveSide((current) => ({ ...current, [operation.block_id]: side }))
           setApplyingBlockId(null)
@@ -194,106 +272,143 @@ export function AiEditPanel({
   }
 
   return (
-    <section aria-labelledby={titleId} className="flex h-full min-h-0 flex-col gap-3">
-      <div>
-        <h3 id={titleId} className="text-sm font-semibold tracking-tight">
-          AI 修改这一页
-        </h3>
-        <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-          用自然语言描述想改的内容；点选改动前/后即可应用到画布
-        </p>
-      </div>
-
-      {generating && <p className="text-xs text-ink-muted">页面生成中，暂不可发起 AI 修改</p>}
-
-      {!generating && !editableUnlocked && !isFlex && (
-        <p className="rounded-xl border border-dashed border-line px-3 py-3 text-xs leading-relaxed text-ink-muted">
-          本页可编辑内容均已人工修改，AI 不会覆盖；如需改写请先手动调整或换一页。
-        </p>
-      )}
-
-      <div
-        ref={listRef}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5"
-      >
-        {turns.length === 0 && !propose.isPending && (
-          <p className="rounded-xl border border-dashed border-line px-3 py-4 text-xs leading-relaxed text-ink-muted">
-            例如：「标题改得更正式」「正文压缩到三条」「语气更适合管理层」
+    <section aria-labelledby={titleId} className="flex min-h-0 flex-1 flex-col">
+      <h3 id={titleId} className="sr-only">
+        与 AI PPT 对话
+      </h3>
+      <div ref={listRef} className="conversation-scroll space-y-5">
+        {intro}
+        {!intro && (
+          <AssistantMessage>
+            <p>告诉我当前这一页需要怎样调整，我会先给出修改建议。</p>
+          </AssistantMessage>
+        )}
+        {!generating && !editableUnlocked && !isFlex && (
+          <p className="rounded-lg bg-surface-soft p-3 text-sm leading-6 text-ink-muted">
+            本页内容均已人工修改。请先手动调整或选择其他页面。
           </p>
         )}
-
         {turns.map((turn) => (
-          <div key={turn.id} className="flex flex-col gap-2">
+          <div key={turn.id} className="space-y-3">
             <div className="flex justify-end">
-              <p className="max-w-[92%] rounded-2xl rounded-br-md bg-accent-soft px-3 py-2 text-[13px] leading-relaxed text-ink">
-                {turn.instruction}
-              </p>
+              <div className="max-w-[94%] rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">
+                <button
+                  type="button"
+                  disabled={!onSelectSlide}
+                  onClick={() => onSelectSlide?.(turn.slideId)}
+                  className="mb-1 flex max-w-full items-center gap-1 text-[12px] text-ink-muted enabled:hover:text-accent"
+                >
+                  <Monitor className="size-3 shrink-0" />
+                  <span className="truncate">{turn.slideTitle}</span>
+                </button>
+                <p className="whitespace-pre-wrap break-words">{turn.instruction}</p>
+              </div>
             </div>
             {turn.error && (
-              <p role="alert" className="rounded-xl bg-negative/8 px-3 py-2 text-xs text-negative">
+              <p
+                role="alert"
+                className="rounded-lg bg-negative/8 p-3 text-sm leading-6 text-negative"
+              >
                 {turn.error}
               </p>
             )}
-            {turn.proposal && (
-              <ProposalPreview
-                proposal={turn.proposal}
-                activeSide={activeSide}
-                applyingBlockId={applyingBlockId}
-                applyError={applyError}
-                applyConflict={applyConflict}
-                onApplySide={applySide}
-                onDiscard={clearProposalSegments}
-                onRegenerate={() => lastInstruction && sendInstruction(lastInstruction)}
-                canRegenerate={canPropose && lastInstruction != null}
-              />
-            )}
+            {turn.proposal && turn.slideId === slide.id ? (
+              <AssistantMessage>
+                <ProposalPreview
+                  proposal={turn.proposal}
+                  activeSide={activeSide}
+                  applyingBlockId={applyingBlockId}
+                  applyError={applyError}
+                  applyConflict={applyConflict}
+                  onApplySide={applySide}
+                  onDiscard={clearProposalSegments}
+                  onRegenerate={() => lastInstruction && sendInstruction(lastInstruction)}
+                  canRegenerate={canPropose && lastInstruction != null}
+                />
+              </AssistantMessage>
+            ) : turn.note ? (
+              <AssistantMessage>
+                <p className="text-sm">
+                  {turn.note.startsWith('已生成') ? '修改建议已记录，可重新生成预览。' : turn.note}
+                </p>
+                {turn.note.startsWith('已生成') && turn.slideId === slide.id && (
+                  <button
+                    type="button"
+                    disabled={!canPropose}
+                    onClick={() => sendInstruction(turn.instruction)}
+                    className="text-[13px] text-accent hover:underline disabled:opacity-40"
+                  >
+                    重新生成建议
+                  </button>
+                )}
+              </AssistantMessage>
+            ) : null}
           </div>
         ))}
-
         {propose.isPending && (
-          <p className="text-xs text-ink-muted" aria-live="polite">
-            正在根据指令生成提案…
+          <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
+            <Loader2 className="size-3.5 animate-spin" />
+            正在根据指令生成修改建议…
           </p>
         )}
       </div>
-
-      <div className="flex flex-col gap-2 border-t border-line pt-3">
-        <label htmlFor={inputId} className="sr-only">
-          修改指令
-        </label>
-        <textarea
-          id={inputId}
-          value={draft}
-          maxLength={500}
-          rows={2}
-          disabled={busy || generating || !(editableUnlocked || isFlex)}
-          placeholder="输入修改指令，回车发送"
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault()
-              handleSend()
-            }
-          }}
-          className={cn(
-            'rounded-xl border border-line bg-surface px-3 py-2 text-[13px] leading-relaxed text-ink',
-            'placeholder:text-ink-muted/70 focus:border-accent focus:outline-none',
-            'resize-none disabled:opacity-40',
-          )}
-        />
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] text-ink-muted">{draft.trim().length}/500</p>
-          <Button size="sm" disabled={!canSend} onClick={handleSend}>
-            {propose.isPending ? '发送中…' : '发送'}
-          </Button>
+      <div className="conversation-composer">
+        <span className="mb-2 inline-flex max-w-full items-center gap-1.5 rounded-md border border-line px-2 py-1 text-[12px] text-ink-soft">
+          <Monitor className="size-3 shrink-0" />
+          <span className="truncate">{slide.title || '当前页面'}</span>
+        </span>
+        {generating && (
+          <p className="mb-2 text-[12px] text-ink-muted">页面尚未就绪，生成完成后可发起修改</p>
+        )}
+        <div className="composer-box">
+          <label htmlFor={inputId} className="sr-only">
+            修改指令
+          </label>
+          <textarea
+            id={inputId}
+            value={draft}
+            maxLength={500}
+            rows={3}
+            disabled={!canPropose}
+            placeholder="描述你的想法，或告诉我如何修改…"
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                handleSend()
+              }
+            }}
+            className="block w-full resize-none bg-transparent text-base leading-7 placeholder:text-ink-muted focus:outline-none disabled:opacity-40"
+          />
+          <div className="mt-2 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-[12px] text-ink-muted">
+              <MessageSquare className="size-3" />
+              修改当前页面
+            </span>
+            <button
+              type="button"
+              aria-label="发送修改指令"
+              disabled={!canSend}
+              onClick={handleSend}
+              className="grid size-8 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
+            >
+              {propose.isPending ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <ArrowUp className="size-4" />
+              )}
+            </button>
+          </div>
         </div>
-      </div>
-
-      {latestProposal == null && applyError && (
-        <p role="alert" className="text-xs text-negative">
-          {applyError}
+        <p className="mt-2 text-right text-[12px] text-ink-muted">
+          {storageError ? '对话暂时无法保存在浏览器中' : 'Enter 发送 · Shift + Enter 换行'}
         </p>
-      )}
+        {latestProposal == null && applyError && (
+          <p role="alert" className="mt-2 text-sm text-negative">
+            {applyError}
+          </p>
+        )}
+      </div>
     </section>
   )
 }
@@ -328,7 +443,7 @@ function ProposalPreview({
       className="rounded-2xl rounded-tl-md border border-line bg-surface px-3 py-3"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h4 id={listId} className="text-xs font-semibold text-ink-soft">
+        <h4 id={listId} className="text-sm font-semibold text-ink-soft">
           变更预览
         </h4>
         <Button variant="ghost" size="sm" disabled={applyingBlockId != null} onClick={onDiscard}>
@@ -337,7 +452,7 @@ function ProposalPreview({
       </div>
 
       {empty ? (
-        <p className="rounded-xl border border-dashed border-line px-3 py-4 text-xs leading-relaxed text-ink-muted">
+        <p className="rounded-xl border border-dashed border-line px-3 py-4 text-sm leading-relaxed text-ink-muted">
           模型没有提出需要修改的内容
           {proposal.discarded.length > 0
             ? '（部分块因已人工修改等原因被跳过）'
@@ -360,10 +475,10 @@ function ProposalPreview({
 
       {proposal.warnings.length > 0 && (
         <div className="mt-3 rounded-xl bg-warning/8 px-3 py-2.5">
-          <p className="mb-1 text-xs font-medium text-warning">应用后可能出现</p>
+          <p className="mb-1 text-sm font-medium text-warning">应用后可能出现</p>
           <ul className="flex flex-col gap-1">
             {proposal.warnings.map((issue, index) => (
-              <li key={`${issue.slot_id ?? 'page'}-${index}`} className="text-xs text-warning">
+              <li key={`${issue.slot_id ?? 'page'}-${index}`} className="text-sm text-warning">
                 {issue.message}
               </li>
             ))}
@@ -373,10 +488,10 @@ function ProposalPreview({
 
       {proposal.discarded.length > 0 && (
         <div className="mt-3 rounded-xl bg-surface-soft px-3 py-2.5">
-          <p className="mb-1 text-xs font-medium text-ink-soft">未改动的内容</p>
+          <p className="mb-1 text-sm font-medium text-ink-soft">未改动的内容</p>
           <ul className="flex flex-col gap-1.5">
             {proposal.discarded.map((item) => (
-              <li key={item.block_id} className="text-xs leading-relaxed text-ink-muted">
+              <li key={item.block_id} className="text-sm leading-relaxed text-ink-muted">
                 {item.reason}
               </li>
             ))}
@@ -385,18 +500,20 @@ function ProposalPreview({
       )}
 
       {!empty && (
-        <p className="mt-3 text-xs text-ink-muted">点击「改动前 / 改动后」即可应用到画布，可来回切换</p>
+        <p className="mt-3 text-sm text-ink-muted">
+          点击「改动前 / 改动后」即可应用到画布，可来回切换
+        </p>
       )}
 
       {applyError && (
         <div role="alert" className="mt-3 rounded-xl bg-negative/8 px-3 py-2.5">
-          <p className="text-xs text-negative">{applyError}</p>
+          <p className="text-sm text-negative">{applyError}</p>
           {applyConflict && (
             <button
               type="button"
               disabled={!canRegenerate}
               onClick={onRegenerate}
-              className="mt-2 text-xs text-ink-muted underline-offset-2 hover:text-accent hover:underline disabled:opacity-40"
+              className="mt-2 text-sm text-ink-muted underline-offset-2 hover:text-accent hover:underline disabled:opacity-40"
             >
               刷新提案
             </button>
@@ -426,13 +543,11 @@ function OperationCard({
     <li className="overflow-hidden rounded-xl border border-line">
       <div className="flex items-center gap-3 border-b border-line bg-surface-soft px-3 py-2">
         <div className="min-w-0 flex-1">
-          <span className="text-[10px] tracking-[0.16em] text-accent uppercase">
-            {typeLabel}
-          </span>
-          <span className="ml-2 text-[11px] text-ink-soft">{opLabel}</span>
-          <span className="ml-2 text-[11px] text-ink-soft">{operation.slot_id}</span>
+          <span className="text-[12px] tracking-[0.16em] text-accent uppercase">{typeLabel}</span>
+          <span className="ml-2 text-[13px] text-ink-soft">{opLabel}</span>
+          <span className="ml-2 text-[13px] text-ink-soft">{operation.slot_id}</span>
         </div>
-        {applying && <span className="text-[11px] text-ink-muted">应用中…</span>}
+        {applying && <span className="text-[13px] text-ink-muted">应用中…</span>}
       </div>
       <div className="grid gap-0 sm:grid-cols-2">
         <PatchSide
@@ -499,7 +614,7 @@ function PatchSide({
     >
       <p
         className={cn(
-          'mb-2 text-[10px] tracking-[0.16em] uppercase',
+          'mb-2 text-[12px] tracking-[0.16em] uppercase',
           active
             ? tone === 'before'
               ? 'text-ink-soft'
@@ -514,8 +629,10 @@ function PatchSide({
       </p>
       <div
         className={cn(
-          'text-xs leading-relaxed',
-          tone === 'before' && !active && 'text-ink-muted line-through decoration-ink-muted/50 opacity-70',
+          'text-sm leading-relaxed',
+          tone === 'before' &&
+            !active &&
+            'text-ink-muted line-through decoration-ink-muted/50 opacity-70',
           tone === 'before' && active && 'text-ink',
           tone === 'after' && 'text-ink',
         )}
@@ -538,7 +655,9 @@ function asSnapshot(value: unknown): Record<string, unknown> | null {
 }
 
 function asStringList(value: unknown): string[] {
-  return Array.isArray(value) ? value.map((item) => (typeof item === 'string' ? item : String(item))) : []
+  return Array.isArray(value)
+    ? value.map((item) => (typeof item === 'string' ? item : String(item)))
+    : []
 }
 
 function PatchContent({
@@ -579,15 +698,15 @@ function PatchContent({
     return (
       <dl className="flex flex-col gap-1.5">
         <div>
-          <dt className="text-[10px] text-ink-soft">数值</dt>
+          <dt className="text-[12px] text-ink-soft">数值</dt>
           <dd>{asText(patch.value) || '—'}</dd>
         </div>
         <div>
-          <dt className="text-[10px] text-ink-soft">标签</dt>
+          <dt className="text-[12px] text-ink-soft">标签</dt>
           <dd>{asText(patch.label) || '—'}</dd>
         </div>
         <div>
-          <dt className="text-[10px] text-ink-soft">备注</dt>
+          <dt className="text-[12px] text-ink-soft">备注</dt>
           <dd>{asText(patch.note).trim() ? asText(patch.note) : '—'}</dd>
         </div>
       </dl>
@@ -605,10 +724,7 @@ function PatchContent({
           <thead>
             <tr>
               {header.map((cell, index) => (
-                <th
-                  key={`h-${index}`}
-                  className="border-b border-line px-1.5 py-1 font-medium"
-                >
+                <th key={`h-${index}`} className="border-b border-line px-1.5 py-1 font-medium">
                   {cell || '—'}
                 </th>
               ))}
@@ -618,7 +734,10 @@ function PatchContent({
             {rows.map((row, rowIndex) => (
               <tr key={`r-${rowIndex}`}>
                 {row.map((cell, cellIndex) => (
-                  <td key={`c-${rowIndex}-${cellIndex}`} className="border-b border-line/60 px-1.5 py-1">
+                  <td
+                    key={`c-${rowIndex}-${cellIndex}`}
+                    className="border-b border-line/60 px-1.5 py-1"
+                  >
                     {cell || '—'}
                   </td>
                 ))}
@@ -657,7 +776,7 @@ function PatchContent({
       <p className="whitespace-pre-wrap">
         {asText(patch.icon) ? `${asText(patch.icon)} ` : ''}
         {asText(patch.text) || '（空）'}
-        <span className="ml-2 text-[10px] text-ink-soft">[{asText(patch.variant) || 'note'}]</span>
+        <span className="ml-2 text-[12px] text-ink-soft">[{asText(patch.variant) || 'note'}]</span>
       </p>
     )
   }
@@ -672,4 +791,3 @@ function PatchContent({
 
   return <p>（无法展示）</p>
 }
-

@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { AppShell } from '@/components/AppShell'
 import { useAuthStore } from '@/features/auth/store'
 import AuthPage from '@/pages/AuthPage'
@@ -32,22 +32,17 @@ export default function App() {
           }
         >
           <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/create" element={<CreatePage />} />
-        </Route>
-
-        {/* 大纲与编辑工作台自带全屏 chrome，不进工作区外壳 */}
-        <Route
-          element={
-            <RequireAuth>
-              <Outlet />
-            </RequireAuth>
-          }
-        >
+          <Route path="/create" element={<CreateRoute />} />
           <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
         </Route>
 
-        <Route path="*" element={<Navigate to="/projects" replace />} />
+        <Route path="*" element={<Navigate to="/create" replace />} />
       </Routes>
     </BrowserRouter>
   )
+}
+
+function CreateRoute() {
+  const location = useLocation()
+  return <CreatePage key={location.key} />
 }

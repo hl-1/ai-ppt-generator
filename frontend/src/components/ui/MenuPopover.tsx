@@ -81,7 +81,7 @@ export function MenuItem({
       disabled={disabled}
       onClick={onSelect}
       className={cn(
-        'flex w-full items-start gap-2.5 px-4 py-2.5 text-left text-[13px] transition-colors disabled:opacity-50',
+        'flex w-full items-start gap-2.5 px-4 py-2.5 text-left text-[15px] transition-colors disabled:opacity-50',
         danger
           ? 'text-negative hover:bg-negative/8'
           : 'text-ink-soft hover:bg-surface-soft hover:text-ink',
@@ -90,7 +90,7 @@ export function MenuItem({
       {Icon && <Icon className="mt-0.5 size-3.5 shrink-0" />}
       <span className="min-w-0 flex-1">
         {children}
-        {hint && <span className="mt-0.5 block text-xs text-ink-muted">{hint}</span>}
+        {hint && <span className="mt-0.5 block text-[13px] leading-5 text-ink-muted">{hint}</span>}
       </span>
     </button>
   )

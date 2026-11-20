@@ -1,6 +1,7 @@
 import { MoreHorizontal, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
+import { SidebarToggle } from '@/components/AppShell'
 import { StatusPill } from '@/components/StatusPill'
 import { Button } from '@/components/ui/Button'
 import { useDeleteProject, useProjects } from '@/features/projects/api'
@@ -16,40 +17,55 @@ export default function ProjectsPage() {
   const remove = useDeleteProject()
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-10">
-      <div className="mb-8">
-        <h1 className="text-2xl font-semibold tracking-tight">我的 PPT</h1>
-        <p className="mt-1.5 text-sm text-ink-muted">固定 16:9 画幅，导出为原生可编辑 PPTX</p>
+    <div className="flex h-full flex-col">
+      <header className="workspace-panel-header">
+        <SidebarToggle />
+        <span className="text-sm font-semibold">所有演示文稿</span>
+        <Link
+          to="/create"
+          className="ml-auto flex items-center gap-1.5 rounded-lg bg-ink px-3 py-2 text-xs text-white"
+        >
+          <Plus className="size-3.5" />
+          新建对话
+        </Link>
+      </header>
+      <div className="scrollbar-slim min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-6xl px-6 py-8">
+          <div className="mb-8">
+            <h1 className="text-2xl font-semibold tracking-tight">我的 PPT</h1>
+            <p className="mt-1.5 text-sm text-ink-muted">固定 16:9 画幅，导出为原生可编辑 PPTX</p>
+          </div>
+
+          {projects.isPending && <CardSkeletonGrid />}
+
+          {projects.isError && (
+            <p role="alert" className="rounded-2xl bg-negative/8 px-5 py-4 text-sm text-negative">
+              {errorMessage(projects.error, 'PPT 列表加载失败，请稍后重试')}
+            </p>
+          )}
+
+          {projects.data?.length === 0 && <EmptyState onCreate={() => navigate('/create')} />}
+
+          {projects.data && projects.data.length > 0 && (
+            <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {projects.data.map((project) => (
+                <ProjectCard
+                  key={project.id}
+                  project={project}
+                  deleting={remove.isPending && remove.variables === project.id}
+                  onDelete={() => remove.mutate(project.id)}
+                />
+              ))}
+            </ul>
+          )}
+
+          {remove.isError && (
+            <p role="alert" className="mt-5 text-sm text-negative">
+              {errorMessage(remove.error, '删除失败，请稍后重试')}
+            </p>
+          )}
+        </div>
       </div>
-
-      {projects.isPending && <CardSkeletonGrid />}
-
-      {projects.isError && (
-        <p role="alert" className="rounded-2xl bg-negative/8 px-5 py-4 text-sm text-negative">
-          {errorMessage(projects.error, 'PPT 列表加载失败，请稍后重试')}
-        </p>
-      )}
-
-      {projects.data?.length === 0 && <EmptyState onCreate={() => navigate('/create')} />}
-
-      {projects.data && projects.data.length > 0 && (
-        <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {projects.data.map((project) => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              deleting={remove.isPending && remove.variables === project.id}
-              onDelete={() => remove.mutate(project.id)}
-            />
-          ))}
-        </ul>
-      )}
-
-      {remove.isError && (
-        <p role="alert" className="mt-5 text-sm text-negative">
-          {errorMessage(remove.error, '删除失败，请稍后重试')}
-        </p>
-      )}
     </div>
   )
 }
@@ -63,10 +79,7 @@ function ProjectCard({
   deleting: boolean
   onDelete: () => void
 }) {
-  const theme = resolveTheme(
-    project.theme_id,
-    (project.theme_overrides ?? {}) as ThemeOverrides,
-  )
+  const theme = resolveTheme(project.theme_id, (project.theme_overrides ?? {}) as ThemeOverrides)
 
   return (
     <li className="group relative">

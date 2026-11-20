@@ -1,0 +1,313 @@
+import { Check, Circle, Monitor, PanelLeftOpen, PanelRight, Sparkles } from 'lucide-react'
+import {
+  createContext,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+import { SidebarToggle } from '@/components/AppShell'
+import { cn } from '@/lib/utils'
+
+const CHAT_WIDTH_KEY = 'aippt.workspace.chat-width'
+const PREVIEW_OPEN_KEY = 'aippt.workspace.preview-open'
+const WorkspaceContext = createContext<{ previewOpen: boolean; togglePreview: () => void } | null>(
+  null,
+)
+
+export function PreviewToggle({ placement = 'chat' }: { placement?: 'chat' | 'preview' }) {
+  const workspace = useContext(WorkspaceContext)
+  if (!workspace || (placement === 'chat' && workspace.previewOpen)) return null
+  const label = workspace.previewOpen ? '收起预览' : '展开预览'
+  return (
+    <button
+      type="button"
+      className="workspace-icon-button workspace-preview-toggle"
+      aria-label={label}
+      title={label}
+      aria-expanded={workspace.previewOpen}
+      aria-controls="workspace-preview"
+      onClick={workspace.togglePreview}
+    >
+      <PanelRight className="size-4.5" />
+    </button>
+  )
+}
+
+function widthBounds(total: number) {
+  const min = Math.min(300, total * 0.45)
+  return { min, max: Math.max(min, total - 420) }
+}
+
+function clampWidth(width: number, total: number) {
+  const { min, max } = widthBounds(total)
+  return Math.min(max, Math.max(min, width))
+}
+
+export function WorkspaceLayout({
+  chat,
+  children,
+  initialPane = 'chat',
+}: {
+  chat: ReactNode
+  children: ReactNode
+  initialPane?: 'chat' | 'preview'
+}) {
+  const [pane, setPane] = useState(initialPane)
+  const [previewOpen, setPreviewOpen] = useState(() => {
+    try {
+      return localStorage.getItem(PREVIEW_OPEN_KEY) !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const focusPreviewToggle = useRef(false)
+  const layoutRef = useRef<HTMLDivElement>(null)
+  const chatRef = useRef<HTMLElement>(null)
+  const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null)
+  const [resizing, setResizing] = useState(false)
+  const [layoutWidth, setLayoutWidth] = useState(0)
+  const [chatWidth, setChatWidth] = useState(340)
+  const [preferredWidth, setPreferredWidth] = useState<number | null>(() => {
+    try {
+      const saved = Number(localStorage.getItem(CHAT_WIDTH_KEY))
+      return Number.isFinite(saved) && saved > 0 ? saved : null
+    } catch {
+      return null
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREVIEW_OPEN_KEY, String(previewOpen))
+    } catch {
+      // Panel controls remain available without browser storage.
+    }
+    if (focusPreviewToggle.current) {
+      focusPreviewToggle.current = false
+      layoutRef.current
+        ?.querySelector<HTMLButtonElement>(
+          `${previewOpen ? '.workspace-preview' : '.workspace-chat'} .workspace-preview-toggle`,
+        )
+        ?.focus()
+    }
+  }, [previewOpen])
+
+  useEffect(() => {
+    const layout = layoutRef.current
+    const chat = chatRef.current
+    if (!layout || !chat) return
+    const measure = () => {
+      setLayoutWidth(layout.clientWidth)
+      setChatWidth(chat.getBoundingClientRect().width)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(layout)
+    observer.observe(chat)
+    measure()
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (resizing) return
+    try {
+      if (preferredWidth === null) localStorage.removeItem(CHAT_WIDTH_KEY)
+      else localStorage.setItem(CHAT_WIDTH_KEY, String(preferredWidth))
+    } catch {
+      // Resizing remains available when browser storage is disabled.
+    }
+  }, [preferredWidth, resizing])
+
+  useEffect(() => {
+    if (!resizing) return
+    const { cursor, userSelect } = document.body.style
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    const stop = () => {
+      dragRef.current = null
+      setResizing(false)
+    }
+    window.addEventListener('blur', stop)
+    return () => {
+      document.body.style.cursor = cursor
+      document.body.style.userSelect = userSelect
+      window.removeEventListener('blur', stop)
+    }
+  }, [resizing])
+
+  const resize = (width: number) => {
+    if (layoutRef.current) setPreferredWidth(clampWidth(width, layoutRef.current.clientWidth))
+  }
+
+  const startResize = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !chatRef.current) return
+    event.preventDefault()
+    event.currentTarget.focus()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: chatRef.current.getBoundingClientRect().width,
+    }
+    setResizing(true)
+  }
+
+  const stopResize = (event: PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId !== event.pointerId) return
+    dragRef.current = null
+    setResizing(false)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  const handleResizeKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const { min, max } = widthBounds(layoutWidth)
+    const step = event.shiftKey ? 48 : 16
+    if (event.key === 'ArrowLeft') resize(chatWidth - step)
+    else if (event.key === 'ArrowRight') resize(chatWidth + step)
+    else if (event.key === 'Home') resize(min)
+    else if (event.key === 'End') resize(max)
+    else return
+    event.preventDefault()
+  }
+
+  const bounds = widthBounds(layoutWidth)
+  const style =
+    preferredWidth !== null && layoutWidth > 0
+      ? ({
+          '--workspace-chat-width': `${clampWidth(preferredWidth, layoutWidth)}px`,
+        } as CSSProperties)
+      : undefined
+
+  return (
+    <WorkspaceContext
+      value={{
+        previewOpen,
+        togglePreview: () => {
+          focusPreviewToggle.current = true
+          setPreviewOpen((value) => !value)
+        },
+      }}
+    >
+      <div
+        ref={layoutRef}
+        className="workspace-layout"
+        data-mobile-pane={pane}
+        data-preview-open={previewOpen}
+        data-resizing={resizing || undefined}
+        style={style}
+      >
+        <div className="workspace-mobile-tabs">
+          <SidebarToggle />
+          <button type="button" aria-pressed={pane === 'chat'} onClick={() => setPane('chat')}>
+            <PanelLeftOpen className="size-3.5" />
+            对话
+          </button>
+          <button
+            type="button"
+            aria-pressed={pane === 'preview'}
+            onClick={() => setPane('preview')}
+          >
+            <Monitor className="size-3.5" />
+            预览
+          </button>
+        </div>
+        <section ref={chatRef} className="workspace-chat" aria-label="创作对话">
+          {chat}
+        </section>
+        <div
+          className="workspace-resizer"
+          role="separator"
+          aria-label="调整对话与预览区域宽度"
+          aria-orientation="vertical"
+          aria-valuemin={Math.round(bounds.min)}
+          aria-valuemax={Math.round(bounds.max)}
+          aria-valuenow={Math.round(chatWidth)}
+          aria-valuetext={`对话区域宽度 ${Math.round(chatWidth)} 像素`}
+          tabIndex={0}
+          title="拖动调整宽度，双击恢复默认"
+          onPointerDown={startResize}
+          onPointerMove={(event) => {
+            const drag = dragRef.current
+            if (drag?.pointerId === event.pointerId) {
+              resize(drag.startWidth + event.clientX - drag.startX)
+            }
+          }}
+          onPointerUp={stopResize}
+          onPointerCancel={stopResize}
+          onLostPointerCapture={stopResize}
+          onDoubleClick={() => setPreferredWidth(null)}
+          onKeyDown={handleResizeKey}
+        />
+        <section id="workspace-preview" className="workspace-preview" aria-label="演示文稿工作区">
+          {children}
+        </section>
+      </div>
+    </WorkspaceContext>
+  )
+}
+
+export function ConversationHeader({ title, stage = 0 }: { title: string; stage?: number }) {
+  return (
+    <>
+      <header className="workspace-panel-header">
+        <SidebarToggle />
+        <h1 className="min-w-0 flex-1 truncate text-base font-semibold" title={title}>
+          {title}
+        </h1>
+        <span className="rounded-md bg-surface-soft px-1.5 py-1 text-[12px] text-ink-muted">
+          PPT
+        </span>
+        <PreviewToggle />
+      </header>
+      <ol
+        aria-label="创作进度"
+        className="flex h-11 shrink-0 items-center justify-between gap-1 border-b border-line px-5 text-[13px] text-ink-muted"
+      >
+        {['需求', '大纲', '生成', '完成'].map((label, index) => (
+          <li
+            key={label}
+            aria-current={index === stage ? 'step' : undefined}
+            className={cn(
+              'flex items-center gap-1.5',
+              index === stage && 'font-medium text-ink',
+              index < stage && 'text-ink-soft',
+            )}
+          >
+            {index < stage ? (
+              <Check className="size-3" />
+            ) : (
+              <Circle
+                className={cn(
+                  'size-1.5 fill-current',
+                  index === stage && (stage === 3 ? 'text-positive' : 'text-orange-500'),
+                )}
+              />
+            )}
+            {label}
+            {index < 3 && <span className="ml-2 text-line-strong">/</span>}
+          </li>
+        ))}
+      </ol>
+    </>
+  )
+}
+
+export function AssistantMessage({ children }: { children: ReactNode }) {
+  return (
+    <div className="text-[15px] leading-7 text-ink-soft">
+      <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">
+        <span className="grid size-6 place-items-center rounded-md bg-ink text-white">
+          <Sparkles className="size-3.5" />
+        </span>
+        AI PPT
+      </div>
+      <div className="pl-0.5">{children}</div>
+    </div>
+  )
+}

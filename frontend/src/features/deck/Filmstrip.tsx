@@ -8,9 +8,15 @@ import {
   RotateCw,
   Trash2,
 } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
 import { useRetrySlide } from '@/features/deck/api'
-import { canPreviewSlide, type DeckSlide, slideDisplayTitle, toRenderSlide } from '@/features/deck/types'
+import {
+  canPreviewSlide,
+  type DeckSlide,
+  slideDisplayTitle,
+  toRenderSlide,
+} from '@/features/deck/types'
 import { useDragSort } from '@/hooks/useDragSort'
 import { cn } from '@/lib/utils'
 import { SlideView } from '@/render/SlideView'
@@ -53,10 +59,7 @@ export function Filmstrip({
   }, !locked)
 
   return (
-    <nav
-      aria-label="页面列表"
-      className="scrollbar-slim flex h-36 w-full shrink-0 gap-2 overflow-x-auto border-b border-line bg-surface p-2 sm:h-auto sm:w-46 sm:flex-col sm:overflow-x-hidden sm:overflow-y-auto sm:border-r sm:border-b-0 sm:p-3"
-    >
+    <nav aria-label="页面列表" className="preview-filmstrip">
       {slides.map((slide, index) => (
         <FilmstripItem
           key={slide.id}
@@ -83,7 +86,7 @@ export function Filmstrip({
         type="button"
         disabled={locked || busy}
         onClick={() => onInsert(null)}
-        className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line border-dashed px-3 py-2 text-[12px] text-ink-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-50 sm:px-0"
+        className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line border-dashed px-3 py-2 text-sm text-ink-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-50 sm:px-0"
       >
         <Plus className="size-3.5" />
         新增页面
@@ -125,15 +128,25 @@ function FilmstripItem({
   onDuplicate: () => void
   onDelete: () => void
 }) {
+  const itemRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (active)
+      itemRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }, [active])
   const retry = useRetrySlide(projectId)
   const warnings = slide.issues.filter((issue) => issue.severity === 'warning').length
   const edited = slide.blocks.some((block) => block.locked)
 
   return (
-    <div {...dragProps} className={cn('group relative w-36 shrink-0 sm:w-auto', dragging && 'opacity-50')}>
+    <div
+      {...dragProps}
+      ref={itemRef}
+      className={cn('group relative shrink-0', dragging && 'opacity-50')}
+    >
       <button
         type="button"
         aria-current={active}
+        aria-label={`第 ${index + 1} 页：${slideDisplayTitle(slide)}`}
         onClick={onSelect}
         className={cn(
           'block w-full overflow-hidden rounded-lg border bg-surface text-left transition-all',
@@ -164,8 +177,8 @@ function FilmstripItem({
       )}
 
       <div className="mt-1 flex items-center gap-1.5 px-0.5">
-        <span className="w-4 text-[11px] text-ink-muted tabular-nums">{index + 1}</span>
-        <span className="min-w-0 flex-1 truncate text-[11px] text-ink-soft">
+        <span className="w-4 text-[13px] text-ink-muted tabular-nums">{index + 1}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] text-ink-soft">
           {slideDisplayTitle(slide)}
         </span>
         {slide.status === 'generating' && <Loader2 className="size-3 animate-spin text-accent" />}
@@ -187,7 +200,7 @@ function FilmstripItem({
           data-no-drag
           disabled={locked || retry.isPending}
           onClick={() => retry.mutate(slide.id)}
-          className="mt-1 flex w-full items-center justify-center gap-1 rounded-md bg-negative/8 py-1 text-[11px] text-negative transition-colors hover:bg-negative/15 disabled:opacity-50"
+          className="mt-1 flex w-full items-center justify-center gap-1 rounded-md bg-negative/8 py-1 text-[13px] text-negative transition-colors hover:bg-negative/15 disabled:opacity-50"
         >
           <RotateCw className={cn('size-3', retry.isPending && 'animate-spin')} />
           {retry.isPending ? '重试中…' : '重试这一页'}
@@ -224,7 +237,9 @@ function PageMenu({
             onClick={toggle}
             className={cn(
               'grid size-6 place-items-center rounded-md bg-surface/90 text-ink-muted ring-1 ring-line transition-opacity hover:text-ink',
-              open ? 'opacity-100' : 'opacity-100 sm:opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+              open
+                ? 'opacity-100'
+                : 'opacity-100 sm:opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
             )}
           >
             <MoreVertical className="size-3.5" />
@@ -283,7 +298,12 @@ function Placeholder({ status }: { status: DeckSlide['status'] }) {
   const pulse = status === 'generating'
   return (
     <div className="flex h-full flex-col justify-end gap-1.5 bg-surface-soft p-3">
-      <span className={cn('h-1.5 w-1/2 rounded-full', pulse ? 'animate-pulse bg-accent/40' : 'bg-line-strong')} />
+      <span
+        className={cn(
+          'h-1.5 w-1/2 rounded-full',
+          pulse ? 'animate-pulse bg-accent/40' : 'bg-line-strong',
+        )}
+      />
       <span className={cn('h-1 w-4/5 rounded-full bg-line', pulse && 'animate-pulse')} />
       <span className={cn('h-1 w-3/5 rounded-full bg-line', pulse && 'animate-pulse')} />
     </div>

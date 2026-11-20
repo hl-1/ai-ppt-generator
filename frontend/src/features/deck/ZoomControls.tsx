@@ -22,7 +22,7 @@ export function ZoomControls({
       >
         <Minus className="size-3.5" />
       </button>
-      <span className="w-10 text-center text-xs text-ink-muted tabular-nums">
+      <span className="w-12 text-center text-sm text-ink-muted tabular-nums">
         {Math.round(zoom * 100)}%
       </span>
       <button

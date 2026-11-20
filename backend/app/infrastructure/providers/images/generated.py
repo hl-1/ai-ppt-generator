@@ -1,5 +1,6 @@
 import base64
 import logging
+from urllib.parse import urlparse
 
 import httpx
 
@@ -14,6 +15,17 @@ SIZES: tuple[tuple[float, str], ...] = (
     (1.0, "1024x1024"),
     (1.5, "1536x1024"),
     (0.667, "1024x1536"),
+)
+
+# 硅基流动 Qwen-Image 的推荐尺寸。
+QWEN_IMAGE_SIZES: tuple[tuple[float, str], ...] = (
+    (1.0, "1328x1328"),
+    (1664 / 928, "1664x928"),
+    (928 / 1664, "928x1664"),
+    (1472 / 1140, "1472x1140"),
+    (1140 / 1472, "1140x1472"),
+    (1584 / 1056, "1584x1056"),
+    (1056 / 1584, "1056x1584"),
 )
 
 
@@ -36,6 +48,10 @@ class GeneratedImageProvider:
         self._api_key = api_key
         self._model = model
         self._timeout = timeout_seconds
+        self._siliconflow = urlparse(base_url).hostname in {
+            "api.siliconflow.cn",
+            "api.siliconflow.com",
+        }
 
     def available(self) -> bool:
         return bool(self._api_key.strip())
@@ -45,15 +61,16 @@ class GeneratedImageProvider:
             return None
 
         try:
+            body = {"model": self._model, "prompt": request.prompt}
+            if self._siliconflow:
+                sizes = QWEN_IMAGE_SIZES if self._model == "Qwen/Qwen-Image" else SIZES
+                body["image_size"] = _closest_size(request.aspect_ratio, sizes)
+            else:
+                body.update(size=_closest_size(request.aspect_ratio), n=1)
             response = await self._client.post(
                 f"{self._base_url}/images/generations",
                 headers={"Authorization": f"Bearer {self._api_key}"},
-                json={
-                    "model": self._model,
-                    "prompt": request.prompt,
-                    "size": _closest_size(request.aspect_ratio),
-                    "n": 1,
-                },
+                json=body,
                 timeout=self._timeout,
             )
             response.raise_for_status()
@@ -69,7 +86,7 @@ class GeneratedImageProvider:
         return ImageAsset(data=data, content_type="image/png", source="generated")
 
     async def _read_first(self, payload: dict) -> bytes | None:
-        item = payload["data"][0]
+        item = (payload.get("data") or payload.get("images") or [])[0]
         # 不同供应商分别返回 base64 或临时链接，两种都要支持
         if item.get("b64_json"):
             return base64.b64decode(item["b64_json"])
@@ -81,5 +98,5 @@ class GeneratedImageProvider:
         return response.content
 
 
-def _closest_size(aspect_ratio: float) -> str:
-    return min(SIZES, key=lambda item: abs(item[0] - aspect_ratio))[1]
+def _closest_size(aspect_ratio: float, sizes: tuple[tuple[float, str], ...] = SIZES) -> str:
+    return min(sizes, key=lambda item: abs(item[0] - aspect_ratio))[1]

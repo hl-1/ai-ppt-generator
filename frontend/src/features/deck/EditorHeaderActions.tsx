@@ -26,12 +26,7 @@ export function EditorHeaderActions({
   return (
     <>
       {(deckStatus === 'partial' || failed > 0) && (
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={generatePending}
-          onClick={onContinueGenerate}
-        >
+        <Button variant="ghost" size="sm" disabled={generatePending} onClick={onContinueGenerate}>
           <RefreshCw className={cn('size-3.5', generatePending && 'animate-spin')} />
           继续生成
         </Button>
@@ -47,13 +42,10 @@ export function EditorHeaderActions({
       </Button>
       <Button size="sm" disabled={slides.length === 0} onClick={onExport}>
         <Download className="size-4" />
-        导出
+        导出 PPTX
       </Button>
       {slides.length > 0 && (
-        <OverflowMenu
-          disabled={generatePending}
-          onRegenerateAll={onRegenerateAll}
-        />
+        <OverflowMenu disabled={generatePending} onRegenerateAll={onRegenerateAll} />
       )}
     </>
   )

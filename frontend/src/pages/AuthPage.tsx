@@ -48,7 +48,7 @@ export default function AuthPage() {
   }
 
   if (user) {
-    return <Navigate to="/projects" replace />
+    return <Navigate to="/create" replace />
   }
 
   const copy = COPY[mode]
@@ -60,7 +60,7 @@ export default function AuthPage() {
     try {
       const session = await (mode === 'login' ? login : register)({ email, password })
       applySession(session)
-      const from = (location.state as { from?: string } | null)?.from ?? '/projects'
+      const from = (location.state as { from?: string } | null)?.from ?? '/create'
       navigate(from, { replace: true })
     } catch (cause) {
       setError(errorMessage(cause instanceof Error ? cause : null, '网络异常，请稍后重试'))
@@ -75,9 +75,7 @@ export default function AuthPage() {
         <div className="mb-8 text-center">
           <BrandMark className="mx-auto mb-5 size-11 shadow-card" />
           <h1 className="text-2xl font-semibold tracking-tight">{copy.title}</h1>
-          <p className="mt-2 text-sm text-ink-muted">
-            把一段想法变成可以直接编辑的 16:9 PPT
-          </p>
+          <p className="mt-2 text-sm text-ink-muted">把一段想法变成可以直接编辑的 16:9 PPT</p>
         </div>
 
         <div className="rounded-3xl border border-line bg-surface p-6 shadow-card">
@@ -103,7 +101,10 @@ export default function AuthPage() {
             />
 
             {error && (
-              <p role="alert" className="rounded-xl bg-negative/8 px-3.5 py-2.5 text-[13px] text-negative">
+              <p
+                role="alert"
+                className="rounded-xl bg-negative/8 px-3.5 py-2.5 text-[13px] text-negative"
+              >
                 {error}
               </p>
             )}

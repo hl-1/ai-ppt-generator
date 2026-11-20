@@ -51,10 +51,13 @@ def create_chat_model(settings: Settings | None = None) -> ChatOpenAI:
             }
         },
     }
-    if (
+    provider_host = urlparse(cfg.llm_base_url).hostname
+    if provider_host in {"api.siliconflow.cn", "api.siliconflow.com"}:
+        kwargs["extra_body"] = {"enable_thinking": cfg.llm_thinking_enabled}
+    elif (
         not cfg.llm_thinking_enabled
         and cfg.llm_model == "glm-5.3-flashx"
-        and urlparse(cfg.llm_base_url).hostname == "tokenhub.tencentmaas.com"
+        and provider_host == "tokenhub.tencentmaas.com"
     ):
         # TokenHub FlashX rejects disabled thinking; use the model's supported default.
         kwargs.pop("extra_body")

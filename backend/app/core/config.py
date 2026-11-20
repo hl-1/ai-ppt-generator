@@ -12,7 +12,11 @@ class Settings(BaseSettings):
         env_file=(
             REPO_ROOT / "deploy" / ".env.production"
             if os.getenv("APP_ENV") == "production"
-            else BACKEND_DIR / ".env"
+            else (
+                BACKEND_DIR / ".env.ai.ppt.generator.local"
+                if (BACKEND_DIR / ".env.ai.ppt.generator.local").is_file()
+                else BACKEND_DIR / ".env"
+            )
         ),
         extra="ignore",
     )

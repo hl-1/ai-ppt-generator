@@ -26,8 +26,15 @@ import { TravelPanel } from '@/features/travel/TravelPanel'
 const MAX_KEY_POINTS = 5
 const MIN_KEY_POINTS = 2
 const NARRATIVE_LABELS = {
-  cover: '封面', executive_summary: '执行摘要', performance: '表现与现状', driver: '原因分析',
-  risk: '风险与挑战', action: '行动计划', decision: '决策建议', supporting: '支撑说明', summary: '总结',
+  cover: '封面',
+  executive_summary: '执行摘要',
+  performance: '表现与现状',
+  driver: '原因分析',
+  risk: '风险与挑战',
+  action: '行动计划',
+  decision: '决策建议',
+  supporting: '支撑说明',
+  summary: '总结',
 }
 const NON_VISUAL_LABELS = {
   narrative: '定性分析',
@@ -69,55 +76,96 @@ const VISUAL_TO_EVIDENCE: Record<VisualType, OutlinePage['evidence_kind']> = {
 }
 const REFIT_VISUAL_TYPES = new Set<VisualType>(['auto', 'line', 'pie', 'bar', 'column'])
 
-export function OutlineWorkspace({ project }: { project: ProjectDetail }) {
+export function OutlineWorkspace({
+  project,
+  onBusyChange,
+}: {
+  project: ProjectDetail
+  onBusyChange?: (busy: boolean) => void
+}) {
   const outlineQuery = useOutline(project.id)
   const generate = useGenerateOutline(project.id)
   const cancel = useCancelOutline(project.id)
   const outline = outlineQuery.data ?? null
   const progress = useOutlineProgress(project.id, outline?.status === 'generating', outline?.job_id)
-  const [reviewedJobId, setReviewedJobId] = useState<string | null>(
-    () => sessionStorage.getItem(`outline-reviewed:${project.id}`),
+  const [reviewedJobId, setReviewedJobId] = useState<string | null>(() =>
+    sessionStorage.getItem(`outline-reviewed:${project.id}`),
   )
   const snapshot = outline?.execution ?? null
   const streamed = progress.event?.execution
-  const execution = streamed && (!snapshot || Date.parse(streamed.updated_at) > Date.parse(snapshot.updated_at))
-    ? streamed : snapshot
+  const execution =
+    streamed && (!snapshot || Date.parse(streamed.updated_at) > Date.parse(snapshot.updated_at))
+      ? streamed
+      : snapshot
 
   if (outlineQuery.isPending) {
     return (
       <Shell title={project.title}>
         <CenterCard>
           <Loader2 className="mx-auto size-5 animate-spin text-ink-muted" />
-          <p className="mt-4 text-sm text-ink-muted">正在读取大纲…</p>
+          <p className="mt-4 text-[15px] text-ink-muted">正在读取大纲…</p>
         </CenterCard>
       </Shell>
     )
   }
 
-  if (!outline || ['generating', 'failed', 'cancelled'].includes(outline.status)
-    || (outline.execution && reviewedJobId !== outline.job_id)) {
+  if (
+    !outline ||
+    ['generating', 'failed', 'cancelled'].includes(outline.status) ||
+    (outline.execution && reviewedJobId !== outline.job_id)
+  ) {
     return (
       <Shell title={project.title} plain>
         <OutlineExecutionView
-          project={project} outline={outline} execution={execution}
-          connectionError={progress.connectionError} queryError={outlineQuery.error}
-          refreshing={outlineQuery.isFetching} onRefresh={() => void outlineQuery.refetch()}
-          onRetry={() => { cancel.reset(); generate.mutate() }} retryPending={generate.isPending}
+          project={project}
+          outline={outline}
+          execution={execution}
+          connectionError={progress.connectionError}
+          queryError={outlineQuery.error}
+          refreshing={outlineQuery.isFetching}
+          onRefresh={() => void outlineQuery.refetch()}
+          onRetry={() => {
+            cancel.reset()
+            generate.mutate()
+          }}
+          retryPending={generate.isPending}
           requestError={cancel.error ?? generate.error}
-          onCancel={() => { generate.reset(); cancel.mutate() }} cancelPending={cancel.isPending}
+          onCancel={() => {
+            generate.reset()
+            cancel.mutate()
+          }}
+          cancelPending={cancel.isPending}
           onContinue={() => {
             setReviewedJobId(outline?.job_id ?? null)
-            if (outline?.job_id) sessionStorage.setItem(`outline-reviewed:${project.id}`, outline.job_id)
+            if (outline?.job_id)
+              sessionStorage.setItem(`outline-reviewed:${project.id}`, outline.job_id)
           }}
         />
       </Shell>
     )
   }
 
-  return <OutlineEditor project={project} outline={outline} onReviewExecution={() => setReviewedJobId(null)} />
+  return (
+    <OutlineEditor
+      project={project}
+      outline={outline}
+      onBusyChange={onBusyChange}
+      onReviewExecution={() => setReviewedJobId(null)}
+    />
+  )
 }
 
-function OutlineEditor({ project, outline, onReviewExecution }: { project: ProjectDetail; outline: Outline; onReviewExecution: () => void }) {
+function OutlineEditor({
+  project,
+  outline,
+  onReviewExecution,
+  onBusyChange,
+}: {
+  project: ProjectDetail
+  outline: Outline
+  onReviewExecution: () => void
+  onBusyChange?: (busy: boolean) => void
+}) {
   const [pages, setPages] = useState<OutlinePage[]>(outline.pages)
   const [blueprint, setBlueprint] = useState(outline.blueprint)
   const [themeId, setThemeId] = useState(project.theme_id)
@@ -136,14 +184,17 @@ function OutlineEditor({ project, outline, onReviewExecution }: { project: Proje
   useEffect(() => setBlueprint(outline.blueprint), [outline.blueprint, outline.revision])
 
   const dirty = useMemo(
-    () => JSON.stringify(pages) !== JSON.stringify(outline.pages)
-      || JSON.stringify(blueprint) !== JSON.stringify(outline.blueprint),
+    () =>
+      JSON.stringify(pages) !== JSON.stringify(outline.pages) ||
+      JSON.stringify(blueprint) !== JSON.stringify(outline.blueprint),
     [outline.pages, pages, blueprint, outline.blueprint],
   )
   const countValid = pages.length === target
   const incomplete = pages.some(pageIncomplete)
   // 刚点「+ 要点」的空行：暂停 autosave，避免 normalize 后空行被立刻清掉
-  const draftingPoint = pages.some((page) => page.key_points.some((point) => point.trim().length === 0))
+  const draftingPoint = pages.some((page) =>
+    page.key_points.some((point) => point.trim().length === 0),
+  )
   const persisting = save.isPending || updateProject.isPending || refit.isPending
   const autosave = useAutosave({
     blueprint,
@@ -169,6 +220,11 @@ function OutlineEditor({ project, outline, onReviewExecution }: { project: Proje
       }
     },
   })
+
+  useEffect(() => {
+    onBusyChange?.(dirty || persisting || launch.isPending)
+    return () => onBusyChange?.(false)
+  }, [dirty, persisting, launch.isPending, onBusyChange])
 
   const drag = useDragSort((from, to) => setPages((current) => moveItem(current, from, to)))
 
@@ -228,7 +284,9 @@ function OutlineEditor({ project, outline, onReviewExecution }: { project: Proje
     const page = pages[index]
     if (!page) return
     const next = applyModeChoice(page, value)
-    const visualType = value.startsWith('visual:') ? value.slice('visual:'.length) as VisualType : null
+    const visualType = value.startsWith('visual:')
+      ? (value.slice('visual:'.length) as VisualType)
+      : null
     if (
       visualType != null &&
       !isTopicProject &&
@@ -266,7 +324,7 @@ function OutlineEditor({ project, outline, onReviewExecution }: { project: Proje
       meta={
         <span
           className={cn(
-            'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
+            'shrink-0 rounded-full px-2 py-0.5 text-[13px] font-medium tabular-nums',
             countValid ? 'bg-surface-soft text-ink-muted' : 'bg-warning/12 text-warning',
           )}
         >
@@ -275,10 +333,14 @@ function OutlineEditor({ project, outline, onReviewExecution }: { project: Proje
       }
       actions={
         <>
-          <span className="mr-1 text-xs text-ink-muted">{autosave}</span>
+          <span className="workspace-header-meta mr-1 hidden whitespace-nowrap text-sm text-ink-muted sm:inline">
+            {autosave}
+          </span>
           <Button
             variant="ghost"
             size="sm"
+            aria-label="重新生成"
+            title="重新生成大纲"
             disabled={regenerate.isPending || launch.isPending}
             onClick={() => {
               launch.reset()
@@ -288,54 +350,84 @@ function OutlineEditor({ project, outline, onReviewExecution }: { project: Proje
             }}
           >
             <RefreshCw className={cn('size-3.5', regenerate.isPending && 'animate-spin')} />
-            重新生成
+            <span className="workspace-action-label hidden sm:inline">重新生成</span>
           </Button>
           <Button
             size="sm"
             disabled={incomplete || draftingPoint || launch.isPending || persisting}
             onClick={() => void startGeneration()}
           >
-            {launch.isPending ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+            {launch.isPending ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Sparkles className="size-4" />
+            )}
             {launch.isPending ? '启动中…' : '生成 PPT'}
           </Button>
         </>
       }
     >
-      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_19rem]">
+      <div className="outline-editor-grid">
         <div className="min-w-0">
-          {outline.execution && <div className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line pb-4 text-xs text-ink-muted">
-            <span className="inline-flex items-center gap-1.5 text-positive"><Check className="size-4" />已生成并保存 {outline.pages.length} 页大纲</span>
-            {outline.execution.stages.some((stage) => stage.status === 'partial') && <span className="text-warning">旅行资料仍有待核实项</span>}
-            <button className="text-accent hover:underline" onClick={onReviewExecution}>查看生成记录</button>
-          </div>}
+          {outline.execution && (
+            <div className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line pb-4 text-sm text-ink-muted">
+              <span className="inline-flex items-center gap-1.5 text-positive">
+                <Check className="size-4" />
+                已生成并保存 {outline.pages.length} 页大纲
+              </span>
+              {outline.execution.stages.some((stage) => stage.status === 'partial') && (
+                <span className="text-warning">旅行资料仍有待核实项</span>
+              )}
+              <button className="text-accent hover:underline" onClick={onReviewExecution}>
+                查看生成记录
+              </button>
+            </div>
+          )}
           {project.report_brief?.scenario === 'travel_plan' && <TravelPanel project={project} />}
           <div className="mb-5">
             <h2 className="text-xl font-semibold tracking-tight">确认大纲</h2>
-            <p className="mt-1.5 text-sm text-ink-muted">
+            <p className="mt-1.5 text-[15px] text-ink-muted">
               改标题、改要点、增删页、拖拽排序，改完自动保存。确认后开始生成 16:9 页面。
             </p>
           </div>
 
           {actionError && (
-            <p role="alert" className="mb-4 rounded-xl bg-negative/8 px-4 py-3 text-sm text-negative">
+            <p
+              role="alert"
+              className="mb-4 rounded-xl bg-negative/8 px-4 py-3 text-[15px] text-negative"
+            >
               {actionErrorMessage}
             </p>
           )}
 
           {blueprint && (
             <section className="mb-5 rounded-2xl border border-line bg-surface p-5">
-              <h3 className="text-sm font-semibold">整套汇报主线</h3>
-              <label className="mt-3 block text-xs text-ink-muted">核心判断
-                <textarea value={blueprint.core_message ?? ''} maxLength={300} rows={2}
+              <h3 className="text-[15px] font-semibold">整套汇报主线</h3>
+              <label className="mt-3 block text-sm text-ink-muted">
+                核心判断
+                <textarea
+                  value={blueprint.core_message ?? ''}
+                  maxLength={300}
+                  rows={2}
                   aria-label="整套核心判断"
-                  onChange={(event) => setBlueprint({ ...blueprint, core_message: event.target.value })}
-                  className="mt-1 w-full rounded-lg border border-line bg-surface p-2 text-sm text-ink" />
+                  onChange={(event) =>
+                    setBlueprint({ ...blueprint, core_message: event.target.value })
+                  }
+                  className="mt-1 w-full rounded-lg border border-line bg-surface p-2 text-[15px] text-ink"
+                />
               </label>
-              <p className="mt-2 text-sm text-ink-soft">{blueprint.narrative?.join(' → ')}</p>
-              <label className="mt-3 block text-xs text-ink-muted">决策诉求
-                <input value={blueprint.decision_request ?? ''} maxLength={300} aria-label="整套决策诉求"
-                  onChange={(event) => setBlueprint({ ...blueprint, decision_request: event.target.value })}
-                  className="mt-1 w-full rounded-lg border border-line bg-surface p-2 text-sm text-ink" />
+              <p className="mt-2 text-[15px] text-ink-soft">{blueprint.narrative?.join(' → ')}</p>
+              <label className="mt-3 block text-sm text-ink-muted">
+                决策诉求
+                <input
+                  value={blueprint.decision_request ?? ''}
+                  maxLength={300}
+                  aria-label="整套决策诉求"
+                  onChange={(event) =>
+                    setBlueprint({ ...blueprint, decision_request: event.target.value })
+                  }
+                  className="mt-1 w-full rounded-lg border border-line bg-surface p-2 text-[15px] text-ink"
+                />
               </label>
             </section>
           )}
@@ -363,7 +455,7 @@ function OutlineEditor({ project, outline, onReviewExecution }: { project: Proje
             <button
               type="button"
               onClick={() => setPages((current) => [...current, blankPage(current.length + 1)])}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-line-strong py-3.5 text-[13px] text-ink-muted transition-colors hover:border-accent hover:text-accent"
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-line-strong py-3.5 text-[15px] text-ink-muted transition-colors hover:border-accent hover:text-accent"
             >
               <Plus className="size-4" />
               添加一页
@@ -371,27 +463,31 @@ function OutlineEditor({ project, outline, onReviewExecution }: { project: Proje
           )}
 
           {!countValid && (
-            <p className="mt-3 text-center text-xs text-ink-muted">
+            <p className="mt-3 text-center text-sm text-ink-muted">
               页数已改为 {pages.length}，保存时会同步目标页数。
             </p>
           )}
           {pages.length === PAGE_COUNT_RANGE.min && (
-            <p className="mt-3 text-center text-xs text-ink-muted">最少 {PAGE_COUNT_RANGE.min} 页。</p>
+            <p className="mt-3 text-center text-sm text-ink-muted">
+              最少 {PAGE_COUNT_RANGE.min} 页。
+            </p>
           )}
           {incomplete && (
-            <p className="mt-3 text-center text-xs text-warning">
+            <p className="mt-3 text-center text-sm text-warning">
               每页都需要标题、目标和至少两条要点。
             </p>
           )}
           {draftingPoint && (
-            <p className="mt-3 text-center text-xs text-ink-muted">填写或删除空要点后自动保存。</p>
+            <p className="mt-3 text-center text-sm text-ink-muted">填写或删除空要点后自动保存。</p>
           )}
         </div>
 
-        <aside className="flex flex-col gap-3 lg:sticky lg:top-20 lg:self-start">
+        <aside className="outline-theme-list">
           <div>
-            <h3 className="text-sm font-semibold tracking-tight">外观</h3>
-            <p className="mt-1 text-xs text-ink-muted">决定成品的字体、配色与气质；切换后点「生成 PPT」时生效</p>
+            <h3 className="text-[15px] font-semibold tracking-tight">外观</h3>
+            <p className="mt-1 text-sm text-ink-muted">
+              决定成品的字体、配色与气质；切换后点「生成 PPT」时生效
+            </p>
           </div>
           {themeList.map((theme) => (
             <button
@@ -408,14 +504,16 @@ function OutlineEditor({ project, outline, onReviewExecution }: { project: Proje
             >
               <ThemeCover theme={theme} title={project.title} />
               <div className="flex items-center gap-2 px-3 py-2.5">
-                <span className="flex-1 truncate text-[13px] font-medium">{theme.name}</span>
+                <span className="flex-1 truncate text-[15px] font-medium">{theme.name}</span>
                 {theme.id === themeId && <Check className="size-3.5 shrink-0 text-accent" />}
               </div>
             </button>
           ))}
-          {project.report_brief?.scenario !== 'travel_plan' && <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-            配图会自动匹配；素材不可用时会退化为纯文字版式，不会留下空位。
-          </p>}
+          {project.report_brief?.scenario !== 'travel_plan' && (
+            <p className="mt-1 text-sm leading-relaxed text-ink-muted">
+              配图会自动匹配；素材不可用时会退化为纯文字版式，不会留下空位。
+            </p>
+          )}
         </aside>
       </div>
     </Shell>
@@ -458,6 +556,7 @@ function PageCard({
   return (
     <li
       {...dragProps}
+      id={`outline-page-${page.id}`}
       className={cn(
         'group relative rounded-2xl border bg-surface px-4 py-4 transition-all',
         dragOver ? 'border-accent' : 'border-line hover:shadow-card',
@@ -467,7 +566,7 @@ function PageCard({
       <div className="flex items-start gap-3">
         <span className="mt-0.5 flex items-center gap-1 text-ink-muted">
           <GripVertical className="size-4 cursor-grab opacity-0 transition-opacity group-hover:opacity-100" />
-          <span className="w-5 text-[13px] font-semibold tabular-nums">{index + 1}</span>
+          <span className="w-5 text-[15px] font-semibold tabular-nums">{index + 1}</span>
         </span>
 
         <div className="min-w-0 flex-1">
@@ -485,81 +584,134 @@ function PageCard({
             maxLength={300}
             placeholder="这一页要让人明白什么"
             onChange={(event) => onChange({ ...page, objective: event.target.value })}
-            className="mt-1 w-full resize-none rounded-lg bg-transparent px-1.5 py-1 text-[13px] leading-relaxed text-ink-muted transition-colors hover:bg-surface-soft focus:bg-surface-soft focus:text-ink-soft focus:outline-none"
+            className="mt-1 w-full resize-none rounded-lg bg-transparent px-1.5 py-1 text-[15px] leading-relaxed text-ink-muted transition-colors hover:bg-surface-soft focus:bg-surface-soft focus:text-ink-soft focus:outline-none"
           />
 
-          <div className="my-2 flex flex-wrap gap-2 text-xs">
-            <select aria-label={`第 ${index + 1} 页叙事职责`} value={page.narrative_role ?? 'supporting'}
-              onChange={(event) => onChange({ ...page, narrative_role: event.target.value as OutlinePage['narrative_role'] })}
-              className="rounded-lg border border-line bg-surface p-2">
-              {Object.entries(NARRATIVE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <div className="my-2 flex flex-wrap gap-2 text-sm">
+            <select
+              aria-label={`第 ${index + 1} 页叙事职责`}
+              value={page.narrative_role ?? 'supporting'}
+              onChange={(event) =>
+                onChange({
+                  ...page,
+                  narrative_role: event.target.value as OutlinePage['narrative_role'],
+                })
+              }
+              className="rounded-lg border border-line bg-surface p-2"
+            >
+              {Object.entries(NARRATIVE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
             <select
               aria-label={`第 ${index + 1} 页表达方式或图表类型`}
               value={modeValue(page)}
               disabled={refitting}
               onChange={(event) => onModeChange(event.target.value as OutlineModeValue)}
-              className="rounded-lg border border-line bg-surface p-2">
+              className="rounded-lg border border-line bg-surface p-2"
+            >
               <optgroup label="视觉表达">
                 {Object.entries(VISUAL_LABELS).map(([value, label]) => (
-                  <option key={value} value={`visual:${value}`}>{label}</option>
+                  <option key={value} value={`visual:${value}`}>
+                    {label}
+                  </option>
                 ))}
               </optgroup>
               <optgroup label="其他表达">
                 {Object.entries(NON_VISUAL_LABELS).map(([value, label]) => (
-                  <option key={value} value={`evidence:${value}`}>{label}</option>
+                  <option key={value} value={`evidence:${value}`}>
+                    {label}
+                  </option>
                 ))}
               </optgroup>
             </select>
           </div>
-          {(page.visual_type === 'photo' || page.visual_type === 'illustration' || page.image_plan) &&
+          {(page.visual_type === 'photo' ||
+            page.visual_type === 'illustration' ||
+            page.image_plan) && (
             <div className="mb-3 grid gap-2 sm:grid-cols-2">
-              <label className="text-xs text-ink-muted">配图对象
-                <input value={page.image_plan?.subject ?? page.visual ?? page.title} maxLength={120}
+              <label className="text-sm text-ink-muted">
+                配图对象
+                <input
+                  value={page.image_plan?.subject ?? page.visual ?? page.title}
+                  maxLength={120}
                   aria-label={`第 ${index + 1} 页配图对象`}
-                  onChange={(event) => onChange({ ...page, visual: event.target.value,
-                    image_plan: { ...page.image_plan, subject: event.target.value,
-                      queries: [], source: page.visual_type === 'illustration' ? 'generated' : 'stock',
-                      require_real: page.visual_type !== 'illustration', purpose: 'subject' } })}
-                  className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm" />
+                  onChange={(event) =>
+                    onChange({
+                      ...page,
+                      visual: event.target.value,
+                      image_plan: {
+                        ...page.image_plan,
+                        subject: event.target.value,
+                        queries: [],
+                        source: page.visual_type === 'illustration' ? 'generated' : 'stock',
+                        require_real: page.visual_type !== 'illustration',
+                        purpose: 'subject',
+                      },
+                    })
+                  }
+                  className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-[15px]"
+                />
               </label>
-              <label className="text-xs text-ink-muted">检索关键词
-                <input value={(page.image_plan?.queries ?? []).join(', ')} maxLength={480}
+              <label className="text-sm text-ink-muted">
+                检索关键词
+                <input
+                  value={(page.image_plan?.queries ?? []).join(', ')}
+                  maxLength={480}
                   aria-label={`第 ${index + 1} 页配图检索关键词`}
-                  onChange={(event) => onChange({ ...page, image_plan: {
-                    ...page.image_plan, subject: page.image_plan?.subject ?? page.visual ?? page.title,
-                    queries: event.target.value.split(/[,，]/).slice(0, 4),
-                    source: page.visual_type === 'illustration' ? 'generated' : 'stock',
-                    require_real: page.visual_type !== 'illustration', purpose: 'subject',
-                  } })}
-                  className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm" />
+                  onChange={(event) =>
+                    onChange({
+                      ...page,
+                      image_plan: {
+                        ...page.image_plan,
+                        subject: page.image_plan?.subject ?? page.visual ?? page.title,
+                        queries: event.target.value.split(/[,，]/).slice(0, 4),
+                        source: page.visual_type === 'illustration' ? 'generated' : 'stock',
+                        require_real: page.visual_type !== 'illustration',
+                        purpose: 'subject',
+                      },
+                    })
+                  }
+                  className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-[15px]"
+                />
               </label>
-            </div>}
+            </div>
+          )}
           {refitting && (
-            <p className="mb-2 rounded-lg bg-accent/8 px-3 py-2 text-xs text-accent">
+            <p className="mb-2 rounded-lg bg-accent/8 px-3 py-2 text-sm text-accent">
               AI 正在根据来源数据重构当前页面…
             </p>
           )}
           {refitError && (
-            <p className="mb-2 rounded-lg bg-warning/8 px-3 py-2 text-xs text-warning">
+            <p className="mb-2 rounded-lg bg-warning/8 px-3 py-2 text-sm text-warning">
               {refitError}
             </p>
           )}
-          <input aria-label={`第 ${index + 1} 页核心观点`} value={page.key_message ?? ''} maxLength={200}
+          <input
+            aria-label={`第 ${index + 1} 页核心观点`}
+            value={page.key_message ?? ''}
+            maxLength={200}
             placeholder="本页唯一需要观众记住的观点"
             onChange={(event) => onChange({ ...page, key_message: event.target.value })}
-            className="mb-2 w-full rounded-lg border border-line px-2 py-1.5 text-sm" />
+            className="mb-2 w-full rounded-lg border border-line px-2 py-1.5 text-[15px]"
+          />
           {(page.planning_notes?.length ?? 0) > 0 && (
-            <ul className="mb-2 rounded-lg bg-warning/8 p-3 text-xs text-warning">
-              {page.planning_notes?.map((note, i) => <li key={i}>{note}</li>)}
+            <ul className="mb-2 rounded-lg bg-warning/8 p-3 text-sm text-warning">
+              {page.planning_notes?.map((note, i) => (
+                <li key={i}>{note}</li>
+              ))}
             </ul>
           )}
           {(page.evidence?.length ?? 0) > 0 && (
-            <details className="mb-3 text-xs text-ink-muted">
+            <details className="mb-3 text-sm text-ink-muted">
               <summary className="cursor-pointer">查看支撑证据（{page.evidence?.length}）</summary>
               {page.evidence?.map((item, i) => (
                 <blockquote key={i} className="mt-2 border-l-2 border-line pl-3">
-                  <span className="font-medium">{item.source_ref} {item.period} {item.scope}</span>
+                  <span className="font-medium">
+                    {item.source_ref} {item.period} {item.scope}
+                  </span>
                   <p className="mt-1">{item.quote}</p>
                 </blockquote>
               ))}
@@ -574,7 +726,7 @@ function PageCard({
                   value={point}
                   maxLength={200}
                   onChange={(event) => changePoint(pointIndex, event.target.value)}
-                  className="min-w-0 flex-1 rounded-lg bg-transparent px-1.5 py-1 text-[13px] text-ink-soft transition-colors hover:bg-surface-soft focus:bg-surface-soft focus:outline-none"
+                  className="min-w-0 flex-1 rounded-lg bg-transparent px-1.5 py-1 text-[15px] text-ink-soft transition-colors hover:bg-surface-soft focus:bg-surface-soft focus:outline-none"
                 />
                 {keyPoints.length > MIN_KEY_POINTS && (
                   <button
@@ -599,7 +751,7 @@ function PageCard({
             <button
               type="button"
               onClick={() => onChange({ ...page, key_points: [...keyPoints, ''] })}
-              className="mt-1 ml-3.5 text-xs text-ink-muted transition-colors hover:text-accent"
+              className="mt-1 ml-3.5 text-sm text-ink-muted transition-colors hover:text-accent"
             >
               + 要点
             </button>
@@ -676,11 +828,11 @@ function Shell({
   plain?: boolean
 }) {
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="preview-outline-editor">
       <WorkbenchHeader title={title} meta={meta}>
         {actions}
       </WorkbenchHeader>
-      <div className={cn('flex-1', plain ? 'bg-surface' : 'bg-aurora')}>{children}</div>
+      <div className={cn('flex-1', plain ? 'bg-surface' : 'bg-canvas')}>{children}</div>
     </div>
   )
 }
@@ -747,13 +899,16 @@ function applyModeChoice(page: OutlinePage, value: OutlineModeValue): OutlinePag
       ...page,
       visual_type: visualType,
       evidence_kind: VISUAL_TO_EVIDENCE[visualType],
-      visual: ['photo', 'illustration'].includes(visualType) ? (page.visual || page.title) : null,
-      image_plan: ['photo', 'illustration'].includes(visualType) ? {
-        subject: page.image_plan?.subject ?? page.visual ?? page.title,
-        queries: page.image_plan?.queries ?? [],
-        source: visualType === 'photo' ? 'stock' : 'generated',
-        require_real: visualType === 'photo', purpose: page.page_role === 'cover' ? 'cover' : 'subject',
-      } : null,
+      visual: ['photo', 'illustration'].includes(visualType) ? page.visual || page.title : null,
+      image_plan: ['photo', 'illustration'].includes(visualType)
+        ? {
+            subject: page.image_plan?.subject ?? page.visual ?? page.title,
+            queries: page.image_plan?.queries ?? [],
+            source: visualType === 'photo' ? 'stock' : 'generated',
+            require_real: visualType === 'photo',
+            purpose: page.page_role === 'cover' ? 'cover' : 'subject',
+          }
+        : null,
       layout_id: ['photo', 'illustration'].includes(visualType) ? 'image-right' : page.layout_id,
       planning_notes: [],
     }
@@ -796,15 +951,22 @@ function normalizePages(pages: OutlinePage[]): OutlinePage[] {
     title: page.title.trim(),
     objective: page.objective.trim(),
     key_points: page.key_points.map((point) => point.trim()).filter((point) => point.length > 0),
-    image_plan: page.image_plan ? { ...page.image_plan,
-      subject: page.image_plan.subject.trim(),
-      queries: page.image_plan.queries.map((query) => query.trim()).filter(Boolean),
-    } : page.image_plan,
+    image_plan: page.image_plan
+      ? {
+          ...page.image_plan,
+          subject: page.image_plan.subject.trim(),
+          queries: page.image_plan.queries.map((query) => query.trim()).filter(Boolean),
+        }
+      : page.image_plan,
   }))
 }
 
 function pageIncomplete(page: OutlinePage): boolean {
   const points = page.key_points.filter((point) => point.trim().length > 0)
-  return page.title.trim().length === 0 || page.objective.trim().length === 0
-    || points.length < MIN_KEY_POINTS || (page.image_plan != null && !page.image_plan.subject.trim())
+  return (
+    page.title.trim().length === 0 ||
+    page.objective.trim().length === 0 ||
+    points.length < MIN_KEY_POINTS ||
+    (page.image_plan != null && !page.image_plan.subject.trim())
+  )
 }

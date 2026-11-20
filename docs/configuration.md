@@ -5,6 +5,7 @@
 | `.env` | 本地开发 Compose 变量 | 忽略 |
 | `.env.example` | 本地 Compose 变量模板 | 提交 |
 | `backend/.env` | Python 开发 API/Worker 配置 | 忽略 |
+| `backend/.env.ai.ppt.generator.local` | 本机专用配置，存在时优先于 `backend/.env` | 忽略 |
 | `backend/.env.example` | 后端配置字段和示例 | 提交 |
 | `java-backend/.env` | 可选 Java 本机配置 | 忽略 |
 | `deploy/.env.production` | 生产 Compose 和 API/Worker 配置 | 忽略 |
@@ -17,7 +18,8 @@
 
 `Settings` 首先采用显式传入的字段，其次是进程环境变量，再读取环境文件，最后使用
 代码默认值。进程环境变量 `APP_ENV=production` 选择 `deploy/.env.production`，
-其他值选择 `backend/.env`。环境文件路径相对于仓库根，不受当前工作目录影响。
+其他值优先选择 `backend/.env.ai.ppt.generator.local`，不存在时选择 `backend/.env`。
+环境文件路径相对于仓库根，不受当前工作目录影响。
 `Settings` 在进程内缓存，修改后需要重启 API 和 Worker。
 
 生产 Compose 通过 `env_file` 注入 `deploy/.env.production`，并明确覆盖
@@ -48,3 +50,8 @@ Python 和 Java 默认本地媒体目录为 `.local/runtime/storage/`。生产 C
 
 Python 的统一路径定义在 `backend/app/core/paths.py`：字体位于 `backend/fonts/`，
 流程图入口为 `tools/diagram-engine/engine.mjs`，测试报告位于 `.local/reports/`。
+
+硅基流动文本和生图分别使用 `LLM_*` 与 `IMAGE_*` 配置，可填写不同的 API Key。
+两组 `BASE_URL` 均使用 `https://api.siliconflow.cn/v1`，生图设置 `IMAGE_PROVIDER=openai`。
+文本思考开关会映射为硅基流动的 `enable_thinking`，生图适配其 `image_size` 参数和
+`images` 响应格式；`Qwen/Qwen-Image` 使用官方推荐尺寸。

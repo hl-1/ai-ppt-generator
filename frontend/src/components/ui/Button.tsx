@@ -12,9 +12,9 @@ const VARIANT_STYLE: Record<Variant, string> = {
 }
 
 const SIZE_STYLE: Record<Size, string> = {
-  sm: 'h-8 px-3 text-[13px]',
-  md: 'h-10 px-4 text-sm',
-  lg: 'h-12 px-6 text-[15px]',
+  sm: 'h-9 px-3 text-sm',
+  md: 'h-10 px-4 text-[15px]',
+  lg: 'h-12 px-6 text-base',
 }
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

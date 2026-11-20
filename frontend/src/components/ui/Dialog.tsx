@@ -61,7 +61,7 @@ export function Dialog({
             <h2 id={titleId} className="text-lg font-semibold tracking-tight">
               {title}
             </h2>
-            {description && <p className="mt-1 text-[13px] text-ink-muted">{description}</p>}
+            {description && <p className="mt-1 text-sm leading-6 text-ink-muted">{description}</p>}
           </div>
           <button
             ref={closeRef}

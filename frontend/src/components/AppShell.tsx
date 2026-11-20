@@ -1,94 +1,289 @@
-import { LogOut, Plus } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router'
+import {
+  AlertCircle,
+  FolderOpen,
+  LogOut,
+  MessageSquare,
+  PanelLeft,
+  Plus,
+  Search,
+  Settings2,
+} from 'lucide-react'
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Link, useLocation } from 'react-router'
 import { BrandMark } from '@/components/BrandMark'
-import { Button } from '@/components/ui/Button'
 import { useAuthStore } from '@/features/auth/store'
+import { useProjects } from '@/features/projects/api'
+import type { Project } from '@/features/projects/types'
+import { cn } from '@/lib/utils'
 
-/** 工作区外壳：仅用于列表与创作页；编辑工作台自带全屏 chrome，不套这层。 */
-export function AppShell({ children }: { children: ReactNode }) {
-  const navigate = useNavigate()
-  const location = useLocation()
-  const onCreate = location.pathname === '/create'
+const SidebarContext = createContext({ toggle: () => {}, open: true })
 
+export function SidebarToggle() {
+  const { toggle, open } = useContext(SidebarContext)
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-30 border-b border-line bg-surface/80 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-6">
-          <Link to="/projects" className="flex items-center gap-2.5">
-            <BrandMark className="size-7" />
-            <span className="text-[15px] font-semibold tracking-tight">AI PPT</span>
-          </Link>
-
-          <div className="flex items-center gap-2">
-            {!onCreate && (
-              <Button size="sm" onClick={() => navigate('/create')}>
-                <Plus className="size-4" />
-                新建 PPT
-              </Button>
-            )}
-            <UserMenu />
-          </div>
-        </div>
-      </header>
-
-      <main className="flex-1">{children}</main>
-    </div>
+    <button
+      type="button"
+      onClick={toggle}
+      aria-label={open ? '收起历史会话' : '展开历史会话'}
+      aria-expanded={open}
+      aria-controls="workspace-history"
+      title={open ? '收起历史会话' : '展开历史会话'}
+      data-history-toggle
+      className="workspace-icon-button sidebar-content-toggle"
+    >
+      <PanelLeft className="size-4.5" />
+    </button>
   )
 }
 
-function UserMenu() {
+function groupProjects(projects: Project[]) {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const yesterday = new Date(today)
+  yesterday.setDate(yesterday.getDate() - 1)
+  const week = new Date(today)
+  week.setDate(week.getDate() - 7)
+  const groups = ['今天', '昨天', '最近 7 天', '更早'].map((label) => ({
+    label,
+    projects: [] as Project[],
+  }))
+  for (const project of [...projects].sort(
+    (a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at),
+  )) {
+    const date = Date.parse(project.updated_at)
+    groups[date >= +today ? 0 : date >= +yesterday ? 1 : date >= +week ? 2 : 3].projects.push(
+      project,
+    )
+  }
+  return groups.filter((group) => group.projects.length)
+}
+
+/** 所有创作阶段共用历史导航，切换大纲与画布时保留外壳。 */
+export function AppShell({ children }: { children: ReactNode }) {
+  const location = useLocation()
+  const projects = useProjects()
   const user = useAuthStore((state) => state.user)
   const logout = useAuthStore((state) => state.logout)
-  const [open, setOpen] = useState(false)
+  const queryClient = useQueryClient()
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('aippt.sidebar-collapsed') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches)
+  const [search, setSearch] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const focusToggle = useRef(false)
+  const sidebarOpen = desktop ? !collapsed : mobileOpen
+  const toggle = () => {
+    focusToggle.current = true
+    if (desktop) setCollapsed((value) => !value)
+    else setMobileOpen((value) => !value)
+  }
 
   useEffect(() => {
-    if (!open) return
-    const onPointer = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onPointer)
-    return () => document.removeEventListener('mousedown', onPointer)
-  }, [open])
+    const media = window.matchMedia('(min-width: 1024px)')
+    const update = () => setDesktop(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
 
-  const initial = user?.email?.[0]?.toUpperCase() ?? '?'
+  useEffect(() => {
+    if (!focusToggle.current) return
+    focusToggle.current = false
+    const controls = rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-history-toggle]')
+    Array.from(controls ?? [])
+      .find((button) => button.getClientRects().length > 0 && !button.closest('[inert]'))
+      ?.focus()
+  }, [collapsed, mobileOpen])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('aippt.sidebar-collapsed', String(collapsed))
+    } catch {
+      /* 导航仍可在禁用存储时使用。 */
+    }
+  }, [collapsed])
+  useEffect(() => {
+    setMobileOpen(false)
+  }, [location.key])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCollapsed(false)
+        setMobileOpen(window.innerWidth < 1024)
+        window.requestAnimationFrame(() => searchRef.current?.focus())
+      }
+      if (event.key === 'Escape') setMobileOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const groups = groupProjects(
+    (projects.data ?? []).filter((project) =>
+      project.title.toLowerCase().includes(search.trim().toLowerCase()),
+    ),
+  )
 
   return (
-    <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label="账号菜单"
-        onClick={() => setOpen((value) => !value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setOpen(false)
-        }}
-        className="grid size-8 place-items-center rounded-full bg-surface-soft text-[13px] font-semibold text-ink-soft ring-1 ring-line transition-colors hover:ring-line-strong"
-      >
-        {initial}
-      </button>
-
-      {open && (
-        <div
-          role="menu"
-          className="absolute top-full right-0 z-40 mt-2 w-56 overflow-hidden rounded-2xl border border-line bg-surface shadow-pop"
-        >
-          <p className="truncate border-b border-line px-4 py-3 text-xs text-ink-muted">
-            {user?.email}
-          </p>
+    <SidebarContext value={{ toggle, open: sidebarOpen }}>
+      <div ref={rootRef} className={cn('app-workspace', collapsed && 'history-collapsed')}>
+        {mobileOpen && (
           <button
             type="button"
-            role="menuitem"
-            onClick={logout}
-            className="flex w-full items-center gap-2 px-4 py-3 text-sm text-ink-soft transition-colors hover:bg-surface-soft hover:text-ink"
+            aria-label="关闭历史会话"
+            className="history-backdrop"
+            onClick={() => setMobileOpen(false)}
+          />
+        )}
+        <aside
+          id="workspace-history"
+          aria-label="历史会话"
+          inert={!sidebarOpen}
+          className={cn('history-sidebar', mobileOpen && 'history-mobile-open')}
+        >
+          <div className="flex h-16 shrink-0 items-center gap-2.5 px-4">
+            <Link to="/create" className="flex min-w-0 flex-1 items-center gap-2.5">
+              <BrandMark className="size-8" />
+              <span className="text-lg font-bold tracking-tight">AI PPT</span>
+            </Link>
+            <button
+              type="button"
+              onClick={toggle}
+              aria-label="收起历史会话"
+              aria-expanded={sidebarOpen}
+              aria-controls="workspace-history"
+              title="收起历史会话"
+              data-history-toggle
+              className="workspace-icon-button"
+            >
+              <PanelLeft className="size-4.5" />
+            </button>
+          </div>
+          <div className="space-y-3 px-3 pb-5">
+            <Link
+              to="/create"
+              className="flex h-11 items-center justify-center gap-2 rounded-lg border border-line-strong bg-white/60 text-[15px] font-medium transition-colors hover:bg-white"
+            >
+              <Plus className="size-4" />
+              新建对话
+            </Link>
+            <div className="flex h-10 items-center gap-2 rounded-lg border border-line bg-white/40 px-2.5 focus-within:border-line-strong">
+              <Search className="size-3.5 shrink-0 text-ink-muted" />
+              <input
+                ref={searchRef}
+                aria-label="搜索对话"
+                placeholder="搜索对话"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-muted"
+              />
+              <kbd className="text-[12px] text-ink-muted">⌘ K</kbd>
+            </div>
+          </div>
+          <nav
+            className="scrollbar-slim min-h-0 flex-1 overflow-y-auto px-2 pb-4"
+            aria-label="对话列表"
           >
-            <LogOut className="size-4" />
-            退出登录
-          </button>
-        </div>
-      )}
-    </div>
+            {projects.isPending && (
+              <p role="status" className="px-3 py-4 text-sm text-ink-muted">
+                正在加载对话…
+              </p>
+            )}
+            {projects.isError && (
+              <div role="alert" className="px-3 py-4 text-sm leading-relaxed text-negative">
+                <AlertCircle className="mb-2 size-4" />
+                对话加载失败。
+                <button
+                  type="button"
+                  className="ml-1 underline"
+                  onClick={() => void projects.refetch()}
+                >
+                  重试
+                </button>
+              </div>
+            )}
+            {!projects.isPending && !projects.isError && !groups.length && (
+              <p className="px-3 py-4 text-sm leading-relaxed text-ink-muted">
+                {search ? '没有找到相关对话' : '还没有对话，从一个新想法开始吧。'}
+              </p>
+            )}
+            {groups.map((group) => (
+              <section key={group.label} className="mb-5">
+                <h2 className="mb-1.5 px-3 text-[13px] font-medium text-ink-muted">
+                  {group.label}
+                </h2>
+                {group.projects.map((project) => (
+                  <Link
+                    key={project.id}
+                    to={`/projects/${project.id}`}
+                    title={project.title}
+                    aria-current={
+                      location.pathname === `/projects/${project.id}` ? 'page' : undefined
+                    }
+                    className={cn(
+                      'mb-0.5 flex h-11 items-center gap-2.5 rounded-lg px-3 text-[15px] transition-colors hover:bg-black/4',
+                      location.pathname === `/projects/${project.id}` && 'bg-black/6 font-medium',
+                    )}
+                  >
+                    <MessageSquare className="size-3.5 shrink-0 text-ink-soft" />
+                    <span className="min-w-0 flex-1 truncate">{project.title}</span>
+                    {project.status === 'generating' && (
+                      <span
+                        title="正在生成"
+                        className="size-1.5 shrink-0 animate-pulse rounded-full bg-orange-500"
+                      />
+                    )}
+                  </Link>
+                ))}
+              </section>
+            ))}
+          </nav>
+          <div className="shrink-0 px-3 pb-3">
+            <Link
+              to="/projects"
+              aria-current={location.pathname === '/projects' ? 'page' : undefined}
+              className="mb-3 flex h-11 items-center gap-2.5 border-t border-line px-2 text-[15px] text-ink-soft hover:text-ink"
+            >
+              <FolderOpen className="size-4" />
+              所有演示文稿
+            </Link>
+            <details className="group relative border-t border-line pt-3">
+              <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-lg p-1 text-[15px] hover:bg-black/4">
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-ink/80 text-sm font-semibold text-white">
+                  {user?.email?.[0]?.toUpperCase() ?? 'U'}
+                </span>
+                <span className="min-w-0 flex-1 truncate">我的工作空间</span>
+                <Settings2 className="size-4 text-ink-muted" />
+              </summary>
+              <div className="absolute right-0 bottom-full left-0 mb-2 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-pop">
+                <p className="truncate px-3 py-3 text-sm text-ink-muted">{user?.email}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    queryClient.clear()
+                    logout()
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-surface-soft"
+                >
+                  <LogOut className="size-3.5" />
+                  退出登录
+                </button>
+              </div>
+            </details>
+          </div>
+        </aside>
+        <main inert={!desktop && mobileOpen} className="min-h-0 min-w-0 flex-1 overflow-hidden">
+          {children}
+        </main>
+      </div>
+    </SidebarContext>
   )
 }

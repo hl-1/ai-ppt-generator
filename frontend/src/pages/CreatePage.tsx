@@ -1,14 +1,32 @@
-import { ArrowRight, ClipboardType, FileUp, Loader2, Sparkles, Type, X } from 'lucide-react'
+import {
+  ArrowRight,
+  ArrowUp,
+  Check,
+  ClipboardType,
+  FileUp,
+  Loader2,
+  Monitor,
+  Palette,
+  SlidersHorizontal,
+  Sparkles,
+  Type,
+  X,
+} from 'lucide-react'
 import { type ChangeEvent, type DragEvent, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Button } from '@/components/ui/Button'
+import { Dialog } from '@/components/ui/Dialog'
+import {
+  AssistantMessage,
+  ConversationHeader,
+  PreviewToggle,
+  WorkspaceLayout,
+} from '@/components/WorkspaceLayout'
+import { getTheme, themeList } from '@/render/design'
+import { ThemeCover } from '@/render/ThemeCover'
 import { PillSelect } from '@/components/ui/PillSelect'
 import { type DraftMode, useCreateDraft } from '@/features/projects/api'
-import {
-  DEFAULT_THEME_ID,
-  PAGE_COUNT_OPTIONS,
-  TONE_OPTIONS,
-} from '@/features/projects/options'
+import { DEFAULT_THEME_ID, PAGE_COUNT_OPTIONS, TONE_OPTIONS } from '@/features/projects/options'
 import { ACCEPTED_UPLOAD, type ReportScenario, type Tone } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
@@ -54,26 +72,35 @@ export default function CreatePage() {
   const [tone, setTone] = useState<NonNullable<Tone>>('professional')
   const [pageCount, setPageCount] = useState(10)
   const [layoutMode, setLayoutMode] = useState<'fixed' | 'flex'>('flex')
-  const [contentDensity, setContentDensity] = useState<'concise' | 'medium' | 'detailed'>(
-    'medium',
-  )
+  const [contentDensity, setContentDensity] = useState<'concise' | 'medium' | 'detailed'>('medium')
   const [step, setStep] = useState<string | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [themeId, setThemeId] = useState(DEFAULT_THEME_ID)
   const create = useCreateDraft()
 
-  const ready = (mode === 'document' ? files.length > 0 : content.trim().length > 0)
-    && (scenario !== 'travel_plan' || (travelConditions.confirmed && !!travelConditions.destination?.trim()))
+  const ready =
+    (mode === 'document' ? files.length > 0 : content.trim().length > 0) &&
+    (scenario !== 'travel_plan' ||
+      (travelConditions.confirmed && !!travelConditions.destination?.trim()))
   const busy = create.isPending
   const travelPlanning = scenario === 'travel_plan'
   const departure = Date.parse(travelConditions.departure_date ?? '')
   const returning = Date.parse(travelConditions.return_date ?? '')
-  const travelDays = Number.isFinite(departure) && Number.isFinite(returning)
-    ? Math.max(1, Math.floor((returning - departure) / 86400000) + 1)
-    : travelConditions.draft_days ?? 3
-  const datePages = Math.max(0, Math.ceil((travelDays - 3) / 3))
-    + Math.max(0, Math.ceil((travelDays - 3) / 4))
+  const travelDays =
+    Number.isFinite(departure) && Number.isFinite(returning)
+      ? Math.max(1, Math.floor((returning - departure) / 86400000) + 1)
+      : (travelConditions.draft_days ?? 3)
+  const datePages =
+    Math.max(0, Math.ceil((travelDays - 3) / 3)) + Math.max(0, Math.ceil((travelDays - 3) / 4))
   const travelMinimum = Math.max(1, new Set(travelConditions.must_visit ?? []).size) + 5 + datePages
-  const dailyCapacity = travelConditions.children || travelConditions.seniors
-    ? 2 : travelConditions.pace === 'relaxed' ? 2 : travelConditions.pace === 'intensive' ? 4 : 3
+  const dailyCapacity =
+    travelConditions.children || travelConditions.seniors
+      ? 2
+      : travelConditions.pace === 'relaxed'
+        ? 2
+        : travelConditions.pace === 'intensive'
+          ? 4
+          : 3
   const recommendedAttractions = Math.max(
     travelConditions.must_visit?.length ?? 0,
     Math.min(8, travelDays * dailyCapacity, Math.max(1, pageCount - 5 - datePages)),
@@ -90,10 +117,14 @@ export default function CreatePage() {
         audience: audience.trim() || null,
         tone,
         pageCount: travelPlanning ? Math.max(pageCount, travelMinimum) : pageCount,
-        themeId: DEFAULT_THEME_ID,
+        themeId,
         layoutMode,
         contentDensity,
-        reportBrief: { scenario, goal: reportGoal.trim(), decision_request: decisionRequest.trim() },
+        reportBrief: {
+          scenario,
+          goal: reportGoal.trim(),
+          decision_request: decisionRequest.trim(),
+        },
         travelConditions: travelPlanning ? travelConditions : null,
         onStep: setStep,
       },
@@ -104,177 +135,378 @@ export default function CreatePage() {
     )
   }
 
+  const settings = (
+    <>
+      <div className="flex flex-wrap gap-2 pb-5">
+        <PillSelect
+          label="页数"
+          disabled={busy}
+          value={pageCount}
+          options={PAGE_COUNT_OPTIONS}
+          onChange={(next) => setPageCount(Number(next))}
+        />
+        <PillSelect
+          label="排版"
+          disabled={busy}
+          value={layoutMode}
+          options={[
+            { value: 'flex', label: '灵活排版' },
+            { value: 'fixed', label: '固定版式' },
+          ]}
+          onChange={(next) => setLayoutMode(next as 'fixed' | 'flex')}
+        />
+        <PillSelect
+          label="文字量"
+          disabled={busy}
+          value={contentDensity}
+          options={[
+            { value: 'concise', label: '简洁' },
+            { value: 'medium', label: '中等' },
+            { value: 'detailed', label: '详细' },
+          ]}
+          onChange={(next) => setContentDensity(next as typeof contentDensity)}
+        />
+        <PillSelect
+          label="语气"
+          disabled={busy}
+          value={tone}
+          options={TONE_OPTIONS}
+          onChange={(next) => setTone(next as NonNullable<Tone>)}
+        />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="text-sm text-ink-soft">
+          内容分类
+          <select
+            aria-label="内容分类"
+            value={scenario}
+            disabled={busy}
+            onChange={(event) => setScenario(event.target.value as ReportScenario)}
+            className="mt-2 w-full rounded-lg border border-line bg-white px-3 py-2.5 text-[15px]"
+          >
+            <option value="general">通用演示</option>
+            <option value="travel_plan">旅游规划</option>
+            <option value="business_review">经营复盘</option>
+            <option value="project_review">项目汇报</option>
+            <option value="proposal">方案提案</option>
+            <option value="strategy">战略汇报</option>
+          </select>
+        </label>
+        <label className="text-sm text-ink-soft">
+          受众
+          <input
+            aria-label="受众"
+            value={audience}
+            disabled={busy}
+            maxLength={80}
+            onChange={(event) => setAudience(event.target.value)}
+            placeholder="例如：大学生、管理层"
+            className="mt-2 w-full rounded-lg border border-line px-3 py-2.5 text-[15px]"
+          />
+        </label>
+        <label className="text-sm text-ink-soft sm:col-span-2">
+          {travelPlanning ? '规划目标（可选）' : '汇报目的（可选）'}
+          <input
+            aria-label={travelPlanning ? '规划目标' : '汇报目的'}
+            value={reportGoal}
+            disabled={busy}
+            maxLength={500}
+            onChange={(event) => setReportGoal(event.target.value)}
+            placeholder="希望通过这份演示传达什么？"
+            className="mt-2 w-full rounded-lg border border-line px-3 py-2.5 text-[15px]"
+          />
+        </label>
+        <label className="text-sm text-ink-soft sm:col-span-2">
+          {travelPlanning ? '待确认事项（可选）' : '希望获得的决策（可选）'}
+          <input
+            aria-label={travelPlanning ? '待确认事项' : '希望获得的决策'}
+            value={decisionRequest}
+            disabled={busy}
+            maxLength={300}
+            onChange={(event) => setDecisionRequest(event.target.value)}
+            placeholder="例如：批准下一阶段试点资源"
+            className="mt-2 w-full rounded-lg border border-line px-3 py-2.5 text-[15px]"
+          />
+        </label>
+      </div>
+    </>
+  )
+
   return (
-    <div className="bg-aurora min-h-[calc(100vh-3.5rem)] px-6 py-14">
-      <div className="mx-auto max-w-3xl">
-        <h1 className="text-center text-[clamp(1.75rem,4vw,2.5rem)] font-semibold tracking-tight">
-          想做一份什么 PPT？
-        </h1>
-        <p className="mt-3 text-center text-sm text-ink-muted">
-          先确认大纲，再生成 16:9 页面，导出为可编辑的 PPTX
-        </p>
-
-        <div className="mt-8 grid gap-2.5 sm:grid-cols-3">
-          {MODES.map(({ mode: value, label, icon: Icon, hint }) => (
-            <button
-              key={value}
-              type="button"
-              disabled={busy}
-              onClick={() => setMode(value)}
-              className={cn(
-                'flex flex-col items-start gap-1 rounded-2xl border px-4 py-3.5 text-left transition-all',
-                'disabled:cursor-not-allowed',
-                value === mode
-                  ? 'border-accent bg-surface shadow-card'
-                  : 'border-line bg-surface/70 hover:border-line-strong hover:bg-surface',
+    <>
+      <WorkspaceLayout
+        chat={
+          <>
+            <ConversationHeader title="新建对话" />
+            <div className="conversation-scroll">
+              <div className="pt-5 pb-7">
+                <span className="mb-5 grid size-11 place-items-center rounded-xl border border-line bg-surface-soft">
+                  <Sparkles className="size-5 text-accent" />
+                </span>
+                <h2 className="text-[28px] leading-snug font-semibold tracking-tight">
+                  从一个想法，
+                  <br />
+                  开始一份好演示。
+                </h2>
+                <p className="mt-3 text-[15px] leading-6 text-ink-muted">
+                  告诉我主题，或上传你的材料。
+                  <br />
+                  我们一起整理大纲，再把它变成 PPT。
+                </p>
+              </div>
+              <AssistantMessage>
+                <p>想做一份什么样的 PPT？可以试试：</p>
+                <div className="mt-3 space-y-2">
+                  {[
+                    'AI 时代计算机专业的发展趋势',
+                    '一份有说服力的产品发布方案',
+                    '清晰呈现成果的季度工作总结',
+                  ].map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setMode('topic')
+                        setContent(example)
+                      }}
+                      className="flex w-full items-center gap-3 rounded-lg border border-line px-3 py-3 text-left text-sm leading-5 transition-colors hover:border-line-strong hover:bg-surface-soft"
+                    >
+                      <span className="min-w-0 flex-1">{example}</span>
+                      <ArrowRight className="size-3.5 shrink-0 text-ink-muted" />
+                    </button>
+                  ))}
+                </div>
+              </AssistantMessage>
+              {busy && (
+                <p role="status" className="mt-6 flex items-center gap-2 text-sm text-ink-soft">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  {step ?? '正在准备…'}
+                </p>
               )}
-            >
-              <span
-                className={cn(
-                  'flex items-center gap-2 text-sm font-semibold',
-                  value === mode ? 'text-accent' : 'text-ink',
+              {create.isError && (
+                <p
+                  role="alert"
+                  className="mt-5 rounded-lg bg-negative/8 p-3 text-sm leading-6 text-negative"
+                >
+                  {errorMessage(create.error, '创建失败，请检查输入后重试')}
+                </p>
+              )}
+              {travelPlanning && (
+                <div className="mt-5 rounded-lg border border-line bg-surface-soft p-3 text-sm leading-6 text-ink-soft">
+                  已选择旅游规划。请在生成设置中确认旅行条件。
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="ml-1 text-accent underline"
+                  >
+                    完善条件
+                  </button>
+                  {travelConditions.confirmed && (
+                    <span className="mt-2 block text-positive">旅行条件已确认</span>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="conversation-composer">
+              <div className="mb-2 flex items-center justify-between text-[12px] text-ink-muted">
+                <span>
+                  {pageCount} 页 · {getTheme(themeId).name}
+                </span>
+                <span>16:9</span>
+              </div>
+              <div className="composer-box">
+                <div
+                  role="group"
+                  aria-label="输入方式"
+                  className="mb-3 flex gap-1 border-b border-line pb-2"
+                >
+                  {MODES.map(({ mode: value, label, icon: Icon }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={value === mode}
+                      disabled={busy}
+                      onClick={() => setMode(value)}
+                      className={cn(
+                        'flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[13px] transition-colors',
+                        value === mode
+                          ? 'bg-surface-soft font-medium text-ink'
+                          : 'text-ink-muted hover:text-ink',
+                      )}
+                    >
+                      <Icon className="size-3.5 shrink-0" />
+                      {label === '从主题生成' ? '主题' : label === '粘贴文字' ? '文字' : '文档'}
+                    </button>
+                  ))}
+                </div>
+                {mode === 'document' ? (
+                  <div className="max-h-52 overflow-y-auto">
+                    <FileDrop files={files} disabled={busy} onChange={setFiles} />
+                  </div>
+                ) : (
+                  <textarea
+                    aria-label="创作要求"
+                    value={content}
+                    disabled={busy}
+                    rows={mode === 'text' ? 5 : 3}
+                    maxLength={mode === 'text' ? 20000 : 500}
+                    placeholder={PLACEHOLDER[mode]}
+                    onChange={(event) => setContent(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === 'Enter' &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault()
+                        submit()
+                      }
+                    }}
+                    className="block max-h-52 min-h-20 w-full resize-none bg-transparent text-base leading-7 placeholder:text-ink-muted focus:outline-none"
+                  />
                 )}
-              >
-                <Icon className="size-4" />
-                {label}
-              </span>
-              <span className="text-xs leading-relaxed text-ink-muted">{hint}</span>
-            </button>
-          ))}
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setSettingsOpen(true)}
+                    className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-ink-soft hover:bg-surface-soft"
+                  >
+                    <SlidersHorizontal className="size-3.5" />
+                    生成设置
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="生成大纲"
+                    title="生成大纲"
+                    disabled={!ready || busy}
+                    onClick={submit}
+                    className="grid size-8 shrink-0 place-items-center rounded-full bg-ink text-white transition-opacity disabled:opacity-30"
+                  >
+                    {busy ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <ArrowUp className="size-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+              <p className="mt-2 text-right text-[12px] text-ink-muted">
+                Enter 发送 · Shift + Enter 换行
+              </p>
+            </div>
+          </>
+        }
+      >
+        <header className="workspace-panel-header">
+          <Monitor className="size-4.5 text-accent" />
+          <h2 className="flex-1 text-base font-semibold">演示文稿预览</h2>
+          <span className="flex items-center gap-1.5 text-[13px] text-ink-muted">
+            <span className="size-1.5 rounded-full bg-line-strong" />
+            等待生成
+          </span>
+          <PreviewToggle placement="preview" />
+        </header>
+        <div className="flex h-11 shrink-0 items-center gap-6 border-b border-line bg-white px-5 text-sm">
+          <span className="flex h-full items-center border-b-2 border-ink font-medium">预览</span>
+          <span className="text-ink-muted">先确认大纲，再生成页面</span>
+          <span className="workspace-header-meta ml-auto hidden items-center gap-1.5 text-ink-muted sm:flex">
+            <Palette className="size-3.5" />
+            {getTheme(themeId).name}
+          </span>
         </div>
-
-        <div className="mt-4 rounded-3xl border border-line bg-surface p-4 shadow-card">
-          {mode === 'document' ? (
-            <FileDrop files={files} disabled={busy} onChange={setFiles} />
-          ) : (
-            <>
-              <textarea
-                value={content}
-                disabled={busy}
-                rows={mode === 'text' ? 9 : 3}
-                maxLength={mode === 'text' ? 20000 : 500}
-                placeholder={mode === 'topic' && travelPlanning
-                  ? '例如：春节去北京旅游规划，重点安排景点、交通和住宿'
-                  : PLACEHOLDER[mode]}
-                onChange={(event) => setContent(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit()
-                }}
-                className="w-full resize-none bg-transparent px-2 py-1.5 text-[15px] leading-relaxed text-ink placeholder:text-ink-muted/70 focus:outline-none"
+        <div className="scrollbar-slim flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-5 py-8 sm:px-8">
+          <div className="mx-auto w-full max-w-5xl">
+            <div className="mb-3 flex items-center justify-between text-[13px] text-ink-muted">
+              <span>主题风格示意</span>
+              <span>16:9</span>
+            </div>
+            <div className="overflow-hidden rounded-md border border-black/5 bg-white shadow-slide">
+              <ThemeCover
+                theme={getTheme(themeId)}
+                title={content.trim().split('\n')[0]?.slice(0, 60) || '让想法，跃然纸上'}
               />
-            </>
-          )}
-
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line/80 pt-3">
-            <PillSelect
-              label="页数"
-              disabled={busy}
-              value={pageCount}
-              options={PAGE_COUNT_OPTIONS}
-              onChange={(next) => setPageCount(Number(next))}
-            />
-            <PillSelect
-              label="排版"
-              disabled={busy}
-              value={layoutMode}
-              options={[
-                { value: 'flex', label: '灵活排版', description: '块数量与排布随内容变化' },
-                { value: 'fixed', label: '固定版式', description: '槽位稳定，适合可控版面' },
-              ]}
-              onChange={(next) => setLayoutMode(next as 'fixed' | 'flex')}
-            />
-            <PillSelect
-              label="文字量"
-              disabled={busy}
-              value={contentDensity}
-              options={[
-                { value: 'concise', label: '简洁', description: '少而精，一页抓一个重点' },
-                { value: 'medium', label: '中等', description: '结论 + 适量支撑细节' },
-                { value: 'detailed', label: '详细', description: '信息更满，可含表图' },
-              ]}
-              onChange={(next) =>
-                setContentDensity(next as 'concise' | 'medium' | 'detailed')
-              }
-            />
-            <PillSelect
-              label="语气"
-              disabled={busy}
-              value={tone}
-              options={TONE_OPTIONS}
-              onChange={(next) => setTone(next as NonNullable<Tone>)}
-            />
-            <input
-              value={audience}
-              disabled={busy}
-              maxLength={80}
-              placeholder="受众（可选）"
-              aria-label="受众"
-              onChange={(event) => setAudience(event.target.value)}
-              className="h-9 w-40 rounded-full bg-surface-soft/90 px-3.5 text-[13px] text-ink-soft ring-1 ring-transparent transition-all placeholder:text-ink-muted hover:bg-white hover:ring-line hover:shadow-sm focus:bg-white focus:ring-line focus:outline-none disabled:opacity-45"
-            />
-            <span className="inline-flex h-9 items-center rounded-full bg-surface-soft/90 px-3 text-[13px] font-medium text-ink-muted">
-              16:9
-            </span>
-
-            <Button
-              size="md"
-              disabled={!ready || busy}
-              onClick={submit}
-              className="ml-auto"
-            >
-              {busy ? <Loader2 className="size-4 animate-spin" /> : null}
-              {busy ? '生成中…' : '生成大纲'}
-              {!busy && <ArrowRight className="size-4" />}
-            </Button>
+            </div>
+            <div className="mt-7 text-center">
+              <p className="text-[15px] font-medium text-ink-soft">
+                你的下一份精彩演示，从这里开始
+              </p>
+              <p className="mt-2 text-sm leading-6 text-ink-muted">
+                在左侧描述需求。生成后，可以在这里逐页预览和编辑。
+              </p>
+            </div>
           </div>
         </div>
-
-        <div className="mt-5 grid gap-3 rounded-2xl border border-line bg-surface p-5 sm:grid-cols-2">
-          <label className="text-sm text-ink-soft">内容分类
-            <select aria-label="内容分类" value={scenario} disabled={busy}
-              onChange={(event) => setScenario(event.target.value as typeof scenario)}
-              className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2">
-              <option value="general">通用演示</option>
-              <option value="travel_plan">旅游规划</option>
-              <option value="business_review">经营复盘</option><option value="project_review">项目汇报</option>
-              <option value="proposal">方案提案</option><option value="strategy">战略汇报</option>
-            </select>
-          </label>
-          <label className="text-sm text-ink-soft">{travelPlanning ? '待确认事项（可选）' : '希望获得的决策（可选）'}
-            <input aria-label={travelPlanning ? '待确认事项' : '希望获得的决策'} value={decisionRequest} disabled={busy} maxLength={300}
-              onChange={(event) => setDecisionRequest(event.target.value)}
-              placeholder={travelPlanning ? '例如：确认出行日期、交通方式和住宿区域' : '例如：批准下一阶段试点资源'}
-              className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2" />
-          </label>
-          <label className="text-sm text-ink-soft sm:col-span-2">{travelPlanning ? '规划目标（可选）' : '汇报目的（可选）'}
-            <input aria-label={travelPlanning ? '规划目标' : '汇报目的'} value={reportGoal} disabled={busy} maxLength={500}
-              onChange={(event) => setReportGoal(event.target.value)}
-              placeholder={travelPlanning ? '例如：亲子出游，减少跨区域往返，兼顾游览和休息' : '例如：讲清主题内容，并给出具体建议'}
-              className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2" />
-          </label>
+        <div className="shrink-0 border-t border-line bg-surface-soft px-5 pt-4 pb-3">
+          <div className="mb-3 flex items-center justify-between text-[13px]">
+            <span className="font-medium text-ink-soft">选择一个起点</span>
+            <span className="text-ink-muted">生成前还可以调整主题</span>
+          </div>
+          <div className="scrollbar-slim flex gap-3 overflow-x-auto pb-2">
+            {themeList.map((theme) => (
+              <button
+                key={theme.id}
+                type="button"
+                disabled={busy}
+                aria-pressed={themeId === theme.id}
+                onClick={() => setThemeId(theme.id)}
+                className="w-32 shrink-0 text-left"
+              >
+                <div
+                  className={cn(
+                    'overflow-hidden rounded-md border transition-colors',
+                    themeId === theme.id
+                      ? 'border-accent ring-1 ring-accent'
+                      : 'border-line hover:border-line-strong',
+                  )}
+                >
+                  <ThemeCover theme={theme} title="让想法，跃然纸上" />
+                </div>
+                <span className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-soft">
+                  {theme.name}
+                  {themeId === theme.id && <Check className="size-3 text-accent" />}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
-
-        {travelPlanning && <TravelForm value={travelConditions} onChange={setTravelConditions} text={content.trim()} disabled={busy} />}
-        {travelPlanning && <p role="status" className="mt-3 text-sm text-ink-muted">
-          目标 {pageCount} 页，预计安排 {recommendedAttractions} 个景点，含 {travelConditions.must_visit?.length ?? 0} 个必去地点。
-          {pageCount < travelMinimum ? `必需内容至少 ${travelMinimum} 页，将自动调整。` : ''}
-          {datePages > 0 ? `较长行程另预留 ${datePages} 页日程与天气。` : ''}
-        </p>}
-
-        <div className="mt-4 min-h-6 text-center">
-          {busy && step && (
-            <p aria-live="polite" className="text-[13px] text-ink-muted">
-              {step}
-            </p>
+        <footer className="flex h-9 shrink-0 items-center justify-between border-t border-line px-5 text-[12px] text-ink-muted">
+          <span>{pageCount} 页 · 16:9</span>
+          <span>支持导出可编辑的 PPTX</span>
+        </footer>
+      </WorkspaceLayout>
+      {settingsOpen && (
+        <Dialog
+          title="生成设置"
+          description="补充演示要求，让内容更贴合你的目标。"
+          onClose={() => setSettingsOpen(false)}
+          footer={
+            <Button size="sm" onClick={() => setSettingsOpen(false)}>
+              完成
+            </Button>
+          }
+        >
+          {settings}
+          {travelPlanning && (
+            <>
+              <TravelForm
+                value={travelConditions}
+                onChange={setTravelConditions}
+                text={content.trim()}
+                disabled={busy}
+              />
+              <p role="status" className="mt-3 text-sm leading-6 text-ink-muted">
+                目标 {pageCount} 页，预计安排 {recommendedAttractions} 个景点，含{' '}
+                {travelConditions.must_visit?.length ?? 0} 个必去地点。
+                {pageCount < travelMinimum ? `必需内容至少 ${travelMinimum} 页，将自动调整。` : ''}
+                {datePages > 0 ? `较长行程另预留 ${datePages} 页日程与天气。` : ''}
+              </p>
+            </>
           )}
-          {create.isError && (
-            <p role="alert" className="text-[13px] text-negative">
-              {errorMessage(create.error, '创建失败，请检查输入后重试')}
-            </p>
-          )}
-        </div>
-      </div>
-    </div>
+        </Dialog>
+      )}
+    </>
   )
 }
 
@@ -327,7 +559,7 @@ function FileDrop({
         )}
       >
         <FileUp className="mx-auto mb-3 size-5 text-ink-muted" />
-        <p className="text-sm text-ink-soft">
+        <p className="text-[15px] text-ink-soft">
           拖到这里，或
           <button
             type="button"
@@ -339,7 +571,7 @@ function FileDrop({
           </button>
           （可多选）
         </p>
-        <p className="mt-1.5 text-xs text-ink-muted">支持 PDF、Word、Markdown、TXT</p>
+        <p className="mt-1.5 text-sm text-ink-muted">支持 PDF、Word、Markdown、TXT</p>
         <input
           ref={inputRef}
           type="file"
@@ -355,7 +587,7 @@ function FileDrop({
           {files.map((file) => (
             <li
               key={`${file.name}-${file.size}`}
-              className="flex items-center gap-2 rounded-full bg-surface-soft py-1.5 pr-2 pl-3.5 text-[13px] text-ink-soft"
+              className="flex items-center gap-2 rounded-full bg-surface-soft py-1.5 pr-2 pl-3.5 text-[15px] text-ink-soft"
             >
               <span className="max-w-56 truncate">{file.name}</span>
               <button

@@ -1,20 +1,11 @@
-import { Image as ImageIcon, LayoutTemplate, Palette, Wand2 } from 'lucide-react'
-import { AiEditPanel } from '@/features/deck/AiEditPanel'
+import { X } from 'lucide-react'
 import type { RailTab } from '@/features/deck/editorTypes'
 import { ImagePanel } from '@/features/deck/ImagePanel'
 import { LayoutPanel } from '@/features/deck/LayoutPanel'
 import { ThemePanel } from '@/features/deck/ThemePanel'
 import type { DeckSlide } from '@/features/deck/types'
 import type { ProjectDetail } from '@/features/projects/types'
-import { cn } from '@/lib/utils'
 import type { Theme } from '@/render/types'
-
-const RAIL_TABS: Array<{ tab: RailTab; label: string; icon: typeof Wand2 }> = [
-  { tab: 'ai', label: 'AI 修改', icon: Wand2 },
-  { tab: 'theme', label: '主题', icon: Palette },
-  { tab: 'layout', label: '版式', icon: LayoutTemplate },
-  { tab: 'image', label: '图片', icon: ImageIcon },
-]
 
 export function EditorRail({
   project,
@@ -40,8 +31,20 @@ export function EditorRail({
   return (
     <div className="relative z-20 flex shrink-0">
       {panelOpen && (
-        <aside className="scrollbar-slim absolute inset-y-0 right-13 w-[min(20rem,calc(100vw-3.25rem))] overflow-y-auto border-l border-line bg-surface px-4 py-4 shadow-xl sm:static sm:w-80 sm:shadow-none">
-          {tab === 'ai' && <AiEditPanel projectId={project.id} slide={slide} />}
+        <aside className="editor-tool-panel scrollbar-slim absolute inset-y-0 right-0 w-[min(20rem,100vw)] overflow-y-auto border-l border-line bg-surface px-4 py-4 shadow-xl">
+          <div className="mb-4 flex items-center justify-between">
+            <span className="text-sm font-medium">
+              {tab === 'theme' ? '演示主题' : tab === 'layout' ? '页面版式' : '页面图片'}
+            </span>
+            <button
+              type="button"
+              aria-label="关闭工具面板"
+              onClick={() => tab && onTab(tab)}
+              className="workspace-icon-button"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
           {tab === 'theme' && <ThemePanel project={project} disabled={locked} />}
           {tab === 'layout' && (
             <LayoutPanel
@@ -54,31 +57,14 @@ export function EditorRail({
             />
           )}
           {tab === 'image' && (
-            <ImagePanel projectId={project.id} slide={slide} disabled={locked || slide.status !== 'ready'} />
+            <ImagePanel
+              projectId={project.id}
+              slide={slide}
+              disabled={locked || slide.status !== 'ready'}
+            />
           )}
         </aside>
       )}
-
-      <div className="flex w-13 flex-col items-center gap-1.5 border-l border-line bg-surface py-3">
-        {RAIL_TABS.map(({ tab: value, label, icon: Icon }) => (
-          <button
-            key={value}
-            type="button"
-            title={label}
-            aria-label={label}
-            aria-pressed={tab === value}
-            onClick={() => onTab(value)}
-            className={cn(
-              'grid size-9 place-items-center rounded-xl transition-colors',
-              tab === value
-                ? 'bg-accent-soft text-accent'
-                : 'text-ink-muted hover:bg-surface-soft hover:text-ink',
-            )}
-          >
-            <Icon className="size-4.5" />
-          </button>
-        ))}
-      </div>
     </div>
   )
 }

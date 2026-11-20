@@ -1,6 +1,17 @@
-import { AlertTriangle, Image as ImageIcon, Loader2 } from 'lucide-react'
+import {
+  AlertTriangle,
+  Image as ImageIcon,
+  LayoutTemplate,
+  Loader2,
+  Monitor,
+  Palette,
+  X,
+} from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { WorkbenchHeader } from '@/components/WorkbenchHeader'
+import { WorkspaceLayout, ConversationHeader, PreviewToggle } from '@/components/WorkspaceLayout'
+import { ProjectBrief } from '@/components/ProjectConversation'
+import { AiEditPanel } from '@/features/deck/AiEditPanel'
+import { useOutline } from '@/features/outline/api'
 import { Button } from '@/components/ui/Button'
 import {
   useCancelDeck,
@@ -48,10 +59,7 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
             (slide) => slide.status === 'pending' || slide.status === 'generating',
           ))))
   const progress = useDeckProgress(project.id, generating)
-  const theme = resolveTheme(
-    project.theme_id,
-    (project.theme_overrides ?? {}) as ThemeOverrides,
-  )
+  const theme = resolveTheme(project.theme_id, (project.theme_overrides ?? {}) as ThemeOverrides)
 
   const generate = useGenerateDeck(project.id)
   const cancel = useCancelDeck(project.id)
@@ -65,7 +73,9 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
   const [selection, setSelection] = useState<BlockSelection | null>(null)
   const [rail, setRail] = useState<RailTab | null>(null)
   const [relayoutOpen, setRelayoutOpen] = useState(false)
-  const [zoomIndex, setZoomIndex] = useState(1)
+  const [zoomIndex, setZoomIndex] = useState(2)
+  const [view, setView] = useState<'preview' | 'outline'>('preview')
+  const outline = useOutline(project.id)
   const [presenting, setPresenting] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [removingId, setRemovingId] = useState<string | null>(null)
@@ -77,10 +87,7 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
   const blockIdsBySlide = useMemo(() => {
     const index = new Map<string, Set<string>>()
     for (const slide of deck?.slides ?? []) {
-      index.set(
-        slide.id,
-        new Set(slide.blocks.map((block) => block.id)),
-      )
+      index.set(slide.id, new Set(slide.blocks.map((block) => block.id)))
     }
     return index
   }, [deck?.slides])
@@ -100,9 +107,7 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
 
   useEffect(() => {
     if (!activeId) return
-    setSelection((current) =>
-      current && current.slideId !== activeId ? null : current,
-    )
+    setSelection((current) => (current && current.slideId !== activeId ? null : current))
   }, [activeId])
 
   useEffect(() => {
@@ -126,10 +131,11 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
   const failed = progress.event?.failed ?? deck?.failed ?? 0
   const total = progress.event?.total ?? deck?.total ?? 0
   const images = deck ? imageCoverage(deck) : null
-  const incompleteImages = images && (
-    images.failed > 0 || images.duplicates > 0
-    || (!images.pending && (images.missing > 0 || images.ready < images.minimum))
-  )
+  const incompleteImages =
+    images &&
+    (images.failed > 0 ||
+      images.duplicates > 0 ||
+      (!images.pending && (images.missing > 0 || images.ready < images.minimum)))
   const actionError =
     generate.error ??
     cancel.error ??
@@ -139,29 +145,62 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
     deleteSlide.error
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden">
-      <WorkbenchHeader
-        title={project.title}
-        meta={
-          generating ? (
-            <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent tabular-nums">
-              <Loader2 className="size-3 animate-spin" />
-              {ready} / {total} 页
-            </span>
-          ) : failed > 0 ? (
-            <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-negative/10 px-2.5 py-0.5 text-[11px] font-medium text-negative">
-              <AlertTriangle className="size-3" />
-              {failed} 页失败
-            </span>
-          ) : total > 0 ? (
-            <span className="shrink-0 rounded-full bg-surface-soft px-2.5 py-0.5 text-[11px] font-medium text-ink-muted tabular-nums">
-              {total} 页
-            </span>
-          ) : null
-        }
-      >
+    <WorkspaceLayout
+      initialPane="preview"
+      chat={
+        <>
+          <ConversationHeader
+            title={project.title}
+            stage={generating ? 2 : deck?.status === 'ready' ? 3 : 2}
+          />
+          {active ? (
+            <AiEditPanel
+              projectId={project.id}
+              slide={active}
+              locked={generating}
+              onSelectSlide={focusSlide}
+              intro={
+                <ProjectBrief
+                  project={project}
+                  outline={outline.data}
+                  ready={!generating && deck?.status === 'ready'}
+                />
+              }
+            />
+          ) : (
+            <div className="conversation-scroll">
+              <ProjectBrief project={project} outline={outline.data} />
+              <p className="mt-6 text-sm leading-6 text-ink-muted">
+                页面生成后，可以在这里继续修改。
+              </p>
+            </div>
+          )}
+        </>
+      }
+    >
+      <header className="workspace-panel-header">
+        <Monitor className="size-4 shrink-0 text-accent" />
+        <h2 className="min-w-0 flex-1 truncate text-base font-semibold">演示文稿预览</h2>
         {generating ? (
-          <Button variant="ghost" size="sm" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+          <span role="status" className="flex items-center gap-1.5 text-[13px] text-ink-muted">
+            <Loader2 className="size-3 animate-spin" />
+            {ready} / {total} 页
+          </span>
+        ) : failed > 0 ? (
+          <span className="text-[13px] text-negative">{failed} 页失败</span>
+        ) : (
+          <span className="workspace-header-meta hidden items-center gap-1.5 text-[13px] text-ink-muted xl:flex">
+            <span className="size-1.5 rounded-full bg-positive" />
+            {total} 页
+          </span>
+        )}
+        {generating ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+          >
             {cancel.isPending ? '正在取消…' : '取消生成'}
           </Button>
         ) : (
@@ -176,59 +215,147 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
             onRegenerateAll={() => generate.mutate({ regenerateAll: true })}
           />
         )}
-      </WorkbenchHeader>
+        <PreviewToggle placement="preview" />
+      </header>
+      <div className="flex h-11 shrink-0 items-center gap-4 border-b border-line bg-white px-4 text-sm">
+        {(['preview', 'outline'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={view === value}
+            onClick={() => setView(value)}
+            className={`h-full border-b-2 px-1 ${view === value ? 'border-ink font-medium' : 'border-transparent text-ink-muted'}`}
+          >
+            {value === 'preview' ? '预览' : '大纲'}
+          </button>
+        ))}
+        <div className="ml-auto flex items-center gap-1">
+          {(
+            [
+              { tab: 'theme', icon: Palette, label: '主题' },
+              { tab: 'layout', icon: LayoutTemplate, label: '版式' },
+              { tab: 'image', icon: ImageIcon, label: '图片' },
+            ] as const
+          ).map(({ tab, icon: Icon, label }) => (
+            <button
+              key={tab}
+              type="button"
+              aria-label={label}
+              title={label}
+              aria-pressed={rail === tab}
+              disabled={!active}
+              onClick={() => {
+                setView('preview')
+                setRelayoutOpen(false)
+                setRail((current) => (current === tab ? null : tab))
+              }}
+              className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 ${rail === tab ? 'bg-surface-soft text-ink' : 'text-ink-muted hover:text-ink'}`}
+            >
+              <Icon className="size-3.5" />
+              <span className="workspace-tool-label">{label}</span>
+            </button>
+          ))}
+          {rail && (
+            <button
+              type="button"
+              className="workspace-icon-button"
+              aria-label="关闭编辑面板"
+              onClick={() => setRail(null)}
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
       {!generating && images && total > 0 && project.report_brief?.scenario !== 'travel_plan' && (
-        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-surface px-5 py-1.5 text-xs text-ink-muted">
+        <div
+          role="status"
+          className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-surface px-5 py-1.5 text-sm text-ink-muted"
+        >
           <span className="inline-flex items-center gap-1.5 tabular-nums">
             <ImageIcon className="size-3.5" />
             配图 {images.ready} / {Math.max(images.planned, images.minimum)} 张
           </span>
-          {images.pending > 0 && <span className="inline-flex items-center gap-1.5">
-            <Loader2 className="size-3 animate-spin" />{images.pending} 张处理中
-          </span>}
-          {incompleteImages && <button type="button" className="inline-flex items-center gap-1.5 text-negative hover:underline"
-            onClick={() => {
-              const target = slides.find((slide) => slide.status === 'ready' && slide.blocks.some(
-                (block) => block.type === 'image' && (!block.url || block.image_status === 'failed'),
-              )) ?? active
-              if (target) focusSlide(target.id)
-              setRail('image')
-            }}>
-            <AlertTriangle className="size-3.5" />
-            {images.failed ? `${images.failed} 张失败` : images.duplicates ? '存在重复配图' : '配图未达标'}
-          </button>}
+          {images.pending > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <Loader2 className="size-3 animate-spin" />
+              {images.pending} 张处理中
+            </span>
+          )}
+          {incompleteImages && (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 text-negative hover:underline"
+              onClick={() => {
+                const target =
+                  slides.find(
+                    (slide) =>
+                      slide.status === 'ready' &&
+                      slide.blocks.some(
+                        (block) =>
+                          block.type === 'image' && (!block.url || block.image_status === 'failed'),
+                      ),
+                  ) ?? active
+                if (target) focusSlide(target.id)
+                setRail('image')
+              }}
+            >
+              <AlertTriangle className="size-3.5" />
+              {images.failed
+                ? `${images.failed} 张失败`
+                : images.duplicates
+                  ? '存在重复配图'
+                  : '配图未达标'}
+            </button>
+          )}
         </div>
       )}
-      {project.report_brief?.scenario === 'travel_plan' && <TravelResultStatus projectId={project.id}
-        missingImages={slides.flatMap((slide) => slide.blocks).filter((block) => block.type === 'image' && (!block.url || block.image_status === 'failed')).length} />}
+      {project.report_brief?.scenario === 'travel_plan' && (
+        <TravelResultStatus
+          projectId={project.id}
+          missingImages={
+            slides
+              .flatMap((slide) => slide.blocks)
+              .filter(
+                (block) =>
+                  block.type === 'image' && (!block.url || block.image_status === 'failed'),
+              ).length
+          }
+        />
+      )}
 
       {actionError && (
-        <p role="alert" className="bg-negative/8 px-5 py-2 text-[13px] text-negative">
+        <p role="alert" className="bg-negative/8 px-5 py-2 text-[15px] text-negative">
           {errorMessage(actionError)}
         </p>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-        {slides.length > 0 && (
-          <Filmstrip
-            projectId={project.id}
-            slides={slides}
-            theme={theme}
-            activeId={activeId}
-            locked={generating}
-            busy={pageBusy}
-            onSelect={focusSlide}
-            onReorder={reorder.mutate}
-            onInsert={(afterSlideId) =>
-              insertSlide.mutate(afterSlideId, { onSuccess: focusResult })
-            }
-            onDuplicate={(slideId) =>
-              duplicateSlide.mutate(slideId, { onSuccess: focusResult })
-            }
-            onDelete={setRemovingId}
-          />
-        )}
-
+      {view === 'outline' && (
+        <div className="conversation-scroll space-y-3">
+          <h3 className="mb-5 text-lg font-semibold">演示大纲</h3>
+          {outline.data?.pages.map((page, index) => (
+            <button
+              key={page.id ?? index}
+              type="button"
+              onClick={() => {
+                if (slides[index]) focusSlide(slides[index].id)
+                setView('preview')
+              }}
+              className="block w-full rounded-xl border border-line bg-white p-4 text-left hover:border-line-strong"
+            >
+              <span className="mr-3 text-sm text-accent">{String(index + 1).padStart(2, '0')}</span>
+              <span className="text-[15px] font-medium">{page.title}</span>
+              <ul className="mt-2 pl-7 text-sm leading-6 text-ink-muted">
+                {page.key_points.map((point, i) => (
+                  <li key={i}>{point}</li>
+                ))}
+              </ul>
+            </button>
+          ))}
+          {!outline.data?.pages.length && <p className="text-sm text-ink-muted">暂无大纲内容</p>}
+        </div>
+      )}
+      <div className={`min-h-0 flex-1 flex-col ${view === 'preview' ? 'flex' : 'hidden'}`}>
         <div className="flex min-h-0 min-w-0 flex-1">
           {slides.length === 0 ? (
             <EmptyStage
@@ -279,9 +406,7 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
               theme={theme}
               tab={rail}
               locked={generating}
-              selectedBlockId={
-                selection?.slideId === active.id ? selection.blockId : null
-              }
+              selectedBlockId={selection?.slideId === active.id ? selection.blockId : null}
               onTab={(next) => {
                 setRelayoutOpen(false)
                 setRail((current) => (current === next ? null : next))
@@ -293,6 +418,27 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
             />
           )}
         </div>
+        {slides.length > 0 && (
+          <Filmstrip
+            projectId={project.id}
+            slides={slides}
+            theme={theme}
+            activeId={activeId}
+            locked={generating}
+            busy={pageBusy}
+            onSelect={focusSlide}
+            onReorder={reorder.mutate}
+            onInsert={(afterSlideId) =>
+              insertSlide.mutate(afterSlideId, { onSuccess: focusResult })
+            }
+            onDuplicate={(slideId) => duplicateSlide.mutate(slideId, { onSuccess: focusResult })}
+            onDelete={setRemovingId}
+          />
+        )}
+        <footer className="flex h-8 shrink-0 items-center justify-between border-t border-line px-4 text-[12px] text-ink-muted">
+          <span>{slides.length} 页 · 16:9</span>
+          <span>改动自动保存</span>
+        </footer>
       </div>
 
       {presenting && (
@@ -301,7 +447,9 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
           theme={theme}
           startIndex={Math.max(
             0,
-            slides.filter((slide) => slide.status === 'ready').findIndex((slide) => slide.id === activeId),
+            slides
+              .filter((slide) => slide.status === 'ready')
+              .findIndex((slide) => slide.id === activeId),
           )}
           onClose={() => setPresenting(false)}
         />
@@ -332,6 +480,6 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
           }
         />
       )}
-    </div>
+    </WorkspaceLayout>
   )
 }
