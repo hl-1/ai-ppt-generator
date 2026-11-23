@@ -10,6 +10,7 @@ from app.modules.projects.ingest.registry import parser_for
 from app.modules.projects.ingest.upload import validate_upload
 from app.modules.projects.models import Project, ProjectSource
 from app.modules.projects.schemas import TextSourceCreate
+from app.modules.projects.web_sources import resolve_web_sources
 
 
 def _persist(project: Project, source: ProjectSource, parsed: ParsedDocument) -> ProjectSource:
@@ -26,6 +27,11 @@ def refresh_topic_sources(project: Project) -> None:
         if source.kind == "topic":
             topic = topic_request_from_sections(source.sections, fallback=project.title)
             _persist(project, source, build_topic_document(topic=topic))
+
+
+async def prepare_outline_sources(project: Project) -> None:
+    refresh_topic_sources(project)
+    await resolve_web_sources(project)
 
 
 async def add_text_source(

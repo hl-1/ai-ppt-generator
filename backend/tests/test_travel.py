@@ -285,7 +285,7 @@ async def test_firecrawl_search_scrapes_missing_content_and_stores_sources():
                 json={
                     "success": True,
                     "data": {
-                        "web": [{"url": "https://www.dpm.org.cn/notice", "title": "开放公告"}]
+                        "web": [{"url": "https://www.dpm.org.cn/notice", "title": "故宫开放公告"}]
                     },
                 },
             )

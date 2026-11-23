@@ -647,6 +647,9 @@ class TravelProviders:
             self._page_tasks[url] = asyncio.create_task(self._scrape_page(url, title))
         return await self._page_tasks[url]
 
+    def page_error(self, url: str) -> str | None:
+        return self._page_errors.get(url) or self.last_error("firecrawl")
+
     async def _scrape_page(self, url: str, title: str) -> TravelSource | None:
         existing = next((source for source in self.data.sources if source.url == url), None)
         if existing:

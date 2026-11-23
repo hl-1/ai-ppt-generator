@@ -40,7 +40,7 @@ from app.modules.outlines.schemas import (
 )
 from app.modules.projects.models import Project
 from app.modules.projects.router import OwnedProject
-from app.modules.projects.sources import refresh_topic_sources
+from app.modules.projects.sources import prepare_outline_sources
 from app.modules.travel.planning import travel_context, travel_sections
 from app.modules.travel.research import current_research, is_travel
 from app.modules.travel.schemas import TravelConditions
@@ -153,7 +153,7 @@ async def generate_outline(
     if project.outline is not None and project.outline.status == "generating":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="大纲正在生成")
 
-    refresh_topic_sources(project)
+    await prepare_outline_sources(project)
     job_id = f"outline-{project.id}-{uuid.uuid4().hex}"
     outline = project.outline
     if outline is None:

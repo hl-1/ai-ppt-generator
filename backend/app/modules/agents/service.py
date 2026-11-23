@@ -88,6 +88,15 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
         raise HTTPException(409, "图片式项目请使用图片工作台生成、修改和导出")
     from app.modules.outlines.inputs import project_input_signature
 
+    if body.skill == "outline-planning":
+        if project.outline and project.outline.status in {"generating", "confirmed"}:
+            raise HTTPException(409, "请等待当前大纲完成或先取消确认")
+        if not any(source.char_count for source in project.sources):
+            raise HTTPException(422, "请先添加输入材料")
+        from app.modules.projects.sources import prepare_outline_sources
+
+        await prepare_outline_sources(project)
+
     snapshot = {
         "presentation_rules": _presentation_rules(project),
         "sources": source_snapshot(project),
@@ -118,11 +127,6 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
             for key in ("blocks", "layout_tree", "layout_mode", "layout_id", "title", "revision")
         }
         snapshot["slide_title"] = slide.title
-    if body.skill == "outline-planning":
-        if project.outline and project.outline.status in {"generating", "confirmed"}:
-            raise HTTPException(409, "请等待当前大纲完成或先取消确认")
-        if not any(source.char_count for source in project.sources):
-            raise HTTPException(422, "请先添加输入材料")
     if body.skill == "slide-writing" and (
         not project.outline or project.outline.status != "confirmed"
     ):
