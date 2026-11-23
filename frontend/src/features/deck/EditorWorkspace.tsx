@@ -152,6 +152,17 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
           <ConversationHeader
             title={project.title}
             stage={generating ? 2 : deck?.status === 'ready' ? 3 : 2}
+            busy={generating || generate.isPending}
+            error={!generating && failed > 0}
+            detail={
+              generating
+                ? `已生成 ${ready} / ${total} 页`
+                : failed > 0
+                  ? `${failed} 页生成失败，可重试`
+                  : deck?.status === 'ready'
+                    ? `已生成 ${total} 页，可以编辑和导出`
+                    : '等待生成页面'
+            }
           />
           {active ? (
             <AiEditPanel
@@ -181,19 +192,6 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
       <header className="workspace-panel-header">
         <Monitor className="size-4 shrink-0 text-accent" />
         <h2 className="min-w-0 flex-1 truncate text-base font-semibold">演示文稿预览</h2>
-        {generating ? (
-          <span role="status" className="flex items-center gap-1.5 text-[13px] text-ink-muted">
-            <Loader2 className="size-3 animate-spin" />
-            {ready} / {total} 页
-          </span>
-        ) : failed > 0 ? (
-          <span className="text-[13px] text-negative">{failed} 页失败</span>
-        ) : (
-          <span className="workspace-header-meta hidden items-center gap-1.5 text-[13px] text-ink-muted xl:flex">
-            <span className="size-1.5 rounded-full bg-positive" />
-            {total} 页
-          </span>
-        )}
         {generating ? (
           <Button
             variant="ghost"

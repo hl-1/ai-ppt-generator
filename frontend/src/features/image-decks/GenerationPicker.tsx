@@ -121,11 +121,6 @@ export function GenerationPicker({
               )}
             </div>
           </div>
-          <p className="mt-1.5 text-[10px] leading-4 text-ink-muted">
-            {method === 'codex-ppt'
-              ? '先确认样张，再生成整份图片页面'
-              : '生成整页图片，可逐页调整要求重新生成'}
-          </p>
           {options.isError && (
             <div
               role="alert"

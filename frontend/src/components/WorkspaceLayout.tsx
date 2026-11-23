@@ -1,4 +1,4 @@
-import { Check, Circle, Monitor, PanelLeftOpen, PanelRight, Sparkles } from 'lucide-react'
+import { Check, Circle, CircleAlert, Loader2, Monitor, PanelLeftOpen, PanelRight, Sparkles } from 'lucide-react'
 import {
   createContext,
   type CSSProperties,
@@ -254,7 +254,22 @@ export function WorkspaceLayout({
   )
 }
 
-export function ConversationHeader({ title, stage = 0 }: { title: string; stage?: number }) {
+const STAGES = ['需求', '大纲', '生成', '完成'] as const
+
+export function ConversationHeader({
+  title,
+  stage = 0,
+  detail,
+  busy = false,
+  error = false,
+}: {
+  title: string
+  stage?: 0 | 1 | 2 | 3
+  detail?: string
+  busy?: boolean
+  error?: boolean
+}) {
+  const current = STAGES[stage]
   return (
     <>
       <header className="workspace-panel-header">
@@ -267,35 +282,32 @@ export function ConversationHeader({ title, stage = 0 }: { title: string; stage?
         </span>
         <PreviewToggle />
       </header>
-      <ol
-        aria-label="创作进度"
-        className="flex h-11 shrink-0 items-center justify-between gap-1 border-b border-line px-5 text-[13px] text-ink-muted"
+      <div
+        role="status"
+        aria-label="创作状态"
+        aria-live="polite"
+        aria-atomic="true"
+        className="workspace-status flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-5 py-2 text-[13px]"
       >
-        {['需求', '大纲', '生成', '完成'].map((label, index) => (
-          <li
-            key={label}
-            aria-current={index === stage ? 'step' : undefined}
-            className={cn(
-              'flex items-center gap-1.5',
-              index === stage && 'font-medium text-ink',
-              index < stage && 'text-ink-soft',
-            )}
-          >
-            {index < stage ? (
-              <Check className="size-3" />
-            ) : (
-              <Circle
-                className={cn(
-                  'size-1.5 fill-current',
-                  index === stage && (stage === 3 ? 'text-positive' : 'text-orange-500'),
-                )}
-              />
-            )}
-            {label}
-            {index < 3 && <span className="ml-2 text-line-strong">/</span>}
-          </li>
-        ))}
-      </ol>
+        {error ? (
+          <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-negative" />
+        ) : busy ? (
+          <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-accent" />
+        ) : stage === 3 ? (
+          <Check aria-hidden="true" className="size-3.5 shrink-0 text-positive" />
+        ) : (
+          <Circle aria-hidden="true" className="size-1.5 shrink-0 fill-current text-accent" />
+        )}
+        <span className={cn('shrink-0 font-medium', error ? 'text-negative' : 'text-ink')}>
+          {current}
+        </span>
+        {detail && (
+          <>
+            <span aria-hidden="true" className="text-line-strong">·</span>
+            <span className="min-w-0 truncate text-ink-muted" title={detail}>{detail}</span>
+          </>
+        )}
+      </div>
     </>
   )
 }

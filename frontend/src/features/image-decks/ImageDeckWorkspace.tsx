@@ -214,7 +214,17 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
         chatLabel="编辑"
         chat={
           <>
-            <ConversationHeader title={project.title} stage={ready ? 3 : 2} />
+            <ConversationHeader
+              title={project.title}
+              stage={ready ? 3 : 2}
+              busy={active || starting}
+              error={!ready && !!runError}
+              detail={
+                ready
+                  ? `已生成 ${pages.length} 页，可以预览和导出`
+                  : statusText ?? (runError ? '生成失败，可查看原因后重试' : `已生成 ${completed} / ${pages.length} 页`)
+              }
+            />
             <ImageDeckConversation
               project={project}
               pages={pages}
@@ -304,21 +314,12 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
             {completed} / {pages.length || project.page_count} 页
           </span>
         </div>
-        {(statusText ||
-          error ||
+        {(error ||
           runError ||
           state?.stale ||
           state?.text_configured === false ||
           state?.image_configured === false) && (
           <div className="image-deck-notices shrink-0 border-b border-line bg-surface px-5 py-3 text-xs leading-6">
-            {statusText && (
-              <p role="status" className="flex items-start gap-2 text-ink-soft">
-                {(active || starting) && (
-                  <Loader2 className="mt-1 size-3.5 shrink-0 animate-spin" />
-                )}
-                {statusText}
-              </p>
-            )}
             {state?.text_configured === false && (
               <p role="alert" className="text-negative">
                 Skill 文本模型尚未配置，请配置 SKILL_LLM_API_KEY 后重启 API 和 Worker。
