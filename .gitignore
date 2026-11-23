@@ -1,6 +1,7 @@
 # 本机运行产物
 .local/
 /output/
+/slide-deck/
 
 # 本地代理规则
 AGENTS.md
