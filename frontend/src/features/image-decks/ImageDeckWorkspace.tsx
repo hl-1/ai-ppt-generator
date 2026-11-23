@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { request, requestBinary } from '@/api/client'
 import { ConversationHeader, PreviewToggle, WorkspaceLayout } from '@/components/WorkspaceLayout'
 import { Dialog } from '@/components/ui/Dialog'
+import { AgentRunDetails } from '@/features/agents/AgentRunDetails'
 import { cancelAgentRun, useAgentRuns } from '@/features/agents/api'
 import { useOutline, useUnconfirmOutline } from '@/features/outline/api'
 import type { ProjectDetail } from '@/features/projects/types'
@@ -227,6 +228,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
                   : statusText ?? (runError ? '生成失败，可查看原因后重试' : `已生成 ${completed} / ${pages.length} 页`)
               }
             />
+            {runs.data?.filter((item) => item.execution_mode === 'multi').slice(0, 1).map((item) => <div key={item.id} className="px-4 pb-3"><AgentRunDetails projectId={project.id} run={item} /></div>)}
             <ImageDeckConversation
               project={project}
               pages={pages}

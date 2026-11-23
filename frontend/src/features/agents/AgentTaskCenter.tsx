@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { request } from '@/api/client'
 import { AGENT_UI_ENABLED, cancelAgentRun, createAgentRun, runIsActive, useAgentRuns } from './api'
+import { AgentRunDetails } from './AgentRunDetails'
 import { errorMessage } from '@/lib/errors'
 import { SharedDiagramView } from '@/render/SharedDiagramView'
 import { themeList } from '@/render/design'
@@ -53,7 +54,8 @@ export function AgentTaskCenter({ projectId }: { projectId: string }) {
       <button type="button" disabled={pending} onClick={() => void start()} className="text-accent disabled:opacity-40">发起任务</button>
       {(error || runs.error) && <p role="alert" className="text-negative">{error ?? errorMessage(runs.error)}</p>}
       {runs.data?.filter((r) => r.skill_name !== 'slide-editing').slice(0, 12).map((run) => <div key={run.id} className="border-t border-line pt-2">
-        <p>{labels[run.skill_name] ?? run.skill_name} · {runIsActive(run) ? run.status === 'queued' ? '排队中' : '处理中' : run.status === 'completed' ? '已完成' : run.status === 'cancelled' ? '已取消' : run.error ?? '处理结束'}</p>
+        <p>{labels[run.skill_name] ?? run.skill_name} · {runIsActive(run) ? run.status === 'queued' ? '排队中' : run.status === 'waiting_user' ? '等待确认' : '处理中' : run.status === 'completed' ? '已完成' : run.status === 'cancelled' ? '已取消' : run.error ?? '处理结束'}</p>
+        {run.execution_mode === 'multi' && <AgentRunDetails projectId={projectId} run={run} />}
         {runIsActive(run) ? <button type="button" className="text-accent" onClick={() => void cancelAgentRun(projectId, run.id).then(() => runs.refetch()).catch((cause) => setError(errorMessage(cause)))}>取消任务</button>
           : run.status !== 'completed' && <button type="button" className="text-accent" onClick={() => void request(`/projects/${projectId}/agent-runs/${run.id}/retry`, { method: 'POST', body: JSON.stringify({ request_key: crypto.randomUUID() }) }).then(() => runs.refetch()).catch((cause) => setError(errorMessage(cause)))}>重试</button>}
         {run.result?.tools && <details><summary className="cursor-pointer text-accent" onClick={() => { void cache.invalidateQueries({ queryKey: ['projects', projectId] }) }}>查看结果</summary><TaskResult tools={run.result.tools} /></details>}

@@ -5,10 +5,19 @@ import type { AiEditProposal } from '@/features/deck/types'
 export interface AgentRun {
   id: string
   request_key: string
+  execution_mode: 'single' | 'multi'
+  input_hash: string | null
+  agent_role: string | null
+  stage: string | null
+  repair_round: number
+  role_progress: Record<string, { total: number; completed: number; failed: number }>
   skill_name: string
   status: string
   instruction: string
   input: {
+    page_id?: string
+    page_title?: string
+    page_position?: number
     slide_id?: string
     slide_title?: string
     revision?: number
@@ -29,7 +38,7 @@ export interface AgentRun {
 export const AGENT_UI_ENABLED = import.meta.env.VITE_AGENT_RUNS_ENABLED !== 'false'
 
 export const agentRunsKey = (projectId: string) => ['projects', projectId, 'agent-runs']
-export const runIsActive = (run: AgentRun) => ['queued', 'running'].includes(run.status)
+export const runIsActive = (run: AgentRun) => ['queued', 'running', 'waiting_dependencies', 'waiting_user'].includes(run.status)
 
 export function useAgentRuns(projectId: string) {
   return useQuery({

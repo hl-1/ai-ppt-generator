@@ -1159,6 +1159,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/agent-runs/{run_id}/children": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Children */
+        get: operations["children_api_v1_projects__project_id__agent_runs__run_id__children_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/agent-runs/{run_id}/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Artifacts */
+        get: operations["artifacts_api_v1_projects__project_id__agent_runs__run_id__artifacts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/agent-runs/{run_id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decisions */
+        post: operations["decisions_api_v1_projects__project_id__agent_runs__run_id__decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/conversation/messages": {
         parameters: {
             query?: never;
@@ -3723,6 +3774,24 @@ export interface components {
             /** Revision */
             revision?: number | null;
         };
+        /** RecoveryDecision */
+        RecoveryDecision: {
+            /**
+             * Child Run Id
+             * Format: uuid
+             */
+            child_run_id: string;
+            /** Expected Hash */
+            expected_hash: string;
+            /** Request Key */
+            request_key: string;
+            /**
+             * Decision
+             * @default resend
+             * @constant
+             */
+            decision: "resend";
+        };
         /**
          * Rect
          * @description 归一化矩形，取值 0–1，相对基准画布。
@@ -3848,6 +3917,8 @@ export interface components {
              * @enum {string}
              */
             skill: "outline-planning" | "slide-writing" | "slide-editing" | "flowchart-generation" | "deck-review" | "material-research" | "visual-assets" | "travel-planning" | "baoyu-slide-deck" | "codex-ppt";
+            /** Execution Mode */
+            execution_mode?: ("single" | "multi") | null;
             /**
              * Instruction
              * @default
@@ -3880,6 +3951,35 @@ export interface components {
             id: string;
             /** Request Key */
             request_key: string;
+            /**
+             * Execution Mode
+             * @default single
+             */
+            execution_mode: string;
+            /**
+             * Executor Version
+             * @default single-v1
+             */
+            executor_version: string;
+            /** Root Run Id */
+            root_run_id?: string | null;
+            /** Parent Run Id */
+            parent_run_id?: string | null;
+            /** Agent Role */
+            agent_role?: string | null;
+            /** Stage */
+            stage?: string | null;
+            /** Input Hash */
+            input_hash?: string | null;
+            /** Role Progress */
+            role_progress?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Repair Round
+             * @default 0
+             */
+            repair_round: number;
             /** Skill Name */
             skill_name: string;
             /** Status */
@@ -7886,6 +7986,112 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    children_api_v1_projects__project_id__agent_runs__run_id__children_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPublic"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_api_v1_projects__project_id__agent_runs__run_id__artifacts_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decisions_api_v1_projects__project_id__agent_runs__run_id__decisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoveryDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
