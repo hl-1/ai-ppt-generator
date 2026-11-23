@@ -14,6 +14,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
+from app.infrastructure.llm.errors import InvalidModelOutputError
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key
 from app.modules.agents import image_workflow, outbox
 from app.modules.agents.artifacts import inputs_for, publish
@@ -45,9 +46,9 @@ logger = logging.getLogger(__name__)
 
 
 class DeckPlanSummary(BaseModel):
-    goal: str
-    audience_summary: str
-    terminology: list[str] = Field(default_factory=list)
+    goal: str = Field(description="本次演示文稿的目标")
+    audience_summary: str = Field(description="目标受众及其需要理解或决定的内容")
+    terminology: list[str] = Field(default_factory=list, description="术语字符串列表，每项为纯文本")
 
 
 class EvidenceAssessment(BaseModel):
@@ -95,20 +96,35 @@ async def perform(run, root, refs, worker):
     image = root.skill_name in IMAGE_METHODS
     feedback = run.input.get("feedback")
     if run.stage == "plan":
-        summary = await chat.complete(
-            DeckPlanSummary,
-            system="基于已确认页清单总结目标、受众与术语。只输出JSON，不增删或重排已确认页面。",
-            user=json.dumps(
-                {
-                    "title": root.input["title"],
-                    "pages": root.input["outline_pages"],
-                    "instruction": root.instruction,
-                },
-                ensure_ascii=False,
-            ),
-            purpose="确认协作计划",
-            max_tokens=2000,
-        )
+        data = {
+            "title": root.input["title"],
+            "audience": root.input.get("audience", ""),
+            "pages": root.input["outline_pages"],
+            "instruction": root.instruction,
+        }
+        # Retry only malformed plan output, within the same run and root budget.
+        # Provider failures, cancellation and exhausted budgets are not retried here.
+        for attempt in range(2):
+            try:
+                summary = await chat.complete(
+                    DeckPlanSummary,
+                    system=(
+                        "已确认大纲，本阶段仅总结协作计划，不生成、增删或重排页面。"
+                        "返回JSON：goal、audience_summary为字符串，terminology为字符串数组。"
+                    ),
+                    user=json.dumps(data, ensure_ascii=False),
+                    purpose="纠正协作计划格式" if attempt else "确认协作计划",
+                    max_tokens=2000,
+                )
+                break
+            except BudgetExhausted:
+                raise
+            except InvalidModelOutputError as error:
+                if attempt:
+                    raise
+                data["format_feedback"] = (
+                    f"上次输出未通过校验：{error}。请按当前阶段 JSON Schema 重新输出完整计划摘要。"
+                )
         return "deck_plan", {
             **summary.model_dump(),
             "targets": root.input["targets"],

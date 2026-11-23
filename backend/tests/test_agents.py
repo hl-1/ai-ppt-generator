@@ -59,9 +59,12 @@ def test_versioned_skills_and_path_restrictions():
         "flowchart-generation",
     ]:
         skill = load_skill(name)
-        assert skill.version == (
-            "1.1.0" if name in {"slide-writing", "slide-editing", "deck-review"} else "1.0.0"
-        )
+        assert skill.version == {
+            "slide-writing": "1.1.0",
+            "slide-editing": "1.1.0",
+            "deck-review": "1.1.0",
+            "outline-planning": "1.0.1",
+        }.get(name, "1.0.0")
         assert len(skill.content_hash) == 64
         assert skill.instructions and skill.tools
     with pytest.raises(ValueError):

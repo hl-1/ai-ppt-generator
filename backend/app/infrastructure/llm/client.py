@@ -109,6 +109,13 @@ class StructuredChatClient:
             )
         if context and context.state.get("task_instruction"):
             system += "\n当前用户任务要求：\n" + context.state["task_instruction"]
+        # JSON mode guarantees JSON syntax, not the business schema. Keep the
+        # current stage contract explicit, including when a frozen skill is reused.
+        system += (
+            "\n当前阶段只返回符合以下 JSON Schema 的完整 JSON 对象。"
+            "技能中的其他交付格式仅适用于对应阶段，本次字段名称和类型以此结构为准：\n"
+            + json.dumps(schema.model_json_schema(), ensure_ascii=False)
+        )
         chain = _PROMPT | model.with_structured_output(schema, method="json_mode", include_raw=True)
         inputs = {"system": system, "user": user}
         if images:

@@ -12,6 +12,7 @@ export function ImageDeckConversation({
   pages,
   page,
   runs,
+  now,
   ready,
   busy,
   starting,
@@ -32,6 +33,7 @@ export function ImageDeckConversation({
   pages: ImagePage[]
   page?: ImagePage
   runs: AgentRun[]
+  now: number
   ready: boolean
   busy: boolean
   starting: boolean
@@ -147,7 +149,7 @@ export function ImageDeckConversation({
                 const response = runIsActive(run)
                   ? run.cancel_requested
                     ? '正在取消任务…'
-                    : imageRunProgress(run)
+                    : imageRunProgress(run, now)
                   : run.status === 'cancelled'
                     ? '本次生成已取消，已有版本已保留。'
                     : run.error ||

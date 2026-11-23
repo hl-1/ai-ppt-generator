@@ -12,7 +12,7 @@ import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { ImageDeckHeaderActions, type ImageDeckAction } from './ImageDeckHeaderActions'
 import { ImageDeckConversation } from './ImageDeckConversation'
-import { imageRunProgress } from './runProgress'
+import { imageRunProgress, useImageRunClock } from './runProgress'
 import {
   refreshImageDeck,
   type ImagePage,
@@ -54,6 +54,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const notes = notesDrafts[notesKey] ?? page?.speaker_notes ?? ''
   const run = runs.data?.find((r) => r.id === state?.active_run_id)
   const active = !!state?.active_run_id
+  const now = useImageRunClock(active)
   const starting = generation?.status === 'pending'
   useEffect(() => {
     selectedThumbnail.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -133,7 +134,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const sampleReady = sampleNeeded && samplePage?.status === 'ready' && !state?.stale
   const runError =
     !active && runs.data?.[0]?.skill_name === project.generation_method ? runs.data[0].error : null
-  const activeProgress = run ? imageRunProgress(run) : '任务已排队，正在生成…'
+  const activeProgress = run ? imageRunProgress(run, now) : '任务已排队，正在生成…'
   const statusText = starting
     ? '正在启动图片生成…'
     : active
@@ -234,6 +235,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
               pages={pages}
               page={page}
               runs={runs.data ?? []}
+              now={now}
               ready={ready}
               busy={busy}
               starting={starting}

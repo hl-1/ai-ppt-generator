@@ -4,6 +4,7 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -14,6 +15,7 @@ from sqlalchemy import select
 from app.api.deps import get_queue
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
+from app.infrastructure.llm.errors import LLMTimeoutError, LLMUnavailableError
 from app.main import app
 from app.modules.agents import budgets
 from app.modules.agents.contracts import fingerprint
@@ -35,13 +37,17 @@ from tests.test_slide_ai_edit_api import _project_with_slide, _sign_up
 
 
 class Model:
-    def __init__(self, *, repair=False, image_bad_once=False, repair_owner="content"):
+    def __init__(
+        self, *, repair=False, image_bad_once=False, repair_owner="content", plan_bad_outputs=0
+    ):
         self.calls = []
         self.repair = repair
         self.image_bad_once = image_bad_once
         self.repair_owner = repair_owner
         self.review_calls = 0
         self.visual_reviews = 0
+        self.plan_bad_outputs = plan_bad_outputs
+        self.plan_calls = 0
 
     def model_copy(self, **kwargs):
         return self
@@ -56,7 +62,11 @@ class Model:
             payload = json.loads(user)
             name = schema.__name__
             if name == "DeckPlanSummary":
+                self.plan_calls += 1
                 value = {"goal": "说明项目工作", "audience_summary": "项目团队", "terminology": []}
+                if self.plan_calls <= self.plan_bad_outputs:
+                    # Reproduce the missing audience and non-string terminology.
+                    value = {"goal": "说明项目工作", "terminology": [{"term": "工作区"}] * 4}
             elif name == "EvidenceAssessment":
                 value = {"gaps": [], "conflicts": []}
             elif name == "PageContentDraft":
@@ -453,6 +463,11 @@ async def test_selective_retry_keeps_completed_plan_and_budget(client):
     first = await drain(run["id"], {"chat_model": model})
     assert first.status == "failed"
     async with async_session_factory() as session:
+        children = (
+            await session.scalars(select(AgentRun).where(AgentRun.root_run_id == first.id))
+        ).all()
+        assert any(c.status == "blocked" and c.finish_reason == "upstream_failed" for c in children)
+        assert not any(c.status == "pending" for c in children)
         plans = (
             await session.scalars(
                 select(AgentArtifact)
@@ -696,3 +711,95 @@ async def test_failed_branch_keeps_independent_capacity_deferred_task_alive(clie
         assert root.status == "waiting_dependencies"
         current = await session.get(AgentRun, deferred.id)
         assert current.status == "pending"
+        blocked = (
+            await session.scalars(
+                select(AgentRun).where(
+                    AgentRun.root_run_id == root.id, AgentRun.status == "blocked"
+                )
+            )
+        ).all()
+        assert blocked and all(c.finish_reason == "upstream_failed" for c in blocked)
+
+
+@pytest.mark.parametrize("bad_outputs", [1, 2])
+async def test_sample_plan_format_repair_is_bounded_and_blocked_tasks_can_resume(
+    client, bad_outputs
+):
+    headers = await _sign_up(client)
+    base = await image_project(client, headers)
+    response = await client.post(
+        base + "/image-deck/generate",
+        json={"request_key": "sample-plan-format", "action": "sample", "revision": 0},
+        headers=headers,
+    )
+    assert response.status_code == 202, response.text
+    run = response.json()
+    model, images = Model(plan_bad_outputs=bad_outputs), Images()
+    worker = {"skill_chat_model": model, "skill_image_provider": images}
+    done = await drain(run["id"], worker)
+    assert model.plan_calls == 2
+    plan_messages = [messages for name, messages in model.calls if name == "DeckPlanSummary"]
+    correction = json.loads(plan_messages[1][-1].content)["format_feedback"]
+    assert "audience_summary: missing" in correction
+    assert "terminology.0: string_type" in correction
+
+    if bad_outputs == 2:
+        assert done.status == "failed" and "audience_summary" in done.error
+        assert done.state["usage"] == {
+            "model_calls": 2, "tool_calls": 0, "tokens": 400, "images": 0
+        }
+        assert not images.calls
+        children = (
+            await client.get(base + f"/agent-runs/{run['id']}/children", headers=headers)
+        ).json()
+        assert {c["status"] for c in children} == {"failed", "blocked"}
+        assert all(
+            c["finish_reason"] == "upstream_failed" for c in children if c["status"] == "blocked"
+        )
+        assert sum(p["blocked"] for p in done.state["role_progress"].values()) == len(children) - 1
+        model.plan_bad_outputs = 0
+        retry = await client.post(
+            base + f"/agent-runs/{run['id']}/retry",
+            json={"request_key": "retry-sample-plan"},
+            headers=headers,
+        )
+        assert retry.status_code == 202, retry.text
+        done = await drain(run["id"], worker)
+        assert model.plan_calls == 3
+
+    assert done.status == "completed", (done.error, done.state)
+    assert len(images.calls) == 1
+    assert done.state["usage"]["images"] == 1
+    children = (
+        await client.get(base + f"/agent-runs/{run['id']}/children", headers=headers)
+    ).json()
+    assert all(c["status"] == "completed" for c in children)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        BudgetExhausted("budget"),
+        RunCancelled(),
+        LLMTimeoutError("timeout"),
+        LLMUnavailableError("unavailable"),
+    ],
+)
+async def test_plan_format_repair_does_not_retry_execution_or_provider_failures(monkeypatch, error):
+    from app.modules.agents import multi_tasks
+
+    calls = []
+
+    class Chat:
+        async def complete(self, *args, **kwargs):
+            calls.append(kwargs)
+            raise error
+
+    monkeypatch.setattr(multi_tasks, "chat_for", lambda *args: Chat())
+    root = SimpleNamespace(
+        skill_name="codex-ppt", instruction="保持要求", input={"title": "项目", "outline_pages": []}
+    )
+    run = SimpleNamespace(stage="plan", input={})
+    with pytest.raises(type(error)):
+        await multi_tasks.perform(run, root, [], {})
+    assert len(calls) == 1

@@ -10,7 +10,7 @@ export interface AgentRun {
   agent_role: string | null
   stage: string | null
   repair_round: number
-  role_progress: Record<string, { total: number; completed: number; failed: number }>
+  role_progress: Record<string, { total: number; completed: number; failed: number; blocked?: number }>
   skill_name: string
   status: string
   instruction: string

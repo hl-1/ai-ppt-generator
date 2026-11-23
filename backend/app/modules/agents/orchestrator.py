@@ -348,6 +348,36 @@ async def cancel_tree(session, root):
     root.cancel_requested = True
 
 
+async def block_dependents(session, root, children, deps):
+    """Stop only the unstarted descendants of failed/stopped tasks."""
+    by_id = {c.id: c for c in children}
+    downstream = {}
+    for dep in deps:
+        downstream.setdefault(dep.upstream_id, []).append(dep.downstream_id)
+    stopped = [c.id for c in children if c.status in TERMINAL - {"completed"}]
+    while stopped:
+        upstream_id = stopped.pop()
+        for child_id in downstream.get(upstream_id, []):
+            child = by_id[child_id]
+            if child.status != "pending":
+                continue
+            child.status, child.finish_reason = "blocked", "upstream_failed"
+            child.error = "前序任务失败或已停止，本任务未执行"
+            await add_event(
+                session,
+                child,
+                "blocked",
+                {"message": child.error, "upstream_run_id": str(upstream_id)},
+            )
+            await add_event(
+                session,
+                root,
+                "child_blocked",
+                {"message": child.error, "child_run_id": str(child.id)},
+            )
+            stopped.append(child.id)
+
+
 async def advance(root_id):
     async with async_session_factory() as session:
         info = await session.get(AgentRun, root_id)
@@ -496,6 +526,7 @@ async def advance(root_id):
                 .where(AgentRun.root_run_id == root.id)
             )
         ).all()
+        await block_dependents(session, root, children, deps)
         available = max(0, 2 - sum(c.status in {"queued", "running"} for c in children))
         for child in children:
             if root.status in TERMINAL or child.status != "pending" or not available:
@@ -544,6 +575,7 @@ async def advance(root_id):
                     and c.status in {"failed", "budget_exhausted", "superseded"}
                     for c in children
                 ),
+                "blocked": sum(c.agent_role == role and c.status == "blocked" for c in children),
             }
             for role in ["coordinator", "researcher", "content", "design", "reviewer"]
         }

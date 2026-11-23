@@ -46,7 +46,9 @@ async def retry_workflow(session, project, root, request_key):
     failed = [r for r in rows if r.status in {"failed", "budget_exhausted"}]
     if not failed:
         raise HTTPException(409, "没有可补做的失败子任务，请根据输入冲突重新生成")
-    for row in failed:
+    for row in rows:
+        if row not in failed and row.status != "blocked":
+            continue
         row.status = "pending"
         row.error = None
         row.finish_reason = None

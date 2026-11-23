@@ -16,7 +16,7 @@ from app.modules.agents.skills import load_skill
 from app.modules.decks.models import Slide
 from app.modules.projects.models import Project
 
-TERMINAL = {"completed", "failed", "cancelled", "budget_exhausted", "superseded"}
+TERMINAL = {"completed", "failed", "cancelled", "budget_exhausted", "superseded", "blocked"}
 
 
 def public_run(run: AgentRun) -> RunPublic:

@@ -25,7 +25,7 @@
   },
   "outline-planning": {
     "description": "根据受众、材料和证据规划大纲。",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "tools": [
       "search_project_sources",
       "generate_outline",

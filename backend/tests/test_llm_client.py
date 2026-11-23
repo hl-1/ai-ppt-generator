@@ -11,6 +11,9 @@ from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.llm.deepseek import DeepSeekOutlineGenerator
 from app.infrastructure.llm.errors import InvalidModelOutputError, LLMTimeoutError
 from app.infrastructure.llm.relayout import RelayoutTreesDraft
+from app.modules.agents.registry import load_agent
+from app.modules.agents.runtime import ExecutionContext, execution_context
+from app.modules.agents.skills import load_skill
 
 
 class _Result(BaseModel):
@@ -119,6 +122,30 @@ async def test_client_reports_validation_path_without_input_content(mock_model) 
 
     assert "text: string_type" in str(caught.value)
     assert "source material" not in str(caught.value)
+
+
+async def test_client_sends_stage_schema_even_with_a_frozen_skill_contract(mock_model) -> None:
+    requests = []
+    client = StructuredChatClient(
+        model=mock_model('{"text":"ok"}', requests=requests), api_key="test-key"
+    )
+    frozen_skill = load_skill("outline-planning").model_copy(
+        update={"instructions": "输出既有 OutlineDraft 结构。"}
+    )
+    context = ExecutionContext(skill=frozen_skill, role_spec=load_agent("coordinator"))
+    token = execution_context.set(context)
+    try:
+        result = await client.complete(_Result, system="Return JSON", user="Test", purpose="test")
+    finally:
+        execution_context.reset(token)
+
+    assert result.text == "ok"
+    system = requests[0]["messages"][0]["content"]
+    # Inspect the actual outbound prompt, not the parser configuration.
+    schema = json.loads(system.rsplit("\n", 1)[-1])
+    assert schema["properties"]["text"]["type"] == "string"
+    assert schema["required"] == ["text"]
+    assert context.usage["model_calls"] == 1
 
 
 @pytest.mark.asyncio
