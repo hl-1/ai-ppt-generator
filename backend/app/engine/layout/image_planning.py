@@ -86,26 +86,6 @@ def subject_terms(subject: str, queries: list[str]) -> list[str]:
 
 
 def plan_page_image(page: OutlinePageDraft, *, deck_title: str = "") -> OutlinePageDraft:
-    if page.page_role == "content" and page.evidence_kind in {
-        "table",
-        "flow",
-        "timeline",
-        "actions",
-        "chart",
-        "trend",
-        "comparison",
-        "composition",
-    }:
-        # An outline's optional illustration must not erase its evidence contract.
-        return page.model_copy(
-            update={
-                "visual": None,
-                "image_plan": None,
-                "visual_type": "auto"
-                if page.visual_type in IMAGE_VISUAL_TYPES
-                else page.visual_type,
-            }
-        )
     explicit = page.visual_type in IMAGE_VISUAL_TYPES
     plan = page.image_plan
     if not explicit and page.visual_type != "auto":
@@ -119,8 +99,6 @@ def plan_page_image(page: OutlinePageDraft, *, deck_title: str = "") -> OutlineP
         subject = next((name for name in LANDMARKS if name in page.title), None)
     if not subject:
         return page
-    if not explicit and page.evidence_kind != "narrative":
-        return page.model_copy(update={"visual": None, "image_plan": None})
     real = page.visual_type != "illustration" and (
         (plan.require_real if plan else travel)
         or any(
@@ -150,7 +128,6 @@ def plan_page_image(page: OutlinePageDraft, *, deck_title: str = "") -> OutlineP
             "visual": plan.subject,
             "image_plan": plan,
             "visual_type": "photo" if real else page.visual_type,
-            "evidence_kind": "narrative" if explicit else page.evidence_kind,
             "layout_id": "image-right"
             if page.layout_id in {"cover", "bullets", "chart", "kpi"}
             else page.layout_id,

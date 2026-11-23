@@ -41,7 +41,8 @@ def test_topic_selected_pie_is_not_downgraded_or_replaced() -> None:
             for category, value in (("住宿", 60), ("交通", 40))
         )
     }
-    plan = prepare_page_plan(_page("pie"), sources, topic_mode=True)
+    page = _page("pie").model_copy(update={"source_refs": ["S1:1"]})
+    plan = prepare_page_plan(page, sources, topic_mode=True)
     slide = Slide(
         id="topic-slide",
         layout_id="bullets",
@@ -56,13 +57,13 @@ def test_topic_selected_pie_is_not_downgraded_or_replaced() -> None:
 
     result = bind_planned_evidence(slide, plan, topic_mode=True)
 
-    assert plan.evidence_kind == "composition"
+    assert plan.visual_type == "pie"
     chart = next(block for block in result.blocks if isinstance(block, ChartBlock))
     assert chart.chart_type == "pie"
 
 
 @pytest.mark.parametrize("visual_type", ["line", "column", "bar", "pie", "combo_chart"])
-def test_topic_numeric_visual_without_evidence_becomes_qualitative(visual_type: str) -> None:
+def test_topic_numeric_visual_without_evidence_preserves_intent(visual_type: str) -> None:
     page = _page(visual_type).model_copy(
         update={
             "layout_id": "chart",
@@ -72,11 +73,9 @@ def test_topic_numeric_visual_without_evidence_becomes_qualitative(visual_type: 
 
     plan = prepare_page_plan(page, _topic_sources(), topic_mode=True)
 
-    assert plan.evidence_kind == "narrative"
-    assert plan.visual_type == "auto"
-    assert plan.layout_id == "bullets"
+    assert plan.visual_type == visual_type
+    assert plan.layout_id == "chart"
     assert plan.evidence == []
-    assert plan.planning_notes
 
 
 def test_travel_advice_with_time_words_does_not_become_a_timeline() -> None:
@@ -91,7 +90,6 @@ def test_travel_advice_with_time_words_does_not_become_a_timeline() -> None:
     plan = prepare_page_plan(page, _topic_sources(), topic_mode=True)
 
     assert plan.visual_type == "auto"
-    assert plan.evidence_kind == "narrative"
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -105,9 +103,9 @@ def test_timeline_requires_sequence_unless_explicitly_selected(explicit: bool) -
     )
     result = normalize_topic_pages([page], {})[0]
     assert result.visual_type == ("timeline" if explicit else "auto")
-    assert result.evidence_kind == ("timeline" if explicit else "narrative")
+    assert "evidence_kind" not in result.model_dump()
 
 
-def test_timeline_with_actual_phases_is_suggested() -> None:
+def test_auto_visual_is_not_forced_to_timeline_by_keywords() -> None:
     page = _page().model_copy(update={"key_points": ["第一阶段：启动", "第二阶段：试点"]})
-    assert normalize_topic_pages([page], {})[0].visual_type == "timeline"
+    assert normalize_topic_pages([page], {})[0].visual_type == "auto"

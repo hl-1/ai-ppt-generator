@@ -341,26 +341,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/outline/pages/{page_id}/fit-evidence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Fit Outline Page Evidence
-         * @description 按用户选择的图表类型，用来源材料重构一页大纲。
-         */
-        post: operations["fit_outline_page_evidence_api_v1_projects__project_id__outline_pages__page_id__fit_evidence_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/outline/confirm": {
         parameters: {
             query?: never;
@@ -3292,18 +3272,6 @@ export interface components {
              */
             page_role: "cover" | "toc" | "section" | "content" | "summary";
             /**
-             * Narrative Role
-             * @default supporting
-             * @enum {string}
-             */
-            narrative_role: "cover" | "executive_summary" | "performance" | "driver" | "risk" | "action" | "decision" | "supporting" | "summary";
-            /**
-             * Evidence Kind
-             * @default narrative
-             * @enum {string}
-             */
-            evidence_kind: "narrative" | "kpi" | "trend" | "comparison" | "composition" | "timeline" | "flow" | "actions" | "table" | "chart" | "waterfall";
-            /**
              * Visual Type
              * @default auto
              * @enum {string}
@@ -3328,22 +3296,6 @@ export interface components {
             id?: string;
             /** Continuation Of */
             continuation_of?: string | null;
-        };
-        /** OutlinePageEvidenceFitRequest */
-        OutlinePageEvidenceFitRequest: {
-            /** Revision */
-            revision: number;
-            /**
-             * Evidence Kind
-             * @enum {string}
-             */
-            evidence_kind: "trend" | "chart";
-            /**
-             * Visual Type
-             * @default auto
-             * @enum {string}
-             */
-            visual_type: "auto" | "line" | "column" | "bar" | "pie" | "flow" | "timeline" | "financial_table" | "waterfall" | "combo_chart";
         };
         /** OutlinePublic */
         OutlinePublic: {
@@ -6209,42 +6161,6 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OutlinePublic"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    fit_outline_page_evidence_api_v1_projects__project_id__outline_pages__page_id__fit_evidence_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                page_id: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OutlinePageEvidenceFitRequest"];
-            };
-        };
         responses: {
             /** @description Successful Response */
             200: {

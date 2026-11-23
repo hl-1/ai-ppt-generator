@@ -2,7 +2,7 @@
 
 > 状态：多 Agent 架构仍为设计预览，尚未实施。最近代码核对：2026-11-23。
 > 范围：整个项目的多 Agent 协作，包括大纲、资料、内容、设计、审核、修复和交付。
-> 基线：当前 HEAD `baf01b3`，包含网页来源、独立模型与视觉审稿、图片工作台改造；同时核对了尚未提交的自动页数规划代码及迁移 `c9d0e1f2a3b4`。
+> 基线：在 `d48c141` 的自动页数讨论、图片式独立大纲与逐页规划流水线上移除固定页面分类规则；多 Agent 部分仍为设计。
 > “已有”指当前代码具备相应实现，不代表本次已验证部署或业务数据库迁移状态；“拟新增”指多 Agent 改造工作。
 
 ## 1. 方案结论与改造目标
@@ -20,7 +20,7 @@
 | Skill / Tool | 注册表有 10 类 Skill、23 个去重工具名称 | 角色注册表、按角色和阶段约束工具权限 |
 | 执行 | 单个 AgentRun 加工具循环；正文可逐页并发 | 独立角色任务、父子关系、依赖图与交接协议 |
 | 生成 | 原生页面 Graph；图片式整套视觉系统、逐页文案 / 讲稿规划、生图与审稿 | 原生内容与设计拆分；图片式已有阶段提取为独立子任务及产物 |
-| 页数规划 | 工作区新增 fixed / auto 模式、推荐页数及理由、确认前编辑 | 总控继承两种模式，确认实际页清单后建立逐页 DAG 和生成预算 |
+| 页数规划 | 已有 fixed / auto 模式、推荐页数及理由、确认前编辑 | 总控继承两种模式，确认实际页清单后建立逐页 DAG 和生成预算 |
 | 模型配置 | 标准模式 `LLM_*`；图片式独立 `SKILL_LLM_* / SKILL_IMAGE_*` | 按工作流及角色选择模型，冻结恢复所需配置并统一预算 |
 | 持久化 | Run / Step / Artifact / Event、快照、预算、SSE | 产物版本、依赖绑定、租约、根任务预算与事件汇总 |
 | 并发 | Agent 执行期间持有项目级 advisory lock | 短事务协调、子任务租约、提交时检查版本 |
@@ -42,8 +42,8 @@
 | 图片式模型独立 | [skill.py](../backend/app/infrastructure/llm/skill.py)、[config.py](../backend/app/core/config.py) | 保留独立凭据、Responses 协议、推理配置和时限，不统一回默认文本模型 |
 | 整套设计与视觉审稿已实现 | [planner.py](../backend/app/modules/image_decks/planner.py)、[tasks.py](../backend/app/modules/image_decks/tasks.py) | 提取现有设计、单页规划、审稿函数，新增任务边界与版本协议 |
 | 图片工作台已改造 | [ImageDeckWorkspace.tsx](../frontend/src/features/image-decks/ImageDeckWorkspace.tsx) | 复用右侧预览、左侧编辑及菜单，在现有入口叠加多 Agent 状态 |
-| 自动页数规划在工作区新增 | [base.py](../backend/app/infrastructure/llm/base.py)、[inputs.py](../backend/app/modules/outlines/inputs.py) | 区分页数建议和用户确认清单；加入模式失效及指纹兼容规则 |
-| 自动页数迁移待纳入提交 | [c9d0e1f2a3b4](../backend/alembic/versions/c9d0e1f2a3b4_add_page_count_mode.py) | 实施多 Agent 前核对真实迁移 head，保留历史项目 fixed 默认值 |
+| 自动页数讨论与规划已实现 | [base.py](../backend/app/infrastructure/llm/base.py)、[inputs.py](../backend/app/modules/outlines/inputs.py) | 区分页数建议和用户确认清单；加入模式失效及指纹兼容规则 |
+| 自动页数及方案讨论迁移已提交 | [c9d0e1f2a3b4](../backend/alembic/versions/c9d0e1f2a3b4_add_page_count_mode.py) | 实施多 Agent 前核对真实迁移 head，保留历史项目 fixed 默认值 |
 
 已有图片审稿仍在同一个 AgentRun 与执行上下文内完成，任务记录尚无父子关系、角色、DAG、租约和根预算，因此当前仍属于单 Agent 执行器加领域工作流。
 
@@ -133,7 +133,7 @@ flowchart TD
 | 契约 | 关键字段 | 验收条件 |
 | --- | --- | --- |
 | `DeckPlan`（新增） | 目标、受众、page_count_mode、建议页数、确认页清单、每页目的、证据需求、阶段依赖 | 自动建议有理由；以确认清单派发任务；依赖无环 |
-| `DeckBlueprint`（已有，工作区扩展） | core_message、narrative、decision_request、page_count_reason | 复用大纲叙事；page_count_reason 是规划说明，不作为上屏事实 |
+| `DeckBlueprint`（已有） | core_message、narrative、decision_request、page_count_reason | 复用大纲叙事；page_count_reason 是规划说明，不作为上屏事实 |
 | `DeckDesignPlan`（已有，需产物化） | core_message、visual_system、speaking_style、各页 page_id / role / composition | 恰好覆盖确认页清单；绑定风格与样张版本 |
 | `EvidenceBundle` | 问题、证据条目、来源版本、原文位置、抓取时间、可信依据、冲突 | 引用可定位；事实与推断区分；缺失信息显式记录 |
 | `PageContentDraft` | page_id、标题、论点、内容块、claim_refs、讲稿、缺口 | 无悬空引用；符合页目的；未解决的关键缺口不能伪装完成 |
@@ -142,6 +142,12 @@ flowchart TD
 | `SlideVisualReview`（已有，需扩展） | 现有 acceptable、issues、repair_instruction；增加图片版本、审核输入与结构化定位 | 审核实际图片；失败候选保留且不可选用；结果可转入整稿审核报告 |
 | `ReviewReport` | reviewed_manifest_hash、问题列表、严重性、owner、定位、证据、验收条件 | 审核对象固定；每项问题可执行；区分规则错误与判断建议 |
 | `RepairRequest` | issue_ids、owner、目标页/块、输入版本、允许修改范围、round | 只重做受影响范围；不能扩大用户授权或突破预算 |
+
+页面交接不以“叙事职责 / 证据形态”枚举为前提。当前代码已删除
+`narrative_role / evidence_kind`、分类重构接口及其强制布局和质量检查。
+内容 Agent 交付页面含义、论点和来源；设计 Agent 根据实际内容块和视觉意图选择呈现；
+审核 Agent 检查事实、来源、完整性与可读性，不要求固定出现摘要页、行动页或决策页。
+`page_role` 与原生 `visual_type` 仅在需要渲染时使用，不作为跨 Agent 的业务分类。
 
 所有产物包含统一外层信息：`schema_version`、`producer_run_id`、`producer_attempt`、`logical_key`、`artifact_version`、`input_hash`、`content_hash` 和上游 `artifact_refs`。已发布产物不可原地改写；新结果生成新版本。
 

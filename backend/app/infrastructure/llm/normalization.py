@@ -82,7 +82,6 @@ def normalize_layout_id(
     *,
     available: frozenset[str],
     page_role: str,
-    evidence_kind: str,
 ) -> tuple[str, bool]:
     if value in available:
         return value, False
@@ -94,17 +93,7 @@ def normalize_layout_id(
         return matched, False
 
     # Layout is presentation metadata: retain the content and choose an installed layout.
-    preferred = (
-        page_role
-        if page_role != "content"
-        else {
-            "trend": "chart",
-            "chart": "chart",
-            "kpi": "kpi",
-            "table": "table",
-            "comparison": "two-column",
-        }.get(evidence_kind, "bullets")
-    )
+    preferred = page_role if page_role != "content" else "bullets"
     for candidate in (preferred, "bullets", "two-column"):
         if candidate in available:
             return candidate, True

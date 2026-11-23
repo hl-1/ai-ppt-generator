@@ -92,6 +92,6 @@ async def test_worker_uses_confirmed_page_without_replanning(monkeypatch):
     assert payload.page_title == confirmed.title
     assert payload.key_points == confirmed.key_points
     assert payload.visual_type == "auto"
-    assert payload.evidence_kind == "narrative"
+    assert "evidence_kind" not in payload.model_dump()
     assert payload.evidence == []
     assert payload.topic_request == context.topic_request

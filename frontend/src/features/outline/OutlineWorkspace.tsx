@@ -14,7 +14,6 @@ import {
   useGenerateOutline,
   useCancelOutline,
   useOutline,
-  useRefitOutlinePage,
   useUpdateOutline,
 } from '@/features/outline/api'
 import { outlineRequestErrorMessage } from '@/features/outline/errors'
@@ -38,57 +37,6 @@ import { TravelPanel } from '@/features/travel/TravelPanel'
 
 const MAX_KEY_POINTS = 5
 const MIN_KEY_POINTS = 2
-const NARRATIVE_LABELS = {
-  cover: '封面',
-  executive_summary: '执行摘要',
-  performance: '表现与现状',
-  driver: '原因分析',
-  risk: '风险与挑战',
-  action: '行动计划',
-  decision: '决策建议',
-  supporting: '支撑说明',
-  summary: '总结',
-}
-const NON_VISUAL_LABELS = {
-  narrative: '定性分析',
-  kpi: '关键指标',
-  table: '表格',
-  actions: '行动计划表',
-}
-const VISUAL_LABELS = {
-  auto: '默认图表',
-  photo: '真实照片',
-  illustration: 'AI 插图',
-  line: '折线图',
-  pie: '饼图',
-  bar: '条形图',
-  column: '柱状图',
-  timeline: '时间线',
-  flow: '流程图',
-  financial_table: '财务表',
-  waterfall: '瀑布图',
-  combo_chart: '组合图',
-}
-type VisualType = keyof typeof VISUAL_LABELS
-type NonVisualKind = keyof typeof NON_VISUAL_LABELS
-type OutlineModeValue = `visual:${VisualType}` | `evidence:${NonVisualKind}`
-
-const VISUAL_TO_EVIDENCE: Record<VisualType, OutlinePage['evidence_kind']> = {
-  auto: 'chart',
-  photo: 'narrative',
-  illustration: 'narrative',
-  line: 'trend',
-  pie: 'composition',
-  bar: 'comparison',
-  column: 'comparison',
-  timeline: 'timeline',
-  flow: 'flow',
-  financial_table: 'chart',
-  waterfall: 'chart',
-  combo_chart: 'chart',
-}
-const REFIT_VISUAL_TYPES = new Set<VisualType>(['auto', 'line', 'pie', 'bar', 'column'])
-
 export function OutlineWorkspace({
   project,
   reviewRef,
@@ -186,17 +134,13 @@ function OutlineEditor({
   const target = project.page_count
   const skillMode = project.generation_method !== 'native'
   const pageLimit = project.generation_method === 'baoyu-slide-deck' ? 30 : PAGE_COUNT_RANGE.max
-  const isTopicProject = project.sources.some((source) => source.kind === 'topic')
 
   const save = useUpdateOutline(project.id)
-  const refit = useRefitOutlinePage(project.id)
   const updateProject = useUpdateProject(project.id)
   const regenerate = useGenerateOutline(project.id)
   const launch = useConfirmAndGenerate(project.id, project.generation_method)
   const [starting, setStarting] = useState(false)
   const startingRef = useRef(false)
-  const [refitPageId, setRefitPageId] = useState<string | null>(null)
-  const [refitError, setRefitError] = useState<Record<string, string>>({})
 
   useEffect(() => setPages(outline.pages), [outline.pages, outline.revision])
   useEffect(() => setBlueprint(outline.blueprint), [outline.blueprint, outline.revision])
@@ -213,7 +157,7 @@ function OutlineEditor({
   const draftingPoint = pages.some((page) =>
     page.key_points.some((point) => point.trim().length === 0),
   )
-  const persisting = save.isPending || updateProject.isPending || refit.isPending
+  const persisting = save.isPending || updateProject.isPending
   const autosave = useAutosave({
     skillMode,
     blueprint,
@@ -223,7 +167,7 @@ function OutlineEditor({
     dirty,
     draftingPoint,
     // 页数不一致时仍保存：先对齐 page_count，避免增删页后改动卡在「待保存」
-    enabled: dirty && !incomplete && !draftingPoint && !starting && !refit.isPending,
+    enabled: dirty && !incomplete && !draftingPoint && !starting,
     saving: persisting,
     save: async ({ revision, pages: nextPages }) => {
       try {
@@ -267,76 +211,6 @@ function OutlineEditor({
 
   const changePage = (index: number, next: OutlinePage) =>
     setPages((current) => current.map((page, i) => (i === index ? next : page)))
-
-  const refitPage = (
-    index: number,
-    evidenceKind: 'trend' | 'chart',
-    visualType: VisualType,
-    optimisticPage: OutlinePage,
-  ) => {
-    if (skillMode) return
-    const current = pages[index]
-    if (visualType === 'photo' || visualType === 'illustration') return
-    if (!current?.id) return
-    const previous = current
-    setRefitError((errors) => {
-      const next = { ...errors }
-      delete next[current.id as string]
-      return next
-    })
-    setPages((currentPages) =>
-      currentPages.map((page, i) =>
-        i === index
-          ? {
-              ...optimisticPage,
-              planning_notes: ['正在根据来源材料重构图表页面…'],
-            }
-          : page,
-      ),
-    )
-    setRefitPageId(current.id)
-    refit.mutate(
-      {
-        pageId: current.id,
-        revision: outline.revision,
-        evidenceKind,
-        visualType,
-      },
-      {
-        onSuccess: () => setRefitPageId(null),
-        onError: (error) => {
-          setRefitPageId(null)
-          setPages((currentPages) =>
-            currentPages.map((page) => (page.id === previous.id ? previous : page)),
-          )
-          setRefitError((errors) => ({
-            ...errors,
-            [previous.id as string]: errorMessage(error),
-          }))
-        },
-      },
-    )
-  }
-
-  const changePageMode = (index: number, value: OutlineModeValue) => {
-    if (skillMode) return
-    const page = pages[index]
-    if (!page) return
-    const next = applyModeChoice(page, value)
-    const visualType = value.startsWith('visual:')
-      ? (value.slice('visual:'.length) as VisualType)
-      : null
-    if (
-      visualType != null &&
-      !isTopicProject &&
-      REFIT_VISUAL_TYPES.has(visualType) &&
-      (page.evidence?.length ?? 0) === 0
-    ) {
-      refitPage(index, visualType === 'line' ? 'trend' : 'chart', visualType, next)
-      return
-    }
-    changePage(index, next)
-  }
 
   const startGeneration = async () => {
     if (startingRef.current) return
@@ -535,9 +409,6 @@ function OutlineEditor({
                 dragging={drag.draggingIndex === index}
                 canRemove={pages.length > PAGE_COUNT_RANGE.min}
                 onChange={(next) => changePage(index, next)}
-                onModeChange={(value) => changePageMode(index, value)}
-                refitting={refitPageId === page.id}
-                refitError={page.id ? refitError[page.id] : undefined}
                 onRemove={() => setPages((current) => current.filter((_, i) => i !== index))}
               />
             ))}
@@ -637,9 +508,6 @@ function PageCard({
   dragging,
   canRemove,
   onChange,
-  onModeChange,
-  refitting,
-  refitError,
   onRemove,
 }: {
   page: OutlinePage
@@ -650,9 +518,6 @@ function PageCard({
   dragging: boolean
   canRemove: boolean
   onChange: (page: OutlinePage) => void
-  onModeChange: (value: OutlineModeValue) => void
-  refitting: boolean
-  refitError?: string
   onRemove: () => void
 }) {
   const keyPoints = page.key_points
@@ -697,49 +562,6 @@ function PageCard({
             className="mt-1 w-full resize-none rounded-lg bg-transparent px-1.5 py-1 text-[15px] leading-relaxed text-ink-muted transition-colors hover:bg-surface-soft focus:bg-surface-soft focus:text-ink-soft focus:outline-none"
           />
 
-          {!skillMode && (
-            <div className="my-2 flex flex-wrap gap-2 text-sm">
-              <select
-                aria-label={`第 ${index + 1} 页叙事职责`}
-                value={page.narrative_role ?? 'supporting'}
-                onChange={(event) =>
-                  onChange({
-                    ...page,
-                    narrative_role: event.target.value as OutlinePage['narrative_role'],
-                  })
-                }
-                className="rounded-lg border border-line bg-surface p-2"
-              >
-                {Object.entries(NARRATIVE_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label={`第 ${index + 1} 页表达方式或图表类型`}
-                value={modeValue(page)}
-                disabled={refitting}
-                onChange={(event) => onModeChange(event.target.value as OutlineModeValue)}
-                className="rounded-lg border border-line bg-surface p-2"
-              >
-                <optgroup label="视觉表达">
-                  {Object.entries(VISUAL_LABELS).map(([value, label]) => (
-                    <option key={value} value={`visual:${value}`}>
-                      {label}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="其他表达">
-                  {Object.entries(NON_VISUAL_LABELS).map(([value, label]) => (
-                    <option key={value} value={`evidence:${value}`}>
-                      {label}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </div>
-          )}
           {!skillMode &&
             (page.visual_type === 'photo' ||
               page.visual_type === 'illustration' ||
@@ -792,16 +614,6 @@ function PageCard({
                 </label>
               </div>
             )}
-          {!skillMode && refitting && (
-            <p className="mb-2 rounded-lg bg-accent/8 px-3 py-2 text-sm text-accent">
-              AI 正在根据来源数据重构当前页面…
-            </p>
-          )}
-          {!skillMode && refitError && (
-            <p className="mb-2 rounded-lg bg-warning/8 px-3 py-2 text-sm text-warning">
-              {refitError}
-            </p>
-          )}
           <input
             aria-label={`第 ${index + 1} 页核心观点`}
             value={page.key_message ?? ''}
@@ -976,84 +788,6 @@ function CenterCard({ children }: { children: ReactNode }) {
   )
 }
 
-function modeValue(page: OutlinePage): OutlineModeValue {
-  const visualType = page.visual_type ?? 'auto'
-  if (visualType !== 'auto') return `visual:${visualType}`
-
-  switch (page.evidence_kind) {
-    case 'trend':
-      return 'visual:line'
-    case 'composition':
-      return 'visual:pie'
-    case 'timeline':
-      return 'visual:timeline'
-    case 'flow':
-      return 'visual:flow'
-    case 'comparison':
-      return `visual:${inferAutoChartType(page) ?? 'auto'}`
-    case 'chart':
-      return `visual:${inferAutoChartType(page) ?? 'auto'}`
-    case 'kpi':
-    case 'table':
-    case 'actions':
-      return `evidence:${page.evidence_kind}`
-    default:
-      return 'evidence:narrative'
-  }
-}
-
-function inferAutoChartType(page: OutlinePage): VisualType | null {
-  const evidence = page.evidence ?? []
-  const categories = uniqueFilled(evidence.map((item) => evidenceCategory(item)))
-  if (categories.length >= 2) {
-    return categories.some((category) => category.length > 8) ? 'bar' : 'column'
-  }
-  const periods = uniqueFilled(evidence.map((item) => item.period))
-  if (periods.length >= 2) return 'line'
-  return null
-}
-
-function evidenceCategory(item: NonNullable<OutlinePage['evidence']>[number]): string {
-  return String((item as { category?: string }).category ?? '')
-}
-
-function uniqueFilled(values: string[]): string[] {
-  return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)))
-}
-
-function applyModeChoice(page: OutlinePage, value: OutlineModeValue): OutlinePage {
-  if (value.startsWith('visual:')) {
-    const visualType = value.slice('visual:'.length) as VisualType
-    return {
-      ...page,
-      visual_type: visualType,
-      evidence_kind: VISUAL_TO_EVIDENCE[visualType],
-      visual: ['photo', 'illustration'].includes(visualType) ? page.visual || page.title : null,
-      image_plan: ['photo', 'illustration'].includes(visualType)
-        ? {
-            subject: page.image_plan?.subject ?? page.visual ?? page.title,
-            queries: page.image_plan?.queries ?? [],
-            source: visualType === 'photo' ? 'stock' : 'generated',
-            require_real: visualType === 'photo',
-            purpose: page.page_role === 'cover' ? 'cover' : 'subject',
-          }
-        : null,
-      layout_id: ['photo', 'illustration'].includes(visualType) ? 'image-right' : page.layout_id,
-      planning_notes: [],
-    }
-  }
-
-  const evidenceKind = value.slice('evidence:'.length) as NonVisualKind
-  return {
-    ...page,
-    visual_type: 'auto',
-    evidence_kind: evidenceKind,
-    visual: null,
-    image_plan: null,
-    planning_notes: [],
-  }
-}
-
 /** 新页给可用的占位内容而不是空白：空标题、空目标在服务端是非法的 */
 function blankPage(index: number, skillMode: boolean): OutlinePage {
   const page: OutlinePage = {
@@ -1065,8 +799,6 @@ function blankPage(index: number, skillMode: boolean): OutlinePage {
     layout_id: 'bullets',
     page_role: 'content',
     key_message: '',
-    narrative_role: 'supporting',
-    evidence_kind: 'narrative',
     visual_type: 'auto',
   }
   if (skillMode) return page
@@ -1110,8 +842,6 @@ function skillContentPage(page: OutlinePage): OutlinePage {
     visual: page.visual,
     layout_id: 'bullets',
     // Shared API compatibility only; the backend excludes these from Skill planning.
-    narrative_role: 'supporting',
-    evidence_kind: 'narrative',
     visual_type: 'auto',
   }
 }

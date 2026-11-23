@@ -91,7 +91,7 @@ async def test_outline_workflow_fills_missing_image_plans_before_confirmation():
 def test_planner_preserves_structured_and_numeric_evidence_and_real_identity():
     evidence = EvidenceItem(source_ref="S1:1", quote="收入 100 万", value="100")
     protected = [
-        page(1, evidence_kind="table"),
+        page(1, layout_id="table"),
         page(2, visual_type="flow", evidence_kind="flow"),
         page(3, evidence=[evidence]),
         page(4, title="接口字段与权限"),
@@ -105,7 +105,7 @@ def test_planner_preserves_structured_and_numeric_evidence_and_real_identity():
 
 
 def test_unsuitable_deck_reports_shortfall_instead_of_discarding_evidence():
-    pages = [page(index, evidence_kind="table") for index in range(5)]
+    pages = [page(index, layout_id="table") for index in range(5)]
     result = plan_deck_images(pages, deck_title="财务数据")
     assert all(item.image_plan is None for item in result)
     assert "配图的页面不足" in result[0].planning_notes[-1]

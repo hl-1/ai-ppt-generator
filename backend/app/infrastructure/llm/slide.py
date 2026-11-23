@@ -185,8 +185,6 @@ class DeepSeekSlideGenerator:
             "tone": payload.tone,
             "content_density": payload.content_density,
             "page_role": payload.page_role,
-            "narrative_role": payload.narrative_role,
-            "evidence_kind": payload.evidence_kind,
             "visual_type": getattr(payload, "visual_type", "auto"),
             "blueprint": payload.blueprint.model_dump(exclude={"page_count_reason"}),
             "key_message": payload.key_message,
@@ -206,9 +204,7 @@ class DeepSeekSlideGenerator:
         }
         prompt = (
             "请为以下页面生成正文 JSON。\n"
-            + density_prompt_block(
-                payload.content_density, payload.page_role, payload.evidence_kind
-            )
+            + density_prompt_block(payload.content_density, payload.page_role)
             + "\n"
             f"{_enterprise_writing_rules(payload)}\n"
             f"{TRAVEL_WRITING_RULES if payload.travel_context else ''}"
@@ -232,8 +228,6 @@ class DeepSeekSlideGenerator:
             "tone": payload.tone,
             "content_density": payload.content_density,
             "page_role": payload.page_role,
-            "narrative_role": payload.narrative_role,
-            "evidence_kind": payload.evidence_kind,
             "visual_type": getattr(payload, "visual_type", "auto"),
             "blueprint": payload.blueprint.model_dump(exclude={"page_count_reason"}),
             "key_message": payload.key_message,
@@ -255,9 +249,7 @@ class DeepSeekSlideGenerator:
         }
         prompt = (
             "请为以下页面生成灵活布局正文 JSON（blocks + layout_tree）。\n"
-            + density_prompt_block(
-                payload.content_density, payload.page_role, payload.evidence_kind
-            )
+            + density_prompt_block(payload.content_density, payload.page_role)
             + "\n"
             f"{_enterprise_writing_rules(payload)}\n"
             f"{TRAVEL_WRITING_RULES if payload.travel_context else ''}"
@@ -341,7 +333,7 @@ _FLEX_SYSTEM_PROMPT = (
     "4. grow 建议在 0.25–4；标题类 text_style 用 title/subtitle，grow 宜偏小。\n"
     "5. 正文使用中文，写具体结论与事实；数字须来自给定来源。\n"
     "6. speaker_notes 用 2–3 句话给出讲稿提示。\n"
-    "7. 按证据形态组织标题与主体：图表、流程、指标、对比或定性说明，"
+    "7. 根据本页内容和关系组织标题与主体：图表、流程、指标、对比或定性说明，"
     "不强制添加要点列表、KPI 或装饰性图片；让核心证据占据主要空间。\n"
     "8. 财务对比优先使用 financial_table、waterfall 或 combo_chart；"
     "这些高级块必须绑定来源中的真实数字，不能编造数据。"
@@ -366,16 +358,6 @@ def _page_directives(payload: SlideGenerationInput) -> str:
             "目录使用简短章节标题和一句说明，章节标题不超过 16 字，说明不超过 32 字；"
             "标题置顶，目录项按编号纵向或两列排列。"
         )
-    elif payload.narrative_role in {"executive_summary", "summary", "decision"}:
-        rules.append(
-            "本页呈现核心判断、2–3 项支撑结果和下一步；决策页明确呈现 blueprint 中的决策请求、"
-            "建议、依据与取舍。负责人、期限和资源金额只使用材料中已给定的信息。"
-        )
-    if payload.evidence_kind in {"trend", "chart", "comparison", "composition"}:
-        rules.append(
-            "图表必须覆盖本页 evidence 中与结论相关的各指标；不同单位分别成图或使用组合图。"
-            "提供 2–3 条具体解读，分别说明结果、业务影响和材料支持的下一步，使用短句。"
-        )
     if payload.visual_hint:
         rules.append(
             f"本页必须包含且仅包含一个 image 块，alt 严格写成「{payload.visual_hint}」，"
@@ -386,10 +368,6 @@ def _page_directives(payload: SlideGenerationInput) -> str:
         rules.append(f"本页版式必须按此骨架组织：{payload.skeleton_hint}。")
     if payload.layout_template:
         rules.append(f"本页必须使用已分配模板 {payload.layout_template}；不要改成其他页面的模板。")
-    rules.append(
-        f"本页叙事职责是 {payload.narrative_role}，证据形态是 {payload.evidence_kind}；"
-        "标题应优先写结论，避免只写主题名。"
-    )
     if payload.visual_type != "auto":
         visual_rules = {
             "line": "围绕同一指标的时间变化写趋势解读，不要逐点复述全部数值。",

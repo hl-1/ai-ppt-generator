@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_queue
 from app.api.sse import _encode
-from app.engine.content.outline import EvidenceItem, OutlineDraft, OutlinePageDraft
+from app.engine.content.outline import OutlineDraft, OutlinePageDraft
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.base import OutlineGenerationInput
 from app.infrastructure.llm.errors import InvalidOutlineOutputError, LLMNotConfiguredError
@@ -145,7 +145,6 @@ async def test_skill_outline_edit_and_confirm_skip_native_rules(client, queue, m
         "prepare_page_plan",
         "load_layouts",
         "evidence_problem",
-        "create_outline_generator",
     ):
         monkeypatch.setattr(f"app.modules.outlines.router.{name}", native_forbidden)
     response = await client.patch(
@@ -162,7 +161,7 @@ async def test_skill_outline_edit_and_confirm_skip_native_rules(client, queue, m
         headers=headers,
         json={"revision": saved["revision"], "evidence_kind": "trend", "visual_type": "line"},
     )
-    assert refused.status_code == 422
+    assert refused.status_code == 404
     confirmed = await client.post(
         base + "/outline/confirm", headers=headers, json={"revision": saved["revision"]}
     )
@@ -267,43 +266,6 @@ async def test_changing_page_count_mode_invalidates_draft(client, queue):
         headers=headers,
     )
     assert confirmed.status_code == 409
-
-
-class FakeRefitGenerator:
-    async def refit_page(self, page, desired_evidence_kind, sections):
-        assert desired_evidence_kind == "trend"
-        assert any(section.ref == "S2:1" for section in sections)
-        return page.model_copy(
-            update={
-                "title": "收入持续增长",
-                "objective": "展示收入在两个年度的变化",
-                "key_points": ["2023 年收入为 100 万元", "2024 年收入为 120 万元"],
-                "key_message": "收入从 100 万元提升至 120 万元",
-                "layout_id": "chart",
-                "evidence_kind": "trend",
-                "source_refs": ["S2:1"],
-                "evidence": [
-                    EvidenceItem(
-                        source_ref="S2:1",
-                        quote="2023年收入100万元。",
-                        metric="收入",
-                        value="100",
-                        unit="万元",
-                        period="2023年",
-                        scope="",
-                    ),
-                    EvidenceItem(
-                        source_ref="S2:1",
-                        quote="2024年收入120万元。",
-                        metric="收入",
-                        value="120",
-                        unit="万元",
-                        period="2024年",
-                        scope="",
-                    ),
-                ],
-            }
-        )
 
 
 async def _complete_outline(project_id: str) -> ProjectOutline:
@@ -531,37 +493,15 @@ async def test_outline_edit_confirm_unlock_flow(
 
 
 @pytest.mark.asyncio
-async def test_fit_outline_page_rebuilds_chart_content_from_sources(
-    client: AsyncClient,
-    queue: FakeQueue,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_fixed_classification_refit_endpoint_is_removed(client: AsyncClient) -> None:
     headers = await _sign_up(client)
     project = await _project(client, headers)
-    await client.post(
-        f"/api/v1/projects/{project['id']}/sources",
-        json={"kind": "text", "content": "2023年收入100万元。2024年收入120万元。"},
-        headers=headers,
-    )
-    await client.post(f"/api/v1/projects/{project['id']}/outline/generate", headers=headers)
-    outline = await _complete_outline(project["id"])
-    monkeypatch.setattr(
-        "app.modules.outlines.router.create_outline_generator",
-        lambda **kwargs: FakeRefitGenerator(),
-    )
-
     response = await client.post(
-        f"/api/v1/projects/{project['id']}/outline/pages/{outline.pages[0]['id']}/fit-evidence",
-        json={"revision": outline.revision, "evidence_kind": "trend"},
+        f"/api/v1/projects/{project['id']}/outline/pages/{uuid.uuid4()}/fit-evidence",
+        json={"revision": 1, "evidence_kind": "trend"},
         headers=headers,
     )
-
-    assert response.status_code == 200
-    page = response.json()["pages"][0]
-    assert page["evidence_kind"] == "trend"
-    assert page["layout_id"] == "chart"
-    assert page["title"] == "收入持续增长"
-    assert len(page["evidence"]) == 2
+    assert response.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -788,3 +728,37 @@ def test_sse_encoding_has_event_and_json_data() -> None:
     )
     assert encoded.startswith("event: progress\ndata: {")
     assert encoded.endswith("\n\n")
+
+
+async def test_legacy_classifications_are_ignored_on_read_and_removed_on_save(client, queue):
+    headers = await _sign_up(client)
+    project = await _project(client, headers)
+    base = f"/api/v1/projects/{project['id']}/outline"
+    await client.post(base + "/generate", headers=headers)
+    outline = await _complete_outline(project["id"])
+    async with async_session_factory() as session:
+        row = await session.get(ProjectOutline, outline.id)
+        row.pages = [
+            {
+                **page,
+                "narrative_role": "invalid-legacy-role",
+                "evidence_kind": "invalid-legacy-kind",
+            }
+            for page in row.pages
+        ]
+        await session.commit()
+    response = await client.get(base, headers=headers)
+    assert response.status_code == 200
+    current = response.json()
+    assert all(
+        "narrative_role" not in page and "evidence_kind" not in page for page in current["pages"]
+    )
+    result = await client.patch(
+        base, headers=headers, json={"revision": current["revision"], "pages": current["pages"]}
+    )
+    assert result.status_code == 200, result.text
+    async with async_session_factory() as session:
+        row = await session.get(ProjectOutline, outline.id)
+        assert all(
+            "narrative_role" not in page and "evidence_kind" not in page for page in row.pages
+        )

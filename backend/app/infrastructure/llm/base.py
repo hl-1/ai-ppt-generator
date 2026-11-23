@@ -7,11 +7,8 @@ from app.engine.content.content_density import DEFAULT_CONTENT_DENSITY, DEFAULT_
 from app.engine.content.outline import (
     DeckBlueprint,
     EvidenceItem,
-    EvidenceKind,
     ImagePlan,
-    NarrativeRole,
     OutlineDraft,
-    OutlinePageDraft,
     ReportBrief,
     TravelPageSpec,
     VisualType,
@@ -80,14 +77,6 @@ class OutlineGenerator(Protocol):
     async def generate(self, payload: OutlineGenerationInput) -> OutlineDraft:
         """根据项目参数与来源小节生成大纲草稿。"""
 
-    async def refit_page(
-        self,
-        page: OutlinePageDraft,
-        desired_evidence_kind: Literal["trend", "chart"],
-        sections: list[OutlineSourceSection],
-    ) -> OutlinePageDraft:
-        """仅使用来源材料，把一页重构为可验证的图表页。"""
-
 
 class SlideGenerationInput(BaseModel):
     """单页正文生成的输入。
@@ -111,8 +100,6 @@ class SlideGenerationInput(BaseModel):
     layout_mode: Literal["fixed", "flex"] = "flex"
     content_density: ContentDensity = DEFAULT_CONTENT_DENSITY
     page_role: PageRole = DEFAULT_PAGE_ROLE
-    narrative_role: NarrativeRole = "supporting"
-    evidence_kind: EvidenceKind = "narrative"
     visual_type: VisualType = "auto"
     topic_mode: bool = False
     topic_request: str | None = None

@@ -68,29 +68,6 @@ def check_planned_data(slide: Slide, plan: OutlinePageDraft) -> list[StructureIs
                     message="图表或指标与已绑定证据的数值、指标、单位或时间不一致，请核对后再导出",
                 )
             )
-    if plan.evidence_kind in {"trend", "chart"} and plan.visual_type in {"auto", "line"}:
-        expected = {group[0].metric for group in metric_series}
-        displayed = {
-            series.name
-            for block in slide.blocks
-            if block.type == "chart"
-            for series in block.series
-        }
-        if plan.visual_type == "auto" and (
-            plan.page_role == "summary"
-            or plan.narrative_role in {"executive_summary", "summary", "decision"}
-        ):
-            displayed.update(block.label for block in slide.blocks if block.type == "kpi")
-        if missing := expected - displayed:
-            issues.append(
-                StructureIssue(
-                    severity="error",
-                    slide_id=slide.id,
-                    slot_id=None,
-                    code="evidence_metric_missing",
-                    message=f"大纲中的趋势指标未完整展示：{'、'.join(sorted(missing))}",
-                )
-            )
     return issues
 
 
@@ -172,17 +149,6 @@ def check_report_quality(
     enterprise = brief.scenario != "travel_plan" and (
         brief.scenario != "general" or bool(blueprint.core_message)
     )
-    if enterprise and len(active) >= 5:
-        roles = {p.narrative_role for p in active}
-        if "executive_summary" not in roles:
-            warn("missing_summary", "整套汇报缺少执行摘要，建议先说明核心判断与支撑结果")
-        if not any(
-            p.page_role == "summary" or p.narrative_role in {"summary", "action", "decision"}
-            for p in active[-2:]
-        ):
-            warn("missing_close", "结尾尚未收束结论或下一步，请回应汇报目的")
-        if (brief.decision_request or blueprint.decision_request) and "decision" not in roles:
-            warn("missing_decision", "已填写决策诉求，但整套汇报缺少明确的决策页")
     all_evidence = [e for page in active for e in page.evidence]
     for conflict in check_evidence_conflicts(all_evidence):
         warn("evidence_conflict", conflict, severity="error")
@@ -210,16 +176,6 @@ def check_report_quality(
                 problem = evidence_problem(evidence, sources)
                 if problem:
                     warn("source_mismatch", problem, slide.id, severity="error")
-            if (
-                plan.key_message
-                and not plan.evidence
-                and plan.narrative_role
-                in {
-                    "performance",
-                    "driver",
-                }
-            ):
-                warn("unsupported_conclusion", "分析结论尚未绑定原句证据，请核对支撑材料", slide.id)
         types = tuple(
             b.type for b in slide.blocks if not (b.type == "callout" and b.variant == "source")
         )

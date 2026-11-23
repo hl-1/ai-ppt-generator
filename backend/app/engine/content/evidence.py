@@ -1,4 +1,4 @@
-"""Deterministic source checks and conservative chart eligibility."""
+"""Source checks that preserve the page's content and visual intent."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
 from app.engine.content.outline import EvidenceItem, OutlinePageDraft
-from app.engine.layout.topic_visuals import evidence_kind_for_visual, normalize_topic_page
+from app.engine.layout.topic_visuals import normalize_topic_page
 
 NUMBER = re.compile(r"(?<![\w.])-?\d+(?:,\d{3})*(?:\.\d+)?(?:[%％])?(?![\d.])")
 
@@ -103,14 +103,14 @@ def prepare_page_plan(
     *,
     topic_mode: bool = False,
 ) -> OutlinePageDraft:
-    """无充分证据时回退到定性表达，把缺口留给大纲编辑端。"""
+    """校验来源并报告缺口，不据此改写页面内容或视觉形式。"""
     from app.engine.layout.image_planning import IMAGE_VISUAL_TYPES, plan_page_image
 
     if page.visual_type in IMAGE_VISUAL_TYPES:
         page = plan_page_image(page)
     if topic_mode:
         page = normalize_topic_page(page, sources)
-    notes: list[str] = []
+    notes: list[str] = list(page.planning_notes)
     valid: list[EvidenceItem] = []
     for item in page.evidence:
         problem = evidence_problem(item, sources)
@@ -120,81 +120,12 @@ def prepare_page_plan(
             valid.append(item)
     conflicts = check_evidence_conflicts(valid)
     notes.extend(conflicts)
-    kind = page.evidence_kind
-    # 流程/时间线是非数值结构表达；高级财务视觉也由显式 visual_type
-    # 驱动，不应被普通 chart/table 规则误降级。
-    if page.visual_type in {
-        "flow",
-        "timeline",
-        "financial_table",
-        "waterfall",
-        "combo_chart",
-    }:
-        kind = evidence_kind_for_visual(page.visual_type) or kind
-    if topic_mode and page.visual_type != "auto":
-        kind = evidence_kind_for_visual(page.visual_type) or kind
-    numeric = [e for e in valid if e.value and e.metric and e.unit]
-    categories = comparable_categories(valid)
-    metric_series = comparable_metric_series(valid)
-    if kind == "trend" and (not metric_series or conflicts):
-        notes.append("可比数据不足，已改为定性分析；补齐同指标、单位、时间与范围后可使用趋势图")
-        kind = "narrative"
-    if kind == "chart" and conflicts:
-        notes.append("图表数据存在口径冲突，已改为定性分析；请核对来源数据后再使用图表")
-        kind = "narrative"
-    if kind == "chart" and not metric_series and not categories:
-        notes.append("可比数据不足，已改为定性分析；补齐时间序列或分类数据后可使用图表")
-        kind = "narrative"
-    if (
-        kind in {"composition", "comparison"}
-        and page.visual_type != "combo_chart"
-        and (not categories or conflicts)
-    ):
-        notes.append("缺少可比较的分类数据，已改为定性分析；补齐分类、指标、单位与范围后可使用图表")
-        kind = "narrative"
-    if page.visual_type == "combo_chart":
-        metrics = {e.metric for e in valid if e.metric and e.period and e.value}
-        periods = {e.period for e in valid if e.metric and e.period and e.value}
-        if len(metrics) < 2 or len(periods) < 2 or conflicts:
-            notes.append("组合图至少需要两个指标和两个共同期间，已改为定性分析")
-            kind = "narrative"
-    if kind in {"flow", "timeline"} and len(page.key_points) < 2:
-        notes.append("流程或阶段信息不足，已改为定性分析；至少需要两个步骤或阶段")
-        kind = "narrative"
-    if kind == "kpi" and (not numeric or conflicts):
-        notes.append("缺少可追溯指标，已改为定性分析")
-        kind = "narrative"
     refs = list(dict.fromkeys([*page.source_refs, *(e.source_ref for e in valid)]))
     refs = [ref for ref in refs if ref in sources][:10]
-    visual = page.visual
-    if kind in {
-        "trend",
-        "chart",
-        "composition",
-        "comparison",
-        "flow",
-        "timeline",
-        "kpi",
-        "table",
-        "waterfall",
-        "actions",
-    }:
-        visual = None
-    layout = page.layout_id
-    # 避免 fixed 模式回退后仍被必填图表槽位要求制造数据。
-    if kind == "narrative" and layout in {"chart", "kpi"}:
-        layout = "bullets"
-    visual_type = page.visual_type
-    if kind == "narrative" and visual_type not in IMAGE_VISUAL_TYPES:
-        visual_type = "auto"
     return page.model_copy(
         update={
             "evidence": valid,
             "source_refs": refs,
-            "evidence_kind": kind,
-            "visual_type": visual_type,
-            "visual": visual,
-            "layout_id": layout,
             "planning_notes": list(dict.fromkeys(notes))[:16],
         }
     )

@@ -107,23 +107,6 @@ class OutlineUpdate(BaseModel):
     pages: list[OutlinePage] = Field(min_length=1)
 
 
-class OutlinePageEvidenceFitRequest(BaseModel):
-    revision: int = Field(ge=1)
-    evidence_kind: Literal["trend", "chart"]
-    visual_type: Literal[
-        "auto",
-        "line",
-        "column",
-        "bar",
-        "pie",
-        "flow",
-        "timeline",
-        "financial_table",
-        "waterfall",
-        "combo_chart",
-    ] = "auto"
-
-
 class OutlineRevisionRequest(BaseModel):
     revision: int = Field(ge=1)
 

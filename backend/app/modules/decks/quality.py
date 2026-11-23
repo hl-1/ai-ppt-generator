@@ -103,26 +103,6 @@ def slide_roles_map(project: Project, slides: list[Slide]) -> dict[str, str]:
     return result
 
 
-def slide_evidence_map(project: Project, slides: list[Slide]) -> dict[str, str]:
-    """每页的大纲证据形态，供导出前检查核对“承诺的图表是否真的存在”。"""
-    pages = _page_by_outline_id(project)
-    return {
-        str(slide.id): (
-            "kpi"
-            if pages[slide.outline_page_id].visual_type == "auto"
-            and (
-                pages[slide.outline_page_id].page_role == "summary"
-                or pages[slide.outline_page_id].narrative_role
-                in {"executive_summary", "summary", "decision"}
-            )
-            and pages[slide.outline_page_id].evidence_kind in {"trend", "chart"}
-            else pages[slide.outline_page_id].evidence_kind
-        )
-        for slide in slides
-        if slide.status == "ready" and slide.outline_page_id in pages
-    }
-
-
 def build_quality_report(project: Project, slides: list[Slide]) -> ExportCheckReport:
     """可复用的质量报告入口，供导出等接口直接调用。"""
     deck = project_to_content_deck(project, slides)
@@ -133,7 +113,6 @@ def build_quality_report(project: Project, slides: list[Slide]) -> ExportCheckRe
         slide_sources=slide_sources_map(project, slides),
         content_density=getattr(project, "content_density", None) or "medium",
         slide_roles=slide_roles_map(project, slides),
-        slide_evidence=slide_evidence_map(project, slides),
         load_image=load_image,
         media_key_from_url=media_key_from_url,
         minimum_images=deck_image_coverage(project, slides).minimum,

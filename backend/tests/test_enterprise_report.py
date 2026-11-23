@@ -70,8 +70,7 @@ def plan(**changes):
             "objective": "说明经营变化",
             "key_points": ["结果", "行动"],
             "layout_id": "chart",
-            "evidence_kind": "trend",
-            "narrative_role": "performance",
+            "visual_type": "line",
             "key_message": "收入提升",
             "evidence": [fact(), fact("140", "Q2")],
             **changes,
@@ -126,10 +125,10 @@ def test_valid_evidence_and_incompatible_series():
     assert not comparable_series([fact(), fact("140")])
 
 
-def test_missing_data_downgrades_without_inventing_metrics():
+def test_missing_data_preserves_plan_and_reports_source_gap():
     result = prepare_page_plan(plan(), {})
-    assert result.evidence_kind == "narrative"
-    assert result.layout_id == "bullets"
+    assert result.visual_type == "line"
+    assert result.layout_id == "chart"
     assert result.evidence == []
     assert result.planning_notes
 
@@ -145,7 +144,6 @@ def test_flow_without_numeric_evidence_keeps_diagram_intent():
         {},
     )
 
-    assert result.evidence_kind == "flow"
     assert result.visual_type == "flow"
 
 
@@ -365,10 +363,9 @@ def test_composition_drops_model_source_callout():
     assert "source" not in iter_leaf_block_ids(result.layout_tree)
 
 
-def test_composition_evidence_defaults_to_pie_chart():
+def test_explicit_pie_chart_uses_category_evidence():
     page = plan(
-        evidence_kind="composition",
-        visual_type="auto",
+        visual_type="pie",
         evidence=[category_fact("线上", "60"), category_fact("线下", "40")],
     )
     result = bind_planned_evidence(slide(), page)
@@ -379,10 +376,9 @@ def test_composition_evidence_defaults_to_pie_chart():
     assert chart.series[0].values == [60.0, 40.0]
 
 
-def test_comparison_evidence_defaults_to_bar_chart():
+def test_explicit_bar_chart_uses_category_evidence():
     page = plan(
-        evidence_kind="comparison",
-        visual_type="auto",
+        visual_type="bar",
         evidence=[category_fact("A方案", "120"), category_fact("B方案", "95")],
     )
     result = bind_planned_evidence(slide(), page)
@@ -447,10 +443,10 @@ def test_composition_preserves_confirmed_outline_title():
     assert title.text == page.title
 
 
-def test_simple_flow_plan_binds_native_diagram():
+def test_explicit_flow_plan_binds_native_diagram():
     page = plan(
         evidence_kind="flow",
-        visual_type="auto",
+        visual_type="flow",
         key_points=["采集：汇总业务输入", "校验：核对口径", "输出：形成汇报"],
         evidence=[],
     )
@@ -507,19 +503,18 @@ def test_timeline_reuses_table_rows_as_diagram_nodes():
     assert "交付物：明确目标与评价指标" in diagram.nodes[0].desc
 
 
-def test_qualitative_driver_page_gets_semantic_diagram_fallback():
+def test_legacy_driver_category_does_not_inject_cards_or_diagrams():
     page = plan(
         title="背后驱动力：开发方式正在变化",
-        evidence_kind="narrative",
+        visual_type="auto",
         narrative_role="driver",
-        key_points=["工具普及：降低重复劳动", "需求变化：业务理解更重要", "协作升级：人机共同交付"],
+        evidence_kind="narrative",
+        key_points=["工具普及：降低重复劳动", "需求变化：业务理解更重要"],
         evidence=[],
     )
-    result = bind_planned_evidence(slide(), page)
-    cards = next(b for b in result.blocks if b.type == "cards")
-
-    assert not any(block.type == "diagram" for block in result.blocks)
-    assert [item.title for item in cards.items] == ["工具普及", "需求变化", "协作升级"]
+    source = slide()
+    result = bind_planned_evidence(source, page)
+    assert result.blocks == source.blocks
 
 
 def test_unconnected_flow_becomes_steps_without_dropping_other_evidence():
@@ -850,7 +845,7 @@ def test_linear_flow_export_preserves_connectors():
     }
 
 
-def test_deck_missing_summary_and_decision_are_visible():
+def test_deck_does_not_require_fixed_summary_or_decision_categories():
     slides = [slide().model_copy(update={"id": str(i)}) for i in range(5)]
     plans = {s.id: plan(evidence=[]) for s in slides}
     deck = Deck(id="d", title="报告", theme_id="enterprise", slides=slides)
@@ -864,7 +859,7 @@ def test_deck_missing_summary_and_decision_are_visible():
             ReportBrief(scenario="business_review", decision_request="确认推广方向"),
         )
     }
-    assert {"missing_summary", "missing_decision", "missing_close"} <= codes
+    assert not {"missing_summary", "missing_decision", "missing_close"} & codes
 
 
 def test_travel_category_does_not_require_enterprise_summary_or_decision():

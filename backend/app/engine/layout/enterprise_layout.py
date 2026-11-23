@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import json
-from functools import lru_cache
-
-from app.core.paths import SHARED_DIR
 from app.engine.content.content import (
     Block,
     BulletsBlock,
@@ -17,14 +13,13 @@ from app.engine.content.content import (
     DiagramNode,
     FinancialTableBlock,
     FinancialTableRow,
-    KpiBlock,
     Slide,
     TableBlock,
     TextBlock,
     WaterfallBlock,
     WaterfallItem,
 )
-from app.engine.content.content_format import has_temporal_sequence, unnumber_heading
+from app.engine.content.content_format import unnumber_heading
 from app.engine.content.evidence import (
     comparable_categories,
     comparable_metric_series,
@@ -33,7 +28,6 @@ from app.engine.content.evidence import (
 )
 from app.engine.content.outline import OutlinePageDraft
 from app.engine.diagram.flow_policy import (
-    card_items_from_flow_nodes,
     compact_flow_nodes,
     flow_as_steps,
     is_numbered_steps,
@@ -42,20 +36,6 @@ from app.engine.diagram.flow_policy import (
 from app.engine.diagram.mermaid import ensure_mermaid, normalize_flow_edges
 from app.engine.layout.flex_layout import FlexContainer, FlexLeaf, FlexNode
 from app.engine.layout.slide_geometry import placed_by_block_id
-from app.engine.layout.topic_visuals import evidence_kind_for_visual
-
-
-@lru_cache
-def report_layouts() -> dict:
-    return json.loads((SHARED_DIR / "report-layouts.json").read_text(encoding="utf-8"))
-
-
-def layout_family(page: OutlinePageDraft) -> str:
-    if page.page_role in {"cover", "toc", "section"}:
-        return "cover"
-    if page.evidence_kind != "narrative":
-        return page.evidence_kind
-    return page.narrative_role
 
 
 def bind_planned_evidence(
@@ -65,30 +45,13 @@ def bind_planned_evidence(
     *,
     topic_mode: bool = False,
 ) -> Slide:
-    """图表与指标值由已校验的证据组装，模型仅负责解读。"""
+    """仅为显式视觉计划绑定来源数据，不按分类替换模型生成的内容。"""
     blocks = _drop_source_callouts(slide.blocks)
     series = comparable_series(page.evidence)
     categories = comparable_categories(page.evidence)
-    evidence_kind = page.evidence_kind
-    requested_kind = evidence_kind_for_visual(page.visual_type)
-    if requested_kind in {"flow", "timeline"}:
-        # 流程/时间线是结构表达，不依赖数值证据；显式视觉选择应覆盖
-        # 模型可能返回的 narrative/table 标记，但不生成来源外的数据。
-        evidence_kind = requested_kind
-    if topic_mode and page.visual_type not in {"auto", "photo", "illustration"}:
-        evidence_kind = requested_kind or evidence_kind
-        # 主题模式的视觉选择是页面主视觉；避免模型额外塞入图片把图表/流程挤成窄条。
-        blocks = [b for b in blocks if b.type != "image"]
     requested_visual = page.visual_type
-    effective_page = page.model_copy(
-        update={"evidence_kind": evidence_kind, "visual_type": requested_visual}
-    )
     metric_series = comparable_metric_series(page.evidence)
-    if (
-        evidence_kind in {"trend", "chart"}
-        and page.visual_type in {"auto", "line"}
-        and metric_series
-    ):
+    if page.visual_type == "line" and metric_series:
         blocks = [b for b in blocks if b.type != "chart"]
         compatible = (
             len({(group[0].unit, group[0].scope) for group in metric_series}) == 1
@@ -112,12 +75,10 @@ def bind_planned_evidence(
                     ],
                 )
             )
-    elif evidence_kind in {"trend", "chart", "composition", "comparison"} and (
-        series or categories
-    ):
+    elif page.visual_type in {"column", "bar", "pie"} and categories:
         blocks = [b for b in blocks if b.type != "chart"]
         block_id = _unique_id("report-chart", blocks)
-        chart_type = _chart_type_for(effective_page, series=series, categories=categories)
+        chart_type = page.visual_type
         source_rows = series if chart_type == "line" else categories
         if not source_rows:
             source_rows = series or categories
@@ -158,15 +119,15 @@ def bind_planned_evidence(
                 not in {"chart", "image", "diagram", "financial_table", "waterfall", "combo_chart"}
             ]
             blocks.append(combo)
-    if evidence_kind in {"flow", "timeline"} and not any(
+    if requested_visual in {"flow", "timeline"} and not any(
         isinstance(b, DiagramBlock) for b in blocks
     ):
         # A fallback may connect the planned steps, never an unrelated set of
         # generated cards (which may describe parallel rules or exceptions).
-        nodes = _diagram_nodes(page, blocks=[] if evidence_kind == "flow" else blocks)
+        nodes = _diagram_nodes(page, blocks=[] if requested_visual == "flow" else blocks)
         if len(nodes) >= 2:
             block_id = _unique_id("report-diagram", blocks)
-            if evidence_kind == "flow" and not should_keep_flow_diagram(
+            if requested_visual == "flow" and not should_keep_flow_diagram(
                 nodes,
                 _sequential_edges(nodes),
                 context=_page_flow_context(page),
@@ -185,17 +146,17 @@ def bind_planned_evidence(
                         )
                     )
             else:
-                if evidence_kind == "flow":
+                if requested_visual == "flow":
                     nodes = compact_flow_nodes(nodes)
-                edges, direction = _diagram_edges_and_direction(page, nodes, evidence_kind)
+                edges, direction = _diagram_edges_and_direction(page, nodes, requested_visual)
                 blocks.append(
                     DiagramBlock(
                         id=block_id,
                         slot_id="visual",
-                        diagram_type="timeline" if evidence_kind == "timeline" else "flow",
+                        diagram_type="timeline" if requested_visual == "timeline" else "flow",
                         mermaid=ensure_mermaid(
                             None,
-                            "timeline" if evidence_kind == "timeline" else "flow",
+                            "timeline" if requested_visual == "timeline" else "flow",
                             nodes,
                             edges,
                             direction=direction,
@@ -204,76 +165,6 @@ def bind_planned_evidence(
                         edges=edges,
                     )
                 )
-    if not any(
-        b.type
-        in {
-            "chart",
-            "diagram",
-            "image",
-            "financial_table",
-            "waterfall",
-            "combo_chart",
-            "cards",
-        }
-        for b in blocks
-    ):
-        diagram_kind = _semantic_diagram_kind(page)
-        nodes = _diagram_nodes(page, blocks=blocks)
-        if diagram_kind and len(nodes) >= 2:
-            edges, direction = _diagram_edges_and_direction(page, nodes, diagram_kind)
-            block_id = _unique_id("semantic-diagram", blocks)
-            blocks.append(
-                DiagramBlock(
-                    id=block_id,
-                    slot_id="visual",
-                    diagram_type=diagram_kind,
-                    mermaid=ensure_mermaid(
-                        None,
-                        diagram_kind,
-                        nodes,
-                        edges,
-                        direction=direction,
-                    ),
-                    nodes=nodes,
-                    edges=edges,
-                )
-            )
-        elif page.narrative_role in {"driver", "risk", "action", "decision"} and len(nodes) >= 2:
-            blocks.append(
-                CardsBlock(
-                    id=_unique_id("semantic-cards", blocks),
-                    slot_id="visual",
-                    items=card_items_from_flow_nodes(nodes),
-                )
-            )
-    if page.evidence_kind == "kpi" or (
-        page.visual_type == "auto"
-        and (
-            page.page_role == "summary"
-            or page.narrative_role in {"executive_summary", "summary", "decision"}
-        )
-        and page.page_role not in {"cover", "toc", "section"}
-    ):
-        metrics = [e for e in page.evidence if e.value and e.metric and e.unit]
-        if page.page_role == "summary" or page.narrative_role in {
-            "executive_summary",
-            "summary",
-            "decision",
-        }:
-            latest = {(item.metric, item.unit, item.scope): item for item in metrics}
-            metrics = list(latest.values())
-        blocks = [b for b in blocks if b.type != "kpi"]
-        for index, item in enumerate(metrics):
-            value = item.value if item.value.endswith(("%", "％")) else item.value + item.unit
-            blocks.append(
-                KpiBlock(
-                    id=_unique_id(f"report-kpi-{index}", blocks),
-                    slot_id=f"kpi_{index + 1}",
-                    value=value,
-                    label=item.metric,
-                    note=" · ".join(filter(None, [item.period, item.scope])),
-                )
-            )
     notes = slide.speaker_notes or ""
     if page.evidence:
         notes += "\n\n证据原句：\n" + "\n".join(
@@ -426,24 +317,14 @@ def compose_report_slide(
         for b in body
         if b.type in {"chart", "diagram", "image", "financial_table", "waterfall", "combo_chart"}
     ]
-    family = layout_family(page)
-    composition = report_layouts().get(family, report_layouts()["supporting"])["composition"]
+    family = page.page_role
+    composition = "metrics" if any(b.type == "kpi" for b in body) else "stack"
 
     if page.page_role == "toc":
         body, hidden_notes = _agenda_body(body, page)
     elif curate:
         if any(is_numbered_steps(block) for block in body) and not visuals:
             hidden_notes = []
-        elif (
-            page.page_role not in {"cover", "section"}
-            and page.visual_type == "auto"
-            and not page.image_plan
-            and (
-                page.page_role == "summary"
-                or page.narrative_role in {"executive_summary", "summary", "decision"}
-            )
-        ):
-            body, hidden_notes = _summary_body(body, page, decision_request)
         else:
             body, hidden_notes = _curate_report_body(body, page, visuals)
     else:
@@ -524,17 +405,6 @@ def _compose_report_tree(
 ) -> FlexContainer:
     if page.page_role == "toc":
         return _agenda_tree(title=title, body=body, page=page)
-    if (
-        curate
-        and page.page_role not in {"cover", "section"}
-        and page.visual_type == "auto"
-        and not page.image_plan
-        and (
-            page.page_role == "summary"
-            or page.narrative_role in {"executive_summary", "summary", "decision"}
-        )
-    ):
-        return _summary_tree(title=title, body=body, page=page)
     if (
         not page.image_plan
         and page.page_role in {"cover", "toc", "section"}
@@ -1107,75 +977,6 @@ def _agenda_tree(
     return FlexContainer(type="column", id="agenda-report", gap_pt=20, children=children)
 
 
-def _summary_body(
-    body: list[Block],
-    page: OutlinePageDraft,
-    decision_request: str,
-) -> tuple[list[Block], list[str]]:
-    result = list(body)
-    visible = "\n".join(_note_for_hidden_block(block) or "" for block in body)
-    if page.key_message and page.key_message not in visible:
-        result.insert(
-            0,
-            TextBlock(
-                id=_unique_id("report-conclusion", body),
-                slot_id="conclusion",
-                text=page.key_message,
-            ),
-        )
-    if not body:
-        result.append(
-            BulletsBlock(
-                id=_unique_id("report-findings", result),
-                slot_id="findings",
-                items=list(page.key_points),
-            )
-        )
-    if (
-        decision_request
-        and page.narrative_role != "executive_summary"
-        and decision_request not in visible
-    ):
-        result.append(
-            TextBlock(
-                id=_unique_id("report-decision", [*body, *result]),
-                slot_id="decision_request",
-                text=f"待决策：{decision_request}",
-            )
-        )
-    return result, []
-
-
-def _summary_tree(
-    *, title: Block | None, body: list[Block], page: OutlinePageDraft
-) -> FlexContainer:
-    children = _header_nodes(title, page)
-    conclusion = [block for block in body if block.slot_id == "conclusion"]
-    children.extend(_leaf(block, "subtitle", grow=0.5) for block in conclusion)
-    metrics = [block for block in body if isinstance(block, KpiBlock)]
-    for start in range(0, len(metrics), 3):
-        children.append(
-            FlexContainer(
-                type="row",
-                id=f"summary-metrics-{start}",
-                gap_pt=28,
-                grow=1.0,
-                children=[_leaf(block) for block in metrics[start : start + 3]],
-            )
-        )
-    children.extend(
-        _leaf(block, "subtitle" if block.slot_id == "decision_request" else None, grow=1.1)
-        for block in body
-        if block not in metrics and block not in conclusion
-    )
-    return FlexContainer(
-        type="column",
-        id=f"summary-{page.narrative_role}",
-        gap_pt=20,
-        children=children,
-    )
-
-
 def _multi_chart_tree(
     *,
     title: Block | None,
@@ -1381,7 +1182,7 @@ def _curate_report_body(
     structured = any(
         block.type in {"table", "financial_table", "diagram", "chart", "waterfall", "combo_chart"}
         for block in body
-    ) or page.evidence_kind in {"table", "flow", "timeline", "actions"}
+    )
     if structured:
         body = [block for block in body if block.type != "image"]
     return body, []
@@ -1427,53 +1228,6 @@ def _diagram_direction_from_mermaid(mermaid: str | None) -> str | None:
         return "TB"
     if "FLOWCHART LR" in head:
         return "LR"
-    return None
-
-
-def _chart_type_for(page: OutlinePageDraft, *, series, categories) -> str:
-    requested = page.visual_type
-    if requested in {"line", "column", "bar", "pie"}:
-        if requested == "line" and series:
-            return requested
-        if requested != "line" and categories:
-            return requested
-    if page.evidence_kind == "trend" and series:
-        return "line"
-    if page.evidence_kind == "composition" and categories:
-        return "pie"
-    if page.evidence_kind == "comparison" and categories:
-        return "bar"
-    if categories:
-        return "bar" if any(len(item.category) > 8 for item in categories) else "column"
-    return "line"
-
-
-_TIMELINE_KEYWORDS = (
-    "阶段",
-    "时间",
-    "里程碑",
-    "路线图",
-    "演进",
-    "历程",
-    "节奏",
-    "未来",
-)
-
-
-def _semantic_diagram_kind(page: OutlinePageDraft) -> str | None:
-    """给非数值概念页补结构图，避免所有内容都退化成文字卡片。"""
-    if page.page_role in {"cover", "toc", "section"} or len(page.key_points) < 2:
-        return None
-    if page.visual_type == "timeline":
-        return "timeline"
-    if should_keep_flow_diagram(
-        _diagram_nodes(page),
-        _sequential_edges(_diagram_nodes(page)),
-        context=_page_flow_context(page),
-    ):
-        return "flow"
-    if has_temporal_sequence(page.key_points):
-        return "timeline"
     return None
 
 
@@ -1548,7 +1302,7 @@ def _branch_flow_edges(nodes: list[DiagramNode]) -> list[DiagramEdge]:
 
 def _structured_diagram_nodes(page: OutlinePageDraft, blocks: list[Block]) -> list[DiagramNode]:
     """把模型已经生成的结构化表达转成真正的节点，避免编排时丢内容。"""
-    if page.visual_type == "timeline" or page.evidence_kind == "timeline":
+    if page.visual_type == "timeline":
         table = next((block for block in blocks if isinstance(block, TableBlock)), None)
         if table is not None and table.rows:
             headers = table.header
@@ -1573,7 +1327,7 @@ def _structured_diagram_nodes(page: OutlinePageDraft, blocks: list[Block]) -> li
             if len(nodes) >= 2:
                 return nodes
 
-    if page.visual_type == "flow" or page.evidence_kind == "flow":
+    if page.visual_type == "flow":
         cards = next((block for block in blocks if isinstance(block, CardsBlock)), None)
         if cards is not None and len(cards.items) >= 2:
             return [

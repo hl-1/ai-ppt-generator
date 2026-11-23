@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from app.core.config import Settings
-from app.engine.content.outline import OutlineDraft, OutlinePage, OutlinePageDraft
+from app.engine.content.outline import OutlineDraft, OutlinePageDraft
 from app.infrastructure.llm.base import OutlineGenerationInput, OutlineSourceSection
 from app.infrastructure.llm.client import create_chat_model
 from app.infrastructure.llm.deepseek import (
@@ -482,7 +482,7 @@ async def test_deepseek_rejects_unrecognized_visual_objects(visual, caplog) -> N
 
 
 @pytest.mark.asyncio
-async def test_deepseek_normalizes_evidence_kinds_mistaken_for_narrative_roles() -> None:
+async def test_deepseek_ignores_legacy_classification_fields() -> None:
     response = json.loads(_valid_outline_json(page_count=2))
     response["pages"][0]["narrative_role"] = "composition"
     response["pages"][0]["evidence_kind"] = "composition"
@@ -496,8 +496,10 @@ async def test_deepseek_normalizes_evidence_kinds_mistaken_for_narrative_roles()
 
     draft = await generator.generate(_input(page_count=2))
 
-    assert [page.narrative_role for page in draft.pages] == ["performance", "performance"]
-    assert "严禁把 trend、comparison、composition" in (chat.last_system or "")
+    assert all("narrative_role" not in page.model_dump() for page in draft.pages)
+    assert all("evidence_kind" not in page.model_dump() for page in draft.pages)
+    assert "narrative_role" not in (chat.last_system or "")
+    assert "evidence_kind" not in (chat.last_system or "")
 
 
 @pytest.mark.asyncio
@@ -675,8 +677,8 @@ async def test_deepseek_normalizes_model_field_types_and_names() -> None:
     assert page.key_points == ["Revenue grew", "Growth continued"]
     assert page.source_refs == ["S1:1"]
     assert page.page_role == "content"
-    assert page.narrative_role == "executive_summary"
-    assert page.evidence_kind == "trend"
+    assert "narrative_role" not in page.model_dump()
+    assert "evidence_kind" not in page.model_dump()
     assert page.visual_type == "line"
     assert page.key_message == ""
     assert page.planning_notes == []
@@ -745,43 +747,6 @@ async def test_deepseek_does_not_invent_missing_content() -> None:
 
     with pytest.raises(InvalidOutlineOutputError):
         await generator.generate(_input(page_count=1))
-
-
-@pytest.mark.asyncio
-async def test_deepseek_refit_uses_same_normalization_and_preserves_page_role() -> None:
-    response = {
-        "title": "Revenue trend",
-        "objective": "Explain growth",
-        "keyPoints": "Revenue grew\nGrowth continued",
-        "sourceRefs": "S1:1",
-        "layoutId": "line_chart",
-        "pageRole": "BODY",
-        "narrativeRole": "supporting",
-        "evidenceKind": "TREND",
-        "visualType": "line_chart",
-        "evidence": [{"sourceRef": "S1:1", "quote": "Revenue: 100", "value": 100}],
-    }
-    generator = DeepSeekOutlineGenerator(
-        chat=FakeChat(json.dumps(response)),
-        layout_ids=frozenset({"bullets", "chart"}),
-    )
-    page = OutlinePageDraft(
-        title="Revenue",
-        objective="Explain growth",
-        key_points=["Growth", "Next steps"],
-        layout_id="bullets",
-        page_role="summary",
-        narrative_role="summary",
-    )
-
-    fitted = await generator.refit_page(page, "trend", [_section("S1:1", "Revenue: 100")])
-
-    assert fitted.page_role == "summary"
-    assert fitted.narrative_role == "summary"
-    assert fitted.layout_id == "chart"
-    assert fitted.evidence_kind == "trend"
-    assert fitted.evidence[0].value == "100"
-    assert fitted.evidence[0].source_ref == "S1:1"
 
 
 @pytest.mark.asyncio
@@ -860,26 +825,3 @@ def test_real_layouts_cover_the_preferred_multi_slot_hints() -> None:
     generator = DeepSeekOutlineGenerator(chat=FakeChat(_valid_outline_json()))
 
     assert "多槽布局" in generator._system_prompt()
-
-
-def test_refit_user_prompt_serializes_outline_page_uuid() -> None:
-    """重构页面提示词必须能序列化真实 OutlinePage 的 UUID。"""
-    generator = DeepSeekOutlineGenerator(
-        chat=FakeChat(_valid_outline_json()),
-        layout_ids=frozenset({"bullets", "chart"}),
-    )
-    page = OutlinePage(
-        title="收入趋势",
-        objective="展示收入变化",
-        key_points=["收入上升", "增长持续"],
-        layout_id="bullets",
-    )
-
-    prompt = generator._refit_user_prompt(
-        page,
-        "trend",
-        [_section("S1:1", "2023 年收入 100 万元。")],
-    )
-
-    body = json.loads(prompt.split("\n", 1)[1])
-    assert body["current_page"]["id"] == str(page.id)

@@ -18,9 +18,6 @@ from app.engine.content.outline import OutlinePage
 from app.engine.layout.layout import load_layouts
 from app.engine.quality.topic_uniqueness import find_duplicate_topic_pages
 from app.infrastructure.database.session import get_session
-from app.infrastructure.llm.base import OutlineSourceSection
-from app.infrastructure.llm.errors import InvalidOutlineOutputError, LLMNotConfiguredError
-from app.infrastructure.llm.factory import create_outline_generator
 from app.infrastructure.llm.skill import SKILL_METHODS
 from app.modules.decks.service import invalidate_outline_slides
 from app.modules.outlines.errors import outline_failure
@@ -36,7 +33,6 @@ from app.modules.outlines.schemas import (
     OutlineEvent,
     OutlineExecution,
     OutlineGenerateAccepted,
-    OutlinePageEvidenceFitRequest,
     OutlinePublic,
     OutlineRevisionRequest,
     OutlineUpdate,
@@ -369,96 +365,6 @@ async def update_outline(
     outline.pages = [page.model_dump(mode="json") for page in prepared_pages]
     if body.blueprint is not None:
         outline.blueprint = body.blueprint.model_dump(mode="json")
-    outline.revision += 1
-    await session.commit()
-    await session.refresh(outline)
-    return outline
-
-
-@router.post("/pages/{page_id}/fit-evidence", response_model=OutlinePublic)
-async def fit_outline_page_evidence(
-    page_id: uuid.UUID,
-    body: OutlinePageEvidenceFitRequest,
-    project: OwnedProject,
-    session: SessionDep,
-) -> ProjectOutline:
-    """按用户选择的图表类型，用来源材料重构一页大纲。"""
-    if project.generation_method in SKILL_METHODS:
-        raise HTTPException(422, "图片式 Skill 由自身设计流程规划页面，不使用原生图表重构")
-    outline = _outline_or_404(project)
-    _ensure_draft(outline)
-    _ensure_revision(outline, body.revision)
-
-    pages = [_page_from_dict(item) for item in outline.pages]
-    page_index = next((index for index, page in enumerate(pages) if page.id == page_id), None)
-    if page_index is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="大纲页面不存在")
-
-    source_sections: list[OutlineSourceSection] = []
-    sources: dict[str, str] = {}
-    for source_index, source in enumerate(project.sources, 1):
-        for section_index, section in enumerate(source.sections, 1):
-            ref = f"S{source_index}:{section_index}"
-            text = section.get("text", "")
-            sources[ref] = text
-            source_sections.append(
-                OutlineSourceSection(
-                    ref=ref,
-                    heading=section.get("heading"),
-                    level=section.get("level", 0),
-                    text=text,
-                    locator=section.get("locator", ""),
-                )
-            )
-
-    current = pages[page_index].model_copy(
-        update={
-            "evidence_kind": body.evidence_kind,
-            "visual_type": body.visual_type,
-            "planning_notes": [],
-        }
-    )
-    if is_travel(project):
-        research = await current_research(session, project)
-        extra = travel_sections(research)
-        source_sections.extend(extra)
-        sources.update({section.ref: section.text for section in extra})
-    try:
-        generator = create_outline_generator(generation_method=project.generation_method)
-        fitted = await generator.refit_page(current, body.evidence_kind, source_sections)
-    except LLMNotConfiguredError as error:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(error),
-        ) from error
-    except (InvalidOutlineOutputError, ValueError) as error:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="AI 无法按当前来源重构图表页面，请补充同指标、单位、时间和范围的数据",
-        ) from error
-
-    prepared = prepare_page_plan(
-        fitted.model_copy(
-            update={
-                "evidence_kind": body.evidence_kind,
-                "visual_type": body.visual_type,
-            }
-        ),
-        sources,
-    )
-    if prepared.evidence_kind != body.evidence_kind:
-        detail = "；".join(prepared.planning_notes) or (
-            "当前来源没有足够的可比数据，无法自动重构为图表"
-        )
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=detail,
-        )
-
-    pages[page_index] = prepared
-    await _validate_pages(project, pages, session)
-    await invalidate_outline_slides(session, project, pages)
-    outline.pages = [page.model_dump(mode="json") for page in pages]
     outline.revision += 1
     await session.commit()
     await session.refresh(outline)

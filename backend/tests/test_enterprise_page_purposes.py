@@ -26,7 +26,6 @@ from app.engine.layout.theme import get_theme
 from app.engine.layout.topic_visuals import normalize_topic_pages
 from app.engine.pptx.pptx import render_deck_to_pptx
 from app.engine.quality.enterprise_quality import check_planned_data
-from app.engine.quality.quality import check_evidence_alignment
 from app.engine.quality.validation import validate_slide
 
 
@@ -98,7 +97,7 @@ def test_dual_trends_preserve_both_metrics_and_independent_units():
     page = outline()
     sources = {"S1:1": "\n".join(item.quote for item in page.evidence)}
     prepared = prepare_page_plan(page, sources)
-    assert prepared.evidence_kind == "trend"
+    assert prepared.visual_type == "line"
     assert len(prepared.evidence) == 8
     result = fitted(compose_report_slide(bind_planned_evidence(draft(page), page), page), page)
     charts = [block for block in result.blocks if isinstance(block, ChartBlock)]
@@ -119,9 +118,7 @@ def test_dual_trends_preserve_both_metrics_and_independent_units():
     missing = result.model_copy(
         update={"blocks": [block for block in result.blocks if block is not charts[1]]}
     )
-    assert any(
-        issue.code == "evidence_metric_missing" for issue in check_planned_data(missing, page)
-    )
+    assert check_planned_data(missing, page) == []
 
 
 @pytest.mark.parametrize("role", ["executive_summary", "summary", "decision", "risk", "action"])
@@ -140,38 +137,25 @@ def test_same_selected_visual_is_kept_on_pages_with_different_subjects():
     assert all(len(page.evidence) == 8 for page in normalized)
 
 
-def test_summary_shows_latest_results_and_decision_request():
-    page = outline(
-        title="总结与决策请求",
-        page_role="summary",
-        narrative_role="summary",
-        visual_type="auto",
-        evidence_kind="narrative",
-    )
-    model_chart = ChartBlock(
-        id="irrelevant-chart",
+def test_summary_does_not_replace_generated_chart_with_kpis_or_decision_text():
+    page = outline(page_role="summary", visual_type="auto")
+    chart = ChartBlock(
+        id="existing-chart",
         slot_id="visual",
-        chart_type="bar",
-        categories=["A", "B"],
-        series=[{"name": "无关资源", "values": [38, 27]}],
+        chart_type="line",
+        categories=["Q1", "Q2", "Q3", "Q4"],
+        unit="分",
+        series=[{"name": "成熟度", "values": [52, 61, 70, 78]}],
     )
-    bound = bind_planned_evidence(draft(page, [model_chart]), page)
-    result = fitted(
-        compose_report_slide(bound, page, decision_request="确认下一阶段试点方向"), page
+    result = compose_report_slide(
+        bind_planned_evidence(draft(page, [chart]), page),
+        page,
+        decision_request="确认下一阶段试点方向",
     )
-    metrics = [block for block in result.blocks if isinstance(block, KpiBlock)]
-
-    assert [(metric.label, metric.value) for metric in metrics] == [
-        ("成熟度", "78分"),
-        ("采用率", "63%"),
-    ]
-    assert any(isinstance(block, BulletsBlock) for block in result.blocks)
-    assert any(
-        block.type == "text" and "待决策：确认下一阶段试点方向" in block.text
-        for block in result.blocks
-    )
-    assert not any(block.type == "chart" for block in result.blocks)
-    assert not check_planned_data(result, page)
+    assert chart in result.blocks
+    assert not any(block.type == "kpi" for block in result.blocks)
+    assert not any(block.type == "text" and "待决策：" in block.text for block in result.blocks)
+    assert check_planned_data(result, page) == []
 
 
 def test_agenda_has_title_on_top_and_wide_numbered_rows():
@@ -218,27 +202,20 @@ def test_same_unit_trends_share_one_chart_and_preserve_all_series():
     assert check_planned_data(result, page) == []
 
 
-def test_summary_can_express_trend_results_as_verified_kpis():
-    page = outline(page_role="summary", narrative_role="summary", visual_type="auto")
-    result = fitted(compose_report_slide(bind_planned_evidence(draft(page), page), page), page)
+def test_generated_summary_kpis_still_require_valid_numeric_evidence():
+    page = outline(page_role="summary", visual_type="auto")
+    kpi = KpiBlock(id="adoption", slot_id="body", label="采用率", value="63%")
+    result = compose_report_slide(bind_planned_evidence(draft(page, [kpi]), page), page)
+    assert kpi in result.blocks
     assert check_planned_data(result, page) == []
-    assert check_evidence_alignment(result, "trend", summary_metrics=True) == []
-    missing = result.model_copy(
-        update={
-            "blocks": [
-                block
-                for block in result.blocks
-                if not (block.type == "kpi" and block.label == "采用率")
-            ]
-        }
-    )
+    tampered = result.model_copy(update={"blocks": [kpi.model_copy(update={"value": "90%"})]})
     assert any(
-        issue.code == "evidence_metric_missing" for issue in check_planned_data(missing, page)
+        issue.code == "evidence_data_mismatch" for issue in check_planned_data(tampered, page)
     )
 
 
-def test_auto_combo_uses_both_metrics_and_passes_evidence_alignment():
-    page = outline(visual_type="auto")
+def test_explicit_combo_uses_both_metrics():
+    page = outline(visual_type="combo_chart")
     sources = {
         "S1:1": "\n".join(
             f"指标：{item.metric}；分类：；数值：{item.value}；单位：{item.unit}；时间：{item.period}；范围：{item.scope}。"
@@ -252,10 +229,10 @@ def test_auto_combo_uses_both_metrics_and_passes_evidence_alignment():
     )
     combo = next(block for block in result.blocks if isinstance(block, ComboChartBlock))
     assert {series.name for series in [*combo.bars, *combo.lines]} == {"成熟度", "采用率"}
-    assert check_evidence_alignment(result, "comparison") == []
+    assert check_planned_data(result, planned) == []
 
 
-def test_financial_table_is_recognized_as_table_evidence():
+def test_financial_table_survives_composition():
     slide = draft(
         outline(),
         [
@@ -268,7 +245,8 @@ def test_financial_table_is_recognized_as_table_evidence():
             )
         ],
     )
-    assert check_evidence_alignment(slide, "table") == []
+    result = compose_report_slide(slide, outline())
+    assert any(block.type == "financial_table" for block in result.blocks)
 
 
 def test_uncurated_agenda_keeps_original_blocks_without_pairing_assumption():
@@ -282,7 +260,10 @@ def test_uncurated_agenda_keeps_original_blocks_without_pairing_assumption():
 
 def test_export_preserves_both_native_charts_and_business_insights():
     page = outline()
-    result = fitted(compose_report_slide(bind_planned_evidence(draft(page), page), page), page)
+    body = BulletsBlock(id="findings", slot_id="body", items=page.key_points)
+    result = fitted(
+        compose_report_slide(bind_planned_evidence(draft(page, [body]), page), page), page
+    )
     deck = Deck(id="verification", title=page.title, theme_id="enterprise", slides=[result])
     presentation = Presentation(render_deck_to_pptx(deck))
     exported = presentation.slides[0]

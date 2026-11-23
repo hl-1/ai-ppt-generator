@@ -116,8 +116,6 @@ async def _generate_one(
         layout_mode=context.layout_mode,
         content_density=context.content_density,
         page_role=page_role,
-        narrative_role=getattr(page.page, "narrative_role", None) or "supporting",
-        evidence_kind=getattr(page.page, "evidence_kind", None) or "narrative",
         visual_type=getattr(page.page, "visual_type", None) or "auto",
         topic_mode=context.topic_mode,
         topic_request=context.topic_request,
@@ -266,8 +264,6 @@ class DeckContext:
                 "objective": target.page.objective,
                 "key_message": target.page.key_message,
                 "key_points": target.page.key_points,
-                "narrative_role": target.page.narrative_role,
-                "evidence_kind": target.page.evidence_kind,
                 "visual_type": target.page.visual_type,
             }
             for target in sorted(self.pages.values(), key=lambda item: item.position)

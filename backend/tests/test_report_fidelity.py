@@ -40,10 +40,11 @@ def plan(**changes):
     )
 
 
-def test_optional_picture_cannot_erase_qualitative_table_plan():
+def test_explicit_picture_intent_is_not_overridden_by_legacy_category():
     result = plan_page_image(plan(visual_type="illustration", visual="桌面与绿植"))
-    assert result.evidence_kind == "table"
-    assert result.visual_type == "auto" and result.image_plan is None
+    assert result.layout_id == "table"
+    assert result.visual_type == "illustration"
+    assert result.image_plan.subject == "桌面与绿植"
 
 
 def test_budget_table_and_complete_cards_survive_curation_with_picture():

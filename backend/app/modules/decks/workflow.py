@@ -25,7 +25,6 @@ from app.engine.layout.theme import resolve_theme
 from app.engine.layout.visual_layout import bind_source_diagram, prepare_visual_layout
 from app.engine.quality.enterprise_quality import check_page_readability, check_planned_data
 from app.engine.quality.quality import (
-    check_evidence_alignment,
     check_slide_richness,
     is_repair_worthy,
 )
@@ -203,21 +202,20 @@ def build_slide_workflow(generator: SlideGenerator):
         payload = state["input"]
         slide = enforce_text_flow_policy(
             slide,
-            requested=payload.evidence_kind == "flow" or payload.visual_type == "flow",
+            requested=payload.visual_type == "flow",
             context=[section.text for section in payload.sections]
             or [payload.page_title, payload.objective, *payload.key_points],
         )
         if (
             slide.layout_mode == "flex"
             or any(b.type == "diagram" for b in slide.blocks)
-            or payload.evidence_kind == "flow"
             or payload.visual_type == "flow"
         ):
             slide = await asyncio.to_thread(
                 bind_source_diagram,
                 slide,
                 payload.sections,
-                requested=payload.evidence_kind == "flow" or payload.visual_type == "flow",
+                requested=payload.visual_type == "flow",
             )
         if slide.layout_mode == "fixed":
             slide = slide.model_copy(
@@ -238,7 +236,6 @@ def build_slide_workflow(generator: SlideGenerator):
             or payload.key_message
             or payload.blueprint.core_message
             or payload.evidence
-            or payload.evidence_kind in {"flow", "timeline"}
             or payload.visual_type in {"flow", "timeline"}
         )
         plan = OutlinePageDraft(
@@ -247,8 +244,6 @@ def build_slide_workflow(generator: SlideGenerator):
             key_points=payload.key_points,
             layout_id=payload.layout_id,
             page_role=payload.page_role,
-            narrative_role=payload.narrative_role,
-            evidence_kind=payload.evidence_kind,
             visual_type=payload.visual_type,
             key_message=payload.key_message,
             evidence=payload.evidence,
@@ -359,17 +354,6 @@ def build_slide_workflow(generator: SlideGenerator):
         if enterprise:
             issues.extend(check_planned_data(slide, plan))
         issues.extend(check_page_readability(slide))
-        issues.extend(
-            check_evidence_alignment(
-                slide,
-                payload.evidence_kind,
-                summary_metrics=payload.visual_type == "auto"
-                and (
-                    payload.page_role == "summary"
-                    or payload.narrative_role in {"executive_summary", "summary", "decision"}
-                ),
-            )
-        )
         issues.extend(
             check_slide_richness(
                 slide,

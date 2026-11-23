@@ -70,7 +70,9 @@ def test_flex_user_prompt_includes_multi_block_guidance() -> None:
     assert "内容块数量目标" in prompt
     system = gen._flex_system_prompt(payload)
     assert "宁可少写" not in system
-    assert "按证据形态组织标题与主体" in system
+    assert "根据本页内容和关系组织标题与主体" in system
+    assert "narrative_role" not in prompt
+    assert "evidence_kind" not in prompt
 
 
 def test_visual_hint_becomes_a_hard_constraint() -> None:

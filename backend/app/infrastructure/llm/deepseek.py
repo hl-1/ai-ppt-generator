@@ -11,16 +11,14 @@ from app.engine.content.content_density import PAGE_ROLES, outline_density_hint
 from app.engine.content.outline import (
     DeckBlueprint,
     EvidenceItem,
-    EvidenceKind,
     ImagePlan,
-    NarrativeRole,
     OutlineDraft,
     OutlinePageDraft,
     VisualType,
 )
 from app.engine.layout.deck_images import image_budget
 from app.engine.layout.layout import load_layouts
-from app.infrastructure.llm.base import OutlineGenerationInput, OutlineSourceSection
+from app.infrastructure.llm.base import OutlineGenerationInput
 from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.llm.errors import (
     InvalidModelOutputError,
@@ -70,18 +68,6 @@ _VISUAL_RULE = (
     "旅游封面及景点介绍页应规划照片；行程使用时间线，预算使用表格。"
     "数据页优先图表，目录通常不配图；不能用生成图片冒充真实景点或产品。\n"
 )
-_NARRATIVE_ROLES = frozenset(get_args(NarrativeRole))
-_EVIDENCE_ROLE_FALLBACKS = {
-    "trend": "performance",
-    "comparison": "performance",
-    "composition": "performance",
-    "kpi": "performance",
-    "chart": "performance",
-    "waterfall": "performance",
-    "flow": "action",
-    "timeline": "action",
-    "actions": "action",
-}
 _PAGE_ROLE_ALIASES = {
     "title": "cover",
     "title_slide": "cover",
@@ -125,8 +111,6 @@ class _ModelDeckBlueprint(DeckBlueprint):
 
 
 class _ModelOutlinePageDraft(OutlinePageDraft):
-    # 模型偶尔会把 evidence_kind 的合法值误填到 narrative_role。
-    narrative_role: NarrativeRole | EvidenceKind = "supporting"
     layout_id: str = ""
     evidence: list[_ModelEvidenceItem] = Field(default_factory=list, max_length=12)
 
@@ -152,16 +136,6 @@ class _ModelOutlinePageDraft(OutlinePageDraft):
             PAGE_ROLES,
             default="content",
             aliases=_PAGE_ROLE_ALIASES,
-        )
-        value["narrative_role"] = normalize_choice(
-            value.get("narrative_role", "supporting"),
-            (*get_args(NarrativeRole), *get_args(EvidenceKind)),
-            default="supporting",
-        )
-        value["evidence_kind"] = normalize_choice(
-            value.get("evidence_kind", "narrative"),
-            get_args(EvidenceKind),
-            default="narrative",
         )
         value["visual_type"] = normalize_choice(
             value.get("visual_type", "auto"),
@@ -223,7 +197,6 @@ class DeepSeekOutlineGenerator:
             correction = (
                 "上一轮输出未通过服务端结构校验。请重新生成完整 JSON，不要解释；"
                 f"{payload.page_count_rule}逐页检查所有字段均符合给定结构，"
-                "并确保 narrative_role 使用叙事职责、evidence_kind 使用证据形态。\n"
                 f"具体问题：{model_output_feedback(last_error) if last_error else ''}\n"
                 if attempt
                 else ""
@@ -274,9 +247,7 @@ class DeepSeekOutlineGenerator:
             page_number = insert_at + 1
             page_system = (
                 "你是 PPT 大纲规划助手。只输出一个页面 JSON 对象，不要 Markdown 或额外说明。"
-                "字段必须符合给定结构。narrative_role 表示叙事职责，只能使用 cover、"
-                "executive_summary、performance、driver、risk、action、decision、supporting、"
-                "summary；evidence_kind 表示证据形态，两者不能混用。"
+                "字段必须符合给定结构。"
                 "引用只能来自给定来源，不得编造数字、日期或来源事实。"
             )
             if payload.topic_mode:
@@ -342,117 +313,21 @@ class DeepSeekOutlineGenerator:
             pages.insert(insert_at, normalized_page)
         return OutlineDraft(pages=pages, blueprint=draft.blueprint)
 
-    async def refit_page(
-        self,
-        page: OutlinePageDraft,
-        desired_evidence_kind: str,
-        sections: list[OutlineSourceSection],
-    ) -> OutlinePageDraft:
-        """根据真实来源重写当前页，目标是产出可校验的图表证据。"""
-        if desired_evidence_kind not in {"trend", "chart"}:
-            raise ValueError("仅支持将页面重构为趋势图或图表")
-
-        try:
-            result = await self._chat.complete(
-                _ModelOutlinePageDraft,
-                system=self._refit_system_prompt(desired_evidence_kind),
-                user=self._refit_user_prompt(page, desired_evidence_kind, sections),
-                purpose="按图表重构页面",
-            )
-        except (InvalidModelOutputError, ValidationError) as error:
-            raise InvalidOutlineOutputError("模型返回的图表页面 JSON 不符合约定结构") from error
-
-        result = self._normalize_model_draft(_ModelOutlineDraft(pages=[result])).pages[0]
-
-        # 页面职责仍由用户当前页面决定，模型只负责重写内容与证据表达。
-        layout_id = "chart" if "chart" in self._layout_ids else page.layout_id
-        return result.model_copy(
-            update={
-                "page_role": page.page_role,
-                "narrative_role": page.narrative_role,
-                "evidence_kind": desired_evidence_kind,
-                "layout_id": layout_id,
-                "visual": None,
-            }
-        )
-
-    def _refit_system_prompt(self, desired_evidence_kind: str) -> str:
-        chart_name = "趋势图" if desired_evidence_kind == "trend" else "图表"
-        return (
-            "你是企业汇报 PPT 的数据重构助手。必须只输出一个 JSON 对象，不要 Markdown。\n"
-            f"你的任务是把当前页面改写成可验证的{chart_name}页面。\n"
-            "只能使用给定来源中的原句和数字，严禁补造数字、日期、单位、范围、负责人或结论。\n"
-            "必须从来源中挑选同一指标、同一单位、同一统计范围、至少两个不同时间点的数据，"
-            "逐字引用包含这些字段的完整原句。\n"
-            "如果来源中不存在这样的数据，不要凑造证据；仍按 JSON 返回，但 evidence 留空，"
-            "由服务端告知用户无法自动重构。\n"
-            "title 应改成直接描述数据结论的标题，objective、key_message 和 key_points "
-            "都围绕同一组数据，不要继续保留与图表无关的泛泛观点。\n"
-            "evidence 中每项必须包含 source_ref、quote、metric、value、unit、period、scope，"
-            "字段值必须能在 quote 中找到；source_refs 只能使用给定的来源编号。\n"
-            f'JSON 结构：{{"title":"...","objective":"...","key_points":["...","..."],'
-            f'"source_refs":["S1:1"],"layout_id":"chart","page_role":"content",'
-            f'"narrative_role":"supporting","evidence_kind":"{desired_evidence_kind}",'
-            '"key_message":"...","evidence":[...],"planning_notes":[],"visual":null}'
-        )
-
-    def _refit_user_prompt(
-        self,
-        page: OutlinePageDraft,
-        desired_evidence_kind: str,
-        sections: list[OutlineSourceSection],
-    ) -> str:
-        body = {
-            "desired_evidence_kind": desired_evidence_kind,
-            # OutlinePage.id 是 UUID；提示词最终要交给 json.dumps，必须先转成
-            # JSON 原生类型，否则真实接口会在请求模型前直接抛 TypeError，返回 500。
-            "current_page": page.model_dump(mode="json"),
-            "source_sections": [
-                {
-                    "ref": section.ref,
-                    "heading": section.heading,
-                    "text": section.text,
-                    "locator": section.locator,
-                    "diagrams": [d.model_dump() for d in section.diagrams],
-                    "tables": [t.model_dump() for t in section.tables],
-                }
-                for section in sections
-            ],
-        }
-        return "请重构以下页面。先寻找可比数据，再围绕找到的数据改写整页：\n" + json.dumps(
-            body, ensure_ascii=False
-        )
-
     def _system_prompt(self, payload: OutlineGenerationInput | None = None) -> str:
         layout_list = ", ".join(sorted(self._layout_ids))
         roles = ", ".join(PAGE_ROLES)
-        evidence_options = [
-            "narrative",
-            "comparison",
-            "composition",
-            "timeline",
-            "flow",
-            "actions",
-            "waterfall",
-        ]
-        if "kpi" in self._layout_ids:
-            evidence_options.append("kpi")
-        if "chart" in self._layout_ids:
-            evidence_options.extend(["trend", "chart"])
-        if "table" in self._layout_ids:
-            evidence_options.append("table")
         preferred = [layout for layout in _PREFERRED_MULTI_SLOT if layout in self._layout_ids]
         multi_slot_rule = (
-            f"7. 固定布局时优先为内容页选择多槽布局（如 {'、'.join(preferred)}），"
+            f"14. 固定布局时优先为内容页选择多槽布局（如 {'、'.join(preferred)}），"
             "避免整份都用单栏 bullets。"
             if preferred
-            else "7. 内容页避免整份都用单栏 bullets。"
+            else "14. 内容页避免整份都用单栏 bullets。"
         )
         example = {
             "blueprint": {
                 "page_count_reason": "自动规划时说明推荐页数和内容拆分依据；固定页数可留空",
                 "core_message": "整套材料支持的核心判断，证据不足时保留条件",
-                "narrative": ["执行摘要", "表现与原因", "风险与行动"],
+                "narrative": ["根据材料和目标组织的内容主线"],
                 "decision_request": "仅填写材料支持或用户明确给定的决策诉求",
             },
             "pages": [
@@ -463,8 +338,6 @@ class DeepSeekOutlineGenerator:
                     "source_refs": ["S1:1"],
                     "layout_id": "cover",
                     "page_role": "cover",
-                    "narrative_role": "cover",
-                    "evidence_kind": "narrative",
                     "visual_type": "auto",
                     "key_message": "本页唯一需要观众记住的判断",
                     "evidence": [],
@@ -503,7 +376,7 @@ class DeepSeekOutlineGenerator:
             '"decision_request":"..."},"pages":[{"title":"...","objective":"...",'
             '"key_message":"...","evidence":[],"key_points":["..."],'
             '"source_refs":["S1:1"],"layout_id":"cover","page_role":"cover",'
-            '"narrative_role":"cover","evidence_kind":"narrative","visual_type":"auto",'
+            '"visual_type":"auto",'
             '"visual":null,"image_plan":null}]}\n'
             f"示例：{json.dumps(example, ensure_ascii=False)}\n"
             "硬性约束：\n"
@@ -518,21 +391,8 @@ class DeepSeekOutlineGenerator:
             f"4. layout_id 只能从以下合法值中选择：{layout_list}。\n"
             f"5. page_role 必须是以下之一：{roles}。"
             "首屏多为 cover，中间多为 content，可选 toc/section，收尾可用 summary。\n"
-            "6. narrative_role 表示叙事职责，可选 cover、executive_summary、performance、"
-            "driver、risk、action、decision、supporting、summary；"
-            "它回答本页为什么存在。evidence_kind 表示证据形态，回答本页用什么材料支撑。"
-            "严禁把 trend、comparison、composition、flow、timeline 等"
-            "evidence_kind 值填入 narrative_role；"
-            "指标趋势、分类比较和构成分析页的 narrative_role 使用 performance，"
-            "路径/阶段/行动页使用 action。"
-            f"evidence_kind 表示证据形态，本次可选：{', '.join(evidence_options)}。\n"
-            f"7. visual_type 表示具体视觉形式，可选 {visual_options}。{visual_guidance}\n"
-            "8. 先规划 blueprint，再安排页面。经营复盘用摘要、表现、原因、风险、行动；"
-            "项目汇报突出进度、阻碍、里程碑；提案突出问题、选项、取舍、资源和决策；"
-            "战略汇报突出判断、机会、取舍和路径。旅游规划按出行条件、路线总览、逐日行程、"
-            "天气、景点与预约、住宿交通、预算和待办组织；"
-            "具体天气、价格与开放时间须有来源支持，缺失时注明待查询或待核实。"
-            "一般主题按受众组织，不强凑企业业绩。\n"
+            f"6. visual_type 表示具体视觉形式，可选 {visual_options}。{visual_guidance}\n"
+            "8. 根据材料、受众与目标自由组织 blueprint 和逐页内容，不套用固定叙事顺序。\n"
             "9. 内容页 key_message 只表达一个核心判断。分析页 title 优先体现有证据的结论；"
             "封面、目录、章节和定义页保留主题标题。摘要可先于证据，但每个判断须有后续支撑。\n"
             "10. evidence 从来源逐字摘录，每项包含 source_ref、quote；数据项另填 metric、"
@@ -556,10 +416,7 @@ class DeepSeekOutlineGenerator:
             "真实的密集数据对照可以保留表格，不为追求变化删减事实或虚构图表。"
             "不要用装饰图片代替本页承诺的规则或证据。"
             "总结回应核心问题，并在材料支持时列出下一步或待决策事项。\n"
-            "13. 摘要页覆盖核心判断与关键结果，决策页覆盖建议、依据、取舍和决策请求；"
-            "这两类页面的 visual_type 通常为 auto，避免重复使用前文图表。"
-            "目录只列章节名和一句短说明。趋势结论涉及两个指标时，evidence 同时保留两组完整数据；"
-            "同单位可多系列折线，不同单位可用 combo_chart 或分图展示。\n"
+            "13. 多指标分析保留相关数据的单位和期间，不同单位分别成图或使用组合图。\n"
             f"{multi_slot_rule}\n"
             f"{_VISUAL_RULE}"
             + (TOPIC_SCOPE_RULES if payload is not None and payload.topic_mode else "")
@@ -568,22 +425,10 @@ class DeepSeekOutlineGenerator:
     def _normalize_model_draft(self, draft: _ModelOutlineDraft) -> OutlineDraft:
         pages: list[OutlinePageDraft] = []
         for index, page in enumerate(draft.pages, start=1):
-            narrative_role = page.narrative_role
-            if narrative_role not in _NARRATIVE_ROLES:
-                if page.page_role == "cover":
-                    narrative_role = "cover"
-                elif page.page_role == "summary":
-                    narrative_role = "summary"
-                else:
-                    narrative_role = _EVIDENCE_ROLE_FALLBACKS.get(
-                        page.evidence_kind,
-                        "supporting",
-                    )
             layout_id, fallback = normalize_layout_id(
                 page.layout_id,
                 available=self._layout_ids,
                 page_role=page.page_role,
-                evidence_kind=page.evidence_kind,
             )
             if fallback:
                 logger.warning(
@@ -593,9 +438,7 @@ class DeepSeekOutlineGenerator:
                     layout_id,
                 )
             pages.append(
-                OutlinePageDraft.model_validate(
-                    page.model_dump() | {"narrative_role": narrative_role, "layout_id": layout_id}
-                )
+                OutlinePageDraft.model_validate(page.model_dump() | {"layout_id": layout_id})
             )
         return OutlineDraft(pages=pages, blueprint=draft.blueprint.model_dump())
 

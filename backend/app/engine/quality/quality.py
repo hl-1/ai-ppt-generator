@@ -11,16 +11,8 @@ from collections.abc import Mapping
 
 from app.engine.content.content import (
     Block,
-    BulletsBlock,
-    CardsBlock,
-    ChartBlock,
-    ComboChartBlock,
     Deck,
-    DiagramBlock,
-    FinancialTableBlock,
-    KpiBlock,
     Slide,
-    TableBlock,
 )
 from app.engine.content.content_density import (
     contains_empty_phrase,
@@ -266,71 +258,6 @@ def check_empty_phrases(slide: Slide) -> list[StructureIssue]:
     ]
 
 
-def check_evidence_alignment(
-    slide: Slide, evidence_kind: str | None, *, summary_metrics: bool = False
-) -> list[StructureIssue]:
-    """检查大纲承诺的证据形态是否真的落到了页面。
-
-    这是企业汇报里很容易被忽略的一层：页面标题说“趋势”，正文却只剩一段
-    文字；页面说“行动计划”，却没有负责人/期限可承载的表格或卡片。这里只做
-    结构提示，不判断数据本身是否正确。
-    """
-    kind = evidence_kind or "narrative"
-    blocks = slide.blocks
-    chart_present = any(isinstance(block, (ChartBlock, ComboChartBlock)) for block in blocks)
-    if summary_metrics and kind in {"trend", "chart"}:
-        chart_present = chart_present or any(isinstance(block, KpiBlock) for block in blocks)
-    checks: dict[str, tuple[bool, str]] = {
-        "kpi": (any(isinstance(block, KpiBlock) for block in blocks), "应包含 KPI 指标块"),
-        "trend": (chart_present, "应包含趋势图表块"),
-        "chart": (chart_present, "应包含图表块"),
-        "composition": (
-            any(
-                isinstance(block, ChartBlock) and block.chart_type in {"pie", "bar", "column"}
-                for block in blocks
-            ),
-            "应包含构成或分类比较图表",
-        ),
-        "comparison": (chart_present, "应包含对比图表"),
-        "flow": (
-            any(
-                isinstance(block, DiagramBlock)
-                and block.diagram_type == "flow"
-                or isinstance(block, BulletsBlock)
-                for block in blocks
-            ),
-            "应包含复杂流程图或线性内容对应的编号步骤",
-        ),
-        "timeline": (
-            any(
-                isinstance(block, DiagramBlock) and block.diagram_type == "timeline"
-                for block in blocks
-            ),
-            "应包含阶段时间轴",
-        ),
-        "table": (
-            any(isinstance(block, (TableBlock, FinancialTableBlock)) for block in blocks),
-            "应包含结构化表格",
-        ),
-        "actions": (
-            any(isinstance(block, (TableBlock, CardsBlock)) for block in blocks),
-            "应包含行动表格或行动卡片",
-        ),
-    }
-    passed, expected = checks.get(kind, (True, ""))
-    if passed:
-        return []
-    return [
-        StructureIssue(
-            severity="warning",
-            slide_id=slide.id,
-            slot_id=None,
-            message=f"大纲标记为 {kind}，但页面{expected}；请确认表达方式与证据形态一致",
-            code="evidence_alignment",
-        )
-    ]
-
-
 def check_thin_content(
     slide: Slide,
     *,
@@ -496,13 +423,11 @@ def check_deck_content_quality(
     slide_sources: Mapping[str, str] | None = None,
     content_density: str | None = None,
     slide_roles: Mapping[str, str] | None = None,
-    slide_evidence: Mapping[str, str] | None = None,
 ) -> list[StructureIssue]:
     """生成后内容质量检查（重复 + 无来源 + 过瘦/空话）。"""
     issues = check_duplicate_pages(deck, slide_titles=slide_titles)
     sources = slide_sources or {}
     roles = slide_roles or {}
-    evidence = slide_evidence or {}
     for slide in deck.slides:
         issues.extend(check_unsourced_numbers(slide, sources.get(slide.id, "")))
         issues.extend(
@@ -512,7 +437,6 @@ def check_deck_content_quality(
                 page_role=roles.get(slide.id),
             )
         )
-        issues.extend(check_evidence_alignment(slide, evidence.get(slide.id)))
     return issues
 
 

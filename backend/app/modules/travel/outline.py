@@ -233,11 +233,6 @@ def build_travel_outline(payload: OutlineGenerationInput) -> OutlineDraft:
                 if spec.kind in {"weather", "cost_details", "budget"}
                 else "travel-text",
                 page_role=role,
-                narrative_role="cover"
-                if role == "cover"
-                else "summary"
-                if role == "summary"
-                else "supporting",
                 visual=visual,
                 visual_type="photo" if visual else "auto",
                 image_plan=ImagePlan(

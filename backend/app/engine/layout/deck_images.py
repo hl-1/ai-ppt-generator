@@ -28,17 +28,6 @@ _DENSE_TOPICS = (
     "验收",
     "agent",
 )
-_STRUCTURED_KINDS = {
-    "trend",
-    "chart",
-    "comparison",
-    "composition",
-    "flow",
-    "timeline",
-    "kpi",
-    "waterfall",
-    "actions",
-}
 
 
 def image_budget(page_count: int, *, scenario: str = "general", title: str = "") -> tuple[int, int]:
@@ -56,11 +45,9 @@ def _candidate_score(page: OutlinePageDraft) -> int | None:
         return None
     if page.visual_type not in {"auto", "photo", "illustration"}:
         return None
-    if page.evidence_kind in _STRUCTURED_KINDS:
+    if page.layout_id in {"table", "kpi"}:
         return None
     if any(item.value for item in page.evidence):
-        return None
-    if page.evidence_kind == "table":
         return None
     text = " ".join([page.title, page.objective]).lower()
     if any(word in text for word in _DENSE_TOPICS):
@@ -69,7 +56,7 @@ def _candidate_score(page: OutlinePageDraft) -> int | None:
         return 100
     if any(word in text for word in _IMAGE_TOPICS):
         return 80
-    if page.narrative_role in {"executive_summary", "summary", "decision"}:
+    if page.page_role == "summary":
         return 10
     return 40
 

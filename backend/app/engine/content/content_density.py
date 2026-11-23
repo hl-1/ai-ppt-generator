@@ -128,15 +128,11 @@ def effective_block_targets(density: str | None, role: str | None) -> tuple[int,
     return (profile.min_blocks, profile.max_blocks)
 
 
-def density_prompt_block(
-    density: str | None, role: str | None, evidence_kind: str = "narrative"
-) -> str:
+def density_prompt_block(density: str | None, role: str | None) -> str:
     """写入单页 user/system 的密度与角色约束段落。"""
     profile = get_profile(density)
     page_role = normalize_page_role(role)
     min_blocks, max_blocks = effective_block_targets(density, role)
-    if evidence_kind != "narrative":
-        min_blocks = 2
     b_lo, b_hi = profile.target_bullets
     lines = [
         f"文字量档位：{profile.label}（{profile.id}）。{profile.prompt_hint}",

@@ -27,13 +27,6 @@ _TEMPLATE_POOLS = {
     "agenda": (
         LayoutTemplate("agenda_list", "目录标题在顶部，下方编号清单，每项只保留短标题和一句说明"),
     ),
-    "executive": (LayoutTemplate("executive_results", "先给核心判断，再呈现关键结果和业务影响"),),
-    "decision": (
-        LayoutTemplate("decision_close", "呈现建议、依据和明确的待决策事项，不使用无关图表"),
-    ),
-    "summary": (
-        LayoutTemplate("summary_results", "收束已证明的结论，并列结果与下一步，底部给出决策诉求"),
-    ),
     "opening": (
         LayoutTemplate("opening_stack", "封面、目录或章节页以标题为主，辅助信息纵向排列"),
         LayoutTemplate("opening_split_left", "封面、目录或章节页以标题为主，辅助信息靠左排列"),
@@ -65,16 +58,6 @@ _TEMPLATE_POOLS = {
         LayoutTemplate("metrics_pairs", "标题在上，指标卡片每行并列两个"),
         LayoutTemplate("metrics_stack", "标题在上，指标逐行排列并保留简短解读"),
     ),
-}
-
-_VISUAL_EVIDENCE_KINDS = {
-    "trend",
-    "comparison",
-    "composition",
-    "flow",
-    "timeline",
-    "chart",
-    "waterfall",
 }
 
 
@@ -179,18 +162,16 @@ def _fixed_layout_candidates(page: OutlinePageDraft) -> list[str]:
         return ["toc"]
     if page.page_role == "section":
         return ["section"]
-    if page.evidence_kind == "kpi":
+    if page.layout_id == "kpi":
         return ["kpi"]
     if page.visual_type in {"line", "column", "bar", "pie"}:
         return ["chart"]
-    if page.visual_type == "financial_table" or page.evidence_kind == "table":
+    if page.visual_type == "financial_table" or page.layout_id == "table":
         return ["table"]
     if page.visual:
         return ["image-left", "image-right"]
-    if page.page_role == "summary" or page.narrative_role in {"executive_summary", "summary"}:
+    if page.page_role == "summary":
         return ["summary", "two-column", "bullets"]
-    if page.narrative_role in {"driver", "risk", "action", "decision"}:
-        return ["two-column", "bullets", "summary", "table"]
     return ["bullets", "two-column", "summary", "table"]
 
 
@@ -199,26 +180,12 @@ def _template_group(page: OutlinePageDraft, *, topic_mode: bool = False) -> str:
         return "visual"
     if page.page_role == "toc":
         return "agenda"
-    if page.visual_type == "auto" and not page.visual:
-        if page.narrative_role == "decision":
-            return "decision"
-        if page.page_role == "summary" or page.narrative_role == "summary":
-            return "summary"
-        if page.narrative_role == "executive_summary":
-            return "executive"
-    if topic_mode and page.page_role in {"cover", "toc", "section"}:
+    if page.page_role in {"cover", "toc", "section"}:
         return "opening"
-    if (
-        page.page_role in {"cover", "toc", "section"}
-        and not page.visual
-        and page.visual_type == "auto"
-        and page.evidence_kind not in (_VISUAL_EVIDENCE_KINDS | {"kpi"})
-    ):
-        return "opening"
-    if page.evidence_kind == "kpi":
-        return "metrics"
-    if page.visual or page.visual_type != "auto" or page.evidence_kind in _VISUAL_EVIDENCE_KINDS:
+    if page.visual or page.visual_type != "auto":
         return "visual"
+    if page.layout_id == "kpi":
+        return "metrics"
     return "narrative"
 
 
@@ -240,30 +207,8 @@ _CONTENT_SKELETONS = (
     "分组解读：标题在上，按内容关系分成两组文字，突出主判断与适用边界",
 )
 
-# 这些骨架来自企业业绩/战略演示中反复出现的稳定模式；内容决定优先级，页码只做兜底轮换。
-_EVIDENCE_SKELETONS = {
-    "kpi": "指标解读：标题在上，并排呈现已有证据支持的指标，下方给出简短解读，不凑数量",
-    "trend": "趋势分析：标题在上，全宽放折线图，下方只保留最多 2 条趋势结论",
-    "composition": "构成分析：标题在上，全宽放饼图，下方最多 3 张结构说明卡片",
-    "comparison": "对比分析：标题在上，全宽放柱状图或条形图，下方给出最高、最低和差距解读",
-    "flow": (
-        "流程表达：连线对应材料中的真实先后、分支、判断或汇聚；"
-        "明确要求的单路径流程保留连线，不编造分支"
-    ),
-    "timeline": "阶段路线：标题在上，用并列阶段卡片网格保留时间和交付结果，不画时间轴或箭头",
-    "actions": "行动计划：标题在上，只选行动表格或行动卡片一种表达，不能同时生成两套",
-    "table": (
-        "结构化对照：保留需要按相同字段查对的完整表格及口径边界，"
-        "容量不足时拆页，不删行或把关键约束移出画布"
-    ),
-    "chart": "图表解读：图表占据完整宽度，下方只保留少量关键发现，不叠加表格或多张卡片",
-}
-
 # 配图页固定走图文并列：配图必须占住一整栏，才不会被挤成窄条。
 _VISUAL_SKELETON = "图文并列：最外层 row 切两栏，一栏放 image，另一栏放标题与要点"
-_SUMMARY_SKELETON = "执行摘要：标题直接表达结论，下面用 3 个关键结果卡片，底部给出下一步或决策请求"
-_DECISION_SKELETON = "决策页：标题直接写需要拍板的结论，下面并列呈现选项、依据、风险和建议动作"
-
 # callout 每几页放行一次。它是强调，出现在每一页就不再是强调。
 CALLOUT_EVERY = 3
 
@@ -273,8 +218,6 @@ def skeleton_hint(
     *,
     page_role: str,
     has_visual: bool,
-    evidence_kind: str = "narrative",
-    narrative_role: str = "supporting",
 ) -> str | None:
     """本页该用的版式骨架。
 
@@ -282,12 +225,6 @@ def skeleton_hint(
     """
     if page_role in {"cover", "toc", "section"}:
         return None
-    if narrative_role == "decision":
-        return _DECISION_SKELETON
-    if narrative_role == "executive_summary" or narrative_role == "summary":
-        return _SUMMARY_SKELETON
-    if evidence_kind in _EVIDENCE_SKELETONS:
-        return _EVIDENCE_SKELETONS[evidence_kind]
     if page_role != "content":
         return None
     if has_visual:

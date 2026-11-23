@@ -11,7 +11,6 @@ from app.engine.content.slide_pages import clone_slide_content
 from app.engine.layout.generated_layout import fit_generated_slide, title_block
 from app.engine.layout.theme import resolve_project_theme
 from app.engine.layout.visual_layout import prepare_visual_layout
-from app.engine.quality.quality import check_evidence_alignment
 from app.engine.quality.validation import validate_slide
 from app.modules.decks.models import Slide
 from app.modules.decks.service import outline_pages, to_content_slide
@@ -48,15 +47,10 @@ def _chunk_key_points(chunk) -> list[str]:
 
 def _chunk_plan(page, chunk):
     """A continuation promises the evidence it actually carries, not its siblings'."""
-    kind = page.evidence_kind
-    if check_evidence_alignment(chunk, kind):
-        kind = "narrative"
     return page.model_copy(
         update={
             "key_points": _chunk_key_points(chunk),
             "key_message": "",
-            "evidence_kind": kind,
-            "visual_type": page.visual_type if kind == page.evidence_kind else "auto",
             "image_plan": page.image_plan if any(b.type == "image" for b in chunk.blocks) else None,
             "visual": page.visual if any(b.type == "image" for b in chunk.blocks) else None,
         }
