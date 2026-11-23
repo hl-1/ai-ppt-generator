@@ -52,10 +52,12 @@ export function WorkspaceLayout({
   chat,
   children,
   initialPane = 'chat',
+  chatLabel = '对话',
 }: {
   chat: ReactNode
   children: ReactNode
   initialPane?: 'chat' | 'preview'
+  chatLabel?: string
 }) {
   const [pane, setPane] = useState(initialPane)
   const [previewOpen, setPreviewOpen] = useState(() => {
@@ -206,7 +208,7 @@ export function WorkspaceLayout({
           <SidebarToggle />
           <button type="button" aria-pressed={pane === 'chat'} onClick={() => setPane('chat')}>
             <PanelLeftOpen className="size-3.5" />
-            对话
+            {chatLabel}
           </button>
           <button
             type="button"
@@ -217,18 +219,18 @@ export function WorkspaceLayout({
             预览
           </button>
         </div>
-        <section ref={chatRef} className="workspace-chat" aria-label="创作对话">
+        <section ref={chatRef} className="workspace-chat" aria-label={`创作${chatLabel}`}>
           {chat}
         </section>
         <div
           className="workspace-resizer"
           role="separator"
-          aria-label="调整对话与预览区域宽度"
+          aria-label={`调整${chatLabel}与预览区域宽度`}
           aria-orientation="vertical"
           aria-valuemin={Math.round(bounds.min)}
           aria-valuemax={Math.round(bounds.max)}
           aria-valuenow={Math.round(chatWidth)}
-          aria-valuetext={`对话区域宽度 ${Math.round(chatWidth)} 像素`}
+          aria-valuetext={`${chatLabel}区域宽度 ${Math.round(chatWidth)} 像素`}
           tabIndex={0}
           title="拖动调整宽度，双击恢复默认"
           onPointerDown={startResize}

@@ -8,7 +8,13 @@ export interface AgentRun {
   skill_name: string
   status: string
   instruction: string
-  input: { slide_id?: string; slide_title?: string; revision?: number }
+  input: {
+    slide_id?: string
+    slide_title?: string
+    revision?: number
+    image_action?: 'sample' | 'all' | 'slide'
+    page_count?: number
+  }
   result: (AiEditProposal & { tools?: Record<string, unknown> }) | null
   error: string | null
   finish_reason: string | null
@@ -29,7 +35,7 @@ export function useAgentRuns(projectId: string) {
     enabled: AGENT_UI_ENABLED,
     queryKey: agentRunsKey(projectId),
     queryFn: () => request<AgentRun[]>(`/projects/${projectId}/agent-runs`),
-    refetchInterval: (query) => query.state.data?.some(runIsActive) ? 1500 : 5000,
+    refetchInterval: (query) => (query.state.data?.some(runIsActive) ? 1500 : 5000),
   })
 }
 
@@ -38,6 +44,7 @@ export const cancelAgentRun = (projectId: string, runId: string) =>
 
 export function createAgentRun(projectId: string, body: Record<string, unknown>) {
   return request<AgentRun>(`/projects/${projectId}/agent-runs`, {
-    method: 'POST', body: JSON.stringify(body),
+    method: 'POST',
+    body: JSON.stringify(body),
   })
 }

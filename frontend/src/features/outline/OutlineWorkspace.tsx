@@ -364,9 +364,9 @@ function OutlineEditor({
             )}
             {launch.isPending
               ? '启动中…'
-              : project.generation_method === 'native'
-                ? '生成 PPT'
-                : '确认大纲'}
+              : project.generation_method === 'codex-ppt'
+                ? '生成代表样张'
+                : '生成 PPT'}
           </Button>
         </>
       }
