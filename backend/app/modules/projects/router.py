@@ -130,6 +130,8 @@ async def update_project(
 
     previous_theme = resolve_project_theme(project)
     data = body.model_dump(exclude_unset=True, mode="json")
+    if "page_count_mode" in data and data["page_count_mode"] is None:
+        raise HTTPException(422, "页数规划方式不能为空")
     method = data.get("generation_method", project.generation_method)
     if method is None:
         raise HTTPException(422, "生成方式不能为空")
@@ -155,7 +157,7 @@ async def update_project(
         raise HTTPException(422, f"页数不能超过 {limit} 页")
     travel_changed = any(
         field in data and data[field] != getattr(project, field)
-        for field in ("travel_conditions", "title", "report_brief", "page_count")
+        for field in ("travel_conditions", "title", "report_brief", "page_count", "page_count_mode")
     )
     if travel_changed:
         await invalidate_travel_research(session, project)

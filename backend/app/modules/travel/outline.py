@@ -143,7 +143,9 @@ def build_travel_outline(payload: OutlineGenerationInput) -> OutlineDraft:
     pages = []
     minimum = len(stops) + 5
     adjustment = (
-        f"请求 {requested} 页；按 {len(stops)} 个景点至少需 {minimum} 页，"
+        f"根据 {len(stops)} 个景点、逐日行程与已核实资料拆分，共建议 {len(specs)} 页。"
+        if payload.page_count_mode == "auto"
+        else f"请求 {requested} 页；按 {len(stops)} 个景点至少需 {minimum} 页，"
         f"完整内容拆分为 {len(specs)} 页"
         if len(specs) > requested
         else f"目标 {requested} 页；按已核实资料安排 {len(stops)} 个景点，共 {len(specs)} 页"
@@ -252,6 +254,7 @@ def build_travel_outline(payload: OutlineGenerationInput) -> OutlineDraft:
     return OutlineDraft(
         pages=pages,
         blueprint=DeckBlueprint(
+            page_count_reason=adjustment if payload.page_count_mode == "auto" else "",
             core_message=f"{plan.conditions.destination}旅行规划 · "
             f"v{context['version']} · {len(pages)} 页",
             narrative=FIXED_TITLES + ["逐个景点攻略", "消费成本汇总"],

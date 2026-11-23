@@ -15,6 +15,7 @@ Tone = Literal["professional", "plain", "punchy"]
 ProjectStatus = Literal["draft", "outline_ready", "generating", "ready"]
 SourceKind = Literal["topic", "text", "document"]
 ContentDensity = Literal["concise", "medium", "detailed"]
+PageCountMode = Literal["fixed", "auto"]
 
 # 旅行攻略需要按景点、日期和资料长度拆页。
 MIN_PAGE_COUNT = 5
@@ -39,6 +40,7 @@ class ProjectCreate(BaseModel):
     audience: str | None = Field(default=None, max_length=100)
     tone: Tone = "professional"
     page_count: int = Field(default=10, ge=MIN_PAGE_COUNT, le=MAX_PAGE_COUNT)
+    page_count_mode: PageCountMode = "fixed"
     theme_id: str = Field(default="ivory", max_length=50)
     layout_mode: LayoutMode = "flex"
     content_density: ContentDensity = "medium"
@@ -53,6 +55,7 @@ class ProjectUpdate(BaseModel):
     audience: str | None = Field(default=None, max_length=100)
     tone: Tone | None = None
     page_count: int | None = Field(default=None, ge=MIN_PAGE_COUNT)
+    page_count_mode: PageCountMode | None = None
     theme_id: str | None = Field(default=None, max_length=50)
     layout_mode: LayoutMode | None = None
     content_density: ContentDensity | None = None
@@ -90,6 +93,7 @@ class ProjectPublic(BaseModel):
     audience: str | None
     tone: Tone
     page_count: int
+    page_count_mode: PageCountMode = "fixed"
     theme_id: str
     theme_overrides: dict[str, Any] = Field(default_factory=dict)
     layout_mode: LayoutMode = "flex"

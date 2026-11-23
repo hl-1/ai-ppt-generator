@@ -206,7 +206,12 @@ class DeepSeekOutlineGenerator:
         last_error: Exception | None = None
         last_draft: OutlineDraft | None = None
         for attempt in range(2):
-            if attempt and last_draft and len(last_draft.pages) < payload.page_count:
+            if (
+                attempt
+                and payload.page_count_mode == "fixed"
+                and last_draft
+                and len(last_draft.pages) < payload.page_count
+            ):
                 draft = await self._append_missing_pages(last_draft, payload)
                 self._validate_draft(
                     draft,
@@ -217,7 +222,7 @@ class DeepSeekOutlineGenerator:
 
             correction = (
                 "上一轮输出未通过服务端结构校验。请重新生成完整 JSON，不要解释；"
-                f"pages 必须恰好包含 {payload.page_count} 页，逐页检查所有字段均符合给定结构，"
+                f"{payload.page_count_rule}逐页检查所有字段均符合给定结构，"
                 "并确保 narrative_role 使用叙事职责、evidence_kind 使用证据形态。\n"
                 f"具体问题：{model_output_feedback(last_error) if last_error else ''}\n"
                 if attempt
@@ -237,8 +242,9 @@ class DeepSeekOutlineGenerator:
                 last_draft = draft
                 self._validate_draft(
                     draft,
-                    page_count=payload.page_count,
+                    page_count=payload.page_count if payload.page_count_mode == "fixed" else None,
                     allowed_refs=allowed_refs,
+                    page_count_limit=payload.page_count_limit,
                 )
                 return draft
             except (InvalidModelOutputError, ValidationError) as error:
@@ -444,6 +450,7 @@ class DeepSeekOutlineGenerator:
         )
         example = {
             "blueprint": {
+                "page_count_reason": "自动规划时说明推荐页数和内容拆分依据；固定页数可留空",
                 "core_message": "整套材料支持的核心判断，证据不足时保留条件",
                 "narrative": ["执行摘要", "表现与原因", "风险与行动"],
                 "decision_request": "仅填写材料支持或用户明确给定的决策诉求",
@@ -486,10 +493,13 @@ class DeepSeekOutlineGenerator:
         if "chart" in self._layout_ids:
             visual_guidance += "起点加减项到终点用 waterfall，同时指标与率类对比用 combo_chart；"
         visual_guidance += "没有可靠数据不要硬凑图表。"
+        count_rule = (
+            payload.page_count_rule if payload else "pages 数组长度必须精确等于 page_count。"
+        )
         return (
             "你是 PPT 大纲规划助手。必须只输出一个 JSON 对象，不要 Markdown，不要额外说明。\n"
             "JSON 结构必须为：\n"
-            '{"blueprint":{"core_message":"...","narrative":["..."],'
+            '{"blueprint":{"page_count_reason":"...","core_message":"...","narrative":["..."],'
             '"decision_request":"..."},"pages":[{"title":"...","objective":"...",'
             '"key_message":"...","evidence":[],"key_points":["..."],'
             '"source_refs":["S1:1"],"layout_id":"cover","page_role":"cover",'
@@ -497,7 +507,7 @@ class DeepSeekOutlineGenerator:
             '"visual":null,"image_plan":null}]}\n'
             f"示例：{json.dumps(example, ensure_ascii=False)}\n"
             "硬性约束：\n"
-            "1. pages 数组长度必须精确等于用户给定的 page_count。\n"
+            f"1. {count_rule}\n"
             "2. 每页 key_points 数量必须在 2–5 个之间；每条必须是可展开的事实/结论，"
             "禁止「介绍背景」「概述内容」这类空点。\n"
             "3. source_refs 只能使用用户提供的 ref，不得编造。\n"
@@ -607,8 +617,16 @@ class DeepSeekOutlineGenerator:
             "title": payload.title,
             "audience": payload.audience,
             "tone": payload.tone,
-            "page_count": payload.page_count,
-            "image_budget": dict(
+            "page_count_mode": payload.page_count_mode,
+            "page_count": payload.page_count if payload.page_count_mode == "fixed" else None,
+            "page_count_range": (
+                {"min": 5, "max": payload.page_count_limit}
+                if payload.page_count_mode == "auto"
+                else None
+            ),
+            "image_budget": None
+            if payload.page_count_mode == "auto"
+            else dict(
                 zip(
                     ("minimum", "target"),
                     image_budget(
@@ -654,10 +672,20 @@ class DeepSeekOutlineGenerator:
         self,
         draft: OutlineDraft,
         *,
-        page_count: int,
+        page_count: int | None,
         allowed_refs: set[str],
+        page_count_limit: int = 80,
     ) -> None:
-        if len(draft.pages) != page_count:
+        if page_count is None:
+            if not 5 <= len(draft.pages) <= page_count_limit:
+                raise InvalidOutlineOutputError(
+                    f"自动规划页数必须在 5–{page_count_limit} 页之间，实际 {len(draft.pages)} 页"
+                )
+            if not draft.blueprint.page_count_reason.strip():
+                raise InvalidOutlineOutputError(
+                    "自动规划必须提供 blueprint.page_count_reason 页数建议理由"
+                )
+        elif len(draft.pages) != page_count:
             raise InvalidOutlineOutputError(
                 f"大纲页数不符：期望 {page_count} 页，实际 {len(draft.pages)} 页"
             )

@@ -278,6 +278,46 @@ def _valid_outline_page_json() -> str:
     return json.dumps(response["pages"][0], ensure_ascii=False)
 
 
+@pytest.mark.parametrize("method", ["native", "baoyu-slide-deck", "codex-ppt"])
+async def test_auto_page_count_uses_model_proposal_without_padding(method):
+    from app.infrastructure.llm.image_deck_outline import ImageDeckOutlineGenerator
+
+    response = json.loads(_valid_outline_json(page_count=7))
+    response["blueprint"]["page_count_reason"] = "建议7页，背景、核心能力和总结分别展开。"
+    chat = FakeChat(json.dumps(response, ensure_ascii=False))
+    generator_type = DeepSeekOutlineGenerator if method == "native" else ImageDeckOutlineGenerator
+    generator = generator_type(chat=chat, layout_ids=frozenset({"bullets"}))
+    payload = _input(page_count=10).model_copy(
+        update={"page_count_mode": "auto", "generation_method": method}
+    )
+
+    draft = await generator.generate(payload)
+
+    assert len(draft.pages) == 7
+    assert draft.blueprint.page_count_reason == response["blueprint"]["page_count_reason"]
+    assert '"page_count": null' in chat.last_user
+    assert '"page_count_mode": "auto"' in chat.last_user
+    assert "精确等于用户给定" not in chat.last_system
+    assert "AI 自动规划" in chat.last_system
+    assert f"5–{30 if method == 'baoyu-slide-deck' else 80} 页" in chat.last_system
+
+
+@pytest.mark.parametrize("count, reason", [(4, "建议4页"), (31, "建议31页"), (7, "")])
+async def test_auto_page_count_rejects_out_of_range_or_missing_reason(count, reason):
+    from app.infrastructure.llm.image_deck_outline import ImageDeckOutlineGenerator
+
+    response = json.loads(_valid_outline_json(page_count=count))
+    response["blueprint"]["page_count_reason"] = reason
+    chat = SequenceChat([json.dumps(response, ensure_ascii=False)])
+    generator = ImageDeckOutlineGenerator(chat=chat, layout_ids=frozenset({"bullets"}))
+    payload = _input(page_count=10).model_copy(
+        update={"page_count_mode": "auto", "generation_method": "baoyu-slide-deck"}
+    )
+    with pytest.raises(InvalidOutlineOutputError):
+        await generator.generate(payload)
+    assert len(chat.system_prompts) == 2
+
+
 @pytest.mark.asyncio
 async def test_deepseek_parses_valid_outline() -> None:
     chat = FakeChat(_valid_outline_json())

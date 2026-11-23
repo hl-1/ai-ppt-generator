@@ -97,6 +97,7 @@ export default function CreatePage() {
   const [travelConditions, setTravelConditions] = useState<TravelConditions>(EMPTY_TRAVEL)
   const [tone, setTone] = useState<NonNullable<Tone>>('professional')
   const [pageCount, setPageCount] = useState(10)
+  const [pageCountMode, setPageCountMode] = useState<'fixed' | 'auto'>('fixed')
   const [layoutMode, setLayoutMode] = useState<'fixed' | 'flex'>('flex')
   const [contentDensity, setContentDensity] = useState<'concise' | 'medium' | 'detailed'>('medium')
   const [step, setStep] = useState<string | null>(null)
@@ -151,7 +152,11 @@ export default function CreatePage() {
           : 3
   const recommendedAttractions = Math.max(
     travelConditions.must_visit?.length ?? 0,
-    Math.min(8, travelDays * dailyCapacity, Math.max(1, pageCount - 5 - datePages)),
+    Math.min(
+      8,
+      travelDays * dailyCapacity,
+      pageCountMode === 'auto' ? 8 : Math.max(1, pageCount - 5 - datePages),
+    ),
   )
 
   const submit = () => {
@@ -165,6 +170,7 @@ export default function CreatePage() {
         audience: audience.trim() || null,
         tone,
         pageCount: travelPlanning ? Math.max(pageCount, travelMinimum) : pageCount,
+        pageCountMode,
         themeId,
         generationMethod,
         skillStyle,
@@ -191,13 +197,21 @@ export default function CreatePage() {
         <PillSelect
           label="页数"
           disabled={busy}
-          value={pageCount}
-          options={
-            generationMethod === 'baoyu-slide-deck'
+          value={pageCountMode === 'auto' ? 'auto' : pageCount}
+          options={[
+            {
+              value: 'auto',
+              label: 'AI 自动规划',
+              description: '按内容推荐页数和大纲，由你确认后生成',
+            },
+            ...(generationMethod === 'baoyu-slide-deck'
               ? PAGE_COUNT_OPTIONS.filter((item) => Number(item.value) <= 30)
-              : PAGE_COUNT_OPTIONS
-          }
-          onChange={(next) => setPageCount(Number(next))}
+              : PAGE_COUNT_OPTIONS),
+          ]}
+          onChange={(next) => {
+            setPageCountMode(next === 'auto' ? 'auto' : 'fixed')
+            if (next !== 'auto') setPageCount(Number(next))
+          }}
         />
         {generationMethod === 'native' && (
           <>
@@ -232,6 +246,11 @@ export default function CreatePage() {
           onChange={(next) => setTone(next as NonNullable<Tone>)}
         />
       </div>
+      {pageCountMode === 'auto' && (
+        <p className="-mt-2 mb-5 text-sm leading-6 text-ink-muted">
+          AI 会根据内容、受众和目标推荐页数与逐页大纲。你可以调整方案，确认后再生成 PPT。
+        </p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="text-sm text-ink-soft">
           内容分类
@@ -480,7 +499,8 @@ export default function CreatePage() {
                       设置
                     </button>
                     <span className="truncate">
-                      {pageCount} 页 <span className="mx-1 text-line-strong">·</span> 16:9
+                      {pageCountMode === 'auto' ? 'AI 自动规划页数' : `${pageCount} 页`}
+                      <span className="mx-1 text-line-strong">·</span> 16:9
                     </span>
                   </div>
                   <button

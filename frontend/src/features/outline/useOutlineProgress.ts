@@ -16,6 +16,8 @@ export function useOutlineProgress(projectId: string, active: boolean, jobId?: s
       if (next.job_id !== jobId) return
       if (TERMINAL_TYPES.includes(next.type as typeof TERMINAL_TYPES[number])) {
         void queryClient.invalidateQueries({ queryKey: outlineKey(projectId) })
+        void queryClient.invalidateQueries({ queryKey: ['projects', projectId], exact: true })
+        void queryClient.invalidateQueries({ queryKey: ['projects'], exact: true })
       }
     },
   })

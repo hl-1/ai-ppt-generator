@@ -73,7 +73,9 @@ export function ProjectBrief({
                     ? '本次生成已取消，输入材料仍然保留。你可以在右侧重新生成。'
                     : outline.status === 'confirmed'
                       ? '大纲已确认。你可以在右侧查看生成进度和页面，完成后继续修改。'
-                      : '大纲已经整理好。可以在右侧调整标题、要点与顺序，确认后生成 PPT。'}
+                      : project.page_count_mode === 'auto'
+                        ? `建议制作 ${outline.pages.length} 页。右侧可查看推荐理由和逐页方案，也可以告诉我如何调整，确认后生成 PPT。`
+                        : '大纲已经整理好。可以在右侧调整标题、要点与顺序，确认后生成 PPT。'}
         </p>
         {outline && outline.pages.length > 0 && (
           <div className="mt-3 overflow-hidden rounded-lg border border-line">

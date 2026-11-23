@@ -155,9 +155,11 @@ async def test_research_records_are_isolated_between_users(client):
     assert response.status_code == 404
 
 
-@pytest.mark.parametrize("page_count, expected", [(6, 1), (10, 5)])
+@pytest.mark.parametrize(
+    "page_count, expected, mode", [(6, 1, "fixed"), (10, 5, "fixed"), (6, 8, "auto")]
+)
 async def test_research_queries_only_attractions_within_page_budget(
-    client, monkeypatch, page_count, expected
+    client, monkeypatch, page_count, expected, mode
 ):
     from app.core.config import Settings
     from app.infrastructure.providers.travel import TravelProviders
@@ -193,6 +195,7 @@ async def test_research_queries_only_attractions_within_page_budget(
         headers=headers,
         json={
             "page_count": page_count,
+            "page_count_mode": mode,
             "travel_conditions": {
                 "destination": "北京",
                 "confirmed": True,

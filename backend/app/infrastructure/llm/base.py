@@ -51,12 +51,29 @@ class OutlineGenerationInput(BaseModel):
     tone: str = Field(min_length=1, max_length=32)
     # 上限跟着编辑器边界走：页面可以逐页手工增删，重新生成大纲时不该被旧上限卡住
     page_count: int = Field(ge=1, le=MAX_DECK_PAGE_COUNT)
+    page_count_mode: Literal["fixed", "auto"] = "fixed"
     content_density: ContentDensity = DEFAULT_CONTENT_DENSITY
     topic_mode: bool = False
     topic_request: str | None = None
     sections: list[OutlineSourceSection] = Field(default_factory=list)
     issues: list[str] = Field(default_factory=list)
     previous_draft: dict[str, Any] | None = None
+
+    @property
+    def page_count_limit(self) -> int:
+        return 30 if self.generation_method == "baoyu-slide-deck" else MAX_DECK_PAGE_COUNT
+
+    @property
+    def page_count_rule(self) -> str:
+        if self.page_count_mode == "auto":
+            return (
+                f"用户选择 AI 自动规划。根据材料覆盖、受众、目标和文字密度，"
+                f"自行决定 5–{self.page_count_limit} 页（含封面与总结），"
+                "每页一个核心信息；复杂内容拆页，简单材料避免凑页或重复。"
+                "在 blueprint.page_count_reason 用简短中文说明推荐页数与拆分依据。"
+                "本次只交付供用户确认的逐页大纲方案。"
+            )
+        return f"pages 数组长度必须精确等于用户给定的 page_count（{self.page_count} 页）。"
 
 
 class OutlineGenerator(Protocol):

@@ -28,6 +28,7 @@ from app.infrastructure.providers.travel import TravelProviders, official_place_
 from app.modules.outlines.errors import travel_service_issue
 from app.modules.outlines.topic_material import topic_request_from_sections
 from app.modules.projects.models import Project
+from app.modules.projects.schemas import MAX_PAGE_COUNT
 from app.modules.travel.models import TravelResearch
 from app.modules.travel.planning import (
     attraction_budget,
@@ -420,7 +421,13 @@ async def execute_research(research_id: uuid.UUID, *, model=None, progress=None)
             return
         research.status, research.stage = "researching", "正在提取查询清单"
         conditions = TravelConditions.model_validate(research.conditions)
-        place_limit = attraction_budget(conditions, project.page_count)
+        # 自动模式由行程与已核实材料拆页，不受尚未规划的占位页数限制。
+        page_budget = (
+            (30 if project.generation_method == "baoyu-slide-deck" else MAX_PAGE_COUNT)
+            if project.page_count_mode == "auto"
+            else project.page_count
+        )
+        place_limit = attraction_budget(conditions, page_budget)
         request, booking_states = travel_request(project), dict(project.travel_booking_states or {})
         await session.commit()
     data = ResearchData()
@@ -708,9 +715,7 @@ async def execute_research(research_id: uuid.UUID, *, model=None, progress=None)
                 await checkpoint(90, "正在计算预算并生成预约待办")
                 from app.modules.travel.assets import collect_travel_assets
 
-                preliminary = fit_research_to_pages(
-                    data, conditions, project.page_count, booking_states
-                )
+                preliminary = fit_research_to_pages(data, conditions, page_budget, booking_states)
                 await checkpoint(94, "正在校验真实景点图片并生成路线地图")
                 await collect_travel_assets(
                     providers, preliminary, user_id=project.user_id, project_id=project.id
@@ -750,7 +755,7 @@ async def execute_research(research_id: uuid.UUID, *, model=None, progress=None)
                     issue = travel_service_issue(service.service, service.error_code)
                     service.message = service.message or issue.message
                     service.action = service.action or issue.action
-            data.plan = fit_research_to_pages(data, conditions, project.page_count, booking_states)
+            data.plan = fit_research_to_pages(data, conditions, page_budget, booking_states)
             if failure:
                 reason = {"total_timeout": "查询超时", "cancelled": "查询已取消"}.get(
                     failure, "查询执行异常"

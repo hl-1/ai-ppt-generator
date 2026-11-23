@@ -121,6 +121,98 @@ class FakeGenerator:
         )
 
 
+@pytest.mark.parametrize("method", ["native", "baoyu-slide-deck", "codex-ppt"])
+async def test_auto_page_count_persists_proposal_and_waits_for_confirmation(client, queue, method):
+    from app.engine.content.outline import DeckBlueprint
+
+    class ProposalGenerator:
+        async def generate(self, payload):
+            assert payload.page_count_mode == "auto"
+            return OutlineDraft(
+                pages=[OutlinePageDraft.model_validate(page) for page in _pages(6)],
+                blueprint=DeckBlueprint(
+                    page_count_reason="建议6页，按背景、成效、能力与行动分组。"
+                ),
+            )
+
+    headers = await _sign_up(client)
+    response = await client.post(
+        "/api/v1/projects",
+        json={"title": "平台能力", "generation_method": method, "page_count_mode": "auto"},
+        headers=headers,
+    )
+    assert response.status_code == 201
+    project = response.json()
+    assert project["page_count_mode"] == "auto"
+    await client.post(
+        f"/api/v1/projects/{project['id']}/sources",
+        json={"kind": "text", "content": "平台能力统一入口，覆盖各部门并分阶段推广。"},
+        headers=headers,
+    )
+    accepted = await client.post(
+        f"/api/v1/projects/{project['id']}/outline/generate", headers=headers
+    )
+    generator = ProposalGenerator()
+    await generate_outline(
+        {"outline_generator": generator, "skill_outline_generator": generator},
+        project["id"],
+        accepted.json()["job_id"],
+    )
+    outline = (
+        await client.get(f"/api/v1/projects/{project['id']}/outline", headers=headers)
+    ).json()
+    saved = (await client.get(f"/api/v1/projects/{project['id']}", headers=headers)).json()
+    assert saved["page_count"] == 6
+    assert saved["status"] == "draft"
+    assert outline["status"] == "draft"
+    assert len(outline["pages"]) == 6
+    assert outline["blueprint"]["page_count_reason"].startswith("建议6页")
+    # 此时仅安排过大纲任务，没有启动正文或生图。
+    assert len(queue.calls) == 1
+    # 用户可将建议的 6 页调整为 5 页，再确认方案，不必重新生成。
+    adjusted = await client.patch(
+        f"/api/v1/projects/{project['id']}", json={"page_count": 5}, headers=headers
+    )
+    assert adjusted.json()["page_count_mode"] == "auto"
+    edited = await client.patch(
+        f"/api/v1/projects/{project['id']}/outline",
+        json={"revision": outline["revision"], "pages": outline["pages"][:5]},
+        headers=headers,
+    )
+    assert edited.status_code == 200
+    confirmed = await client.post(
+        f"/api/v1/projects/{project['id']}/outline/confirm",
+        json={"revision": edited.json()["revision"]},
+        headers=headers,
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["status"] == "confirmed"
+
+
+async def test_changing_page_count_mode_invalidates_draft(client, queue):
+    headers = await _sign_up(client)
+    project = await _project(client, headers)
+    accepted = await client.post(
+        f"/api/v1/projects/{project['id']}/outline/generate", headers=headers
+    )
+    await generate_outline(
+        {"outline_generator": FakeGenerator()}, project["id"], accepted.json()["job_id"]
+    )
+    outline = (
+        await client.get(f"/api/v1/projects/{project['id']}/outline", headers=headers)
+    ).json()
+    changed = await client.patch(
+        f"/api/v1/projects/{project['id']}", json={"page_count_mode": "auto"}, headers=headers
+    )
+    assert changed.status_code == 200
+    confirmed = await client.post(
+        f"/api/v1/projects/{project['id']}/outline/confirm",
+        json={"revision": outline["revision"]},
+        headers=headers,
+    )
+    assert confirmed.status_code == 409
+
+
 class FakeRefitGenerator:
     async def refit_page(self, page, desired_evidence_kind, sections):
         assert desired_evidence_kind == "trend"

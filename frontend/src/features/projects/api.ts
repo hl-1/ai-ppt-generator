@@ -82,6 +82,7 @@ export interface DraftInput {
   audience: string | null
   tone: NonNullable<ProjectCreate['tone']>
   pageCount: number
+  pageCountMode?: 'fixed' | 'auto'
   themeId: string
   layoutMode?: 'fixed' | 'flex'
   contentDensity?: 'concise' | 'medium' | 'detailed'
@@ -112,6 +113,7 @@ export function useCreateDraft() {
           audience: input.audience,
           tone: input.tone,
           page_count: input.pageCount,
+          page_count_mode: input.pageCountMode ?? 'fixed',
           theme_id: input.themeId,
           layout_mode: input.layoutMode ?? 'flex',
           content_density: input.contentDensity ?? 'medium',

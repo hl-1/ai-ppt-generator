@@ -79,7 +79,7 @@ export function OutlineExecutionView({
   return (
     <main className="mx-auto w-full max-w-4xl px-5 py-8 sm:px-8 sm:py-12">
       <section aria-label="大纲生成状态" className="min-w-0">
-        <p className="mb-5 text-xs text-ink-muted">大纲生成 · {project.page_count} 页 · {project.report_brief?.scenario === 'travel_plan' ? '旅行规划' : '演示文稿'}</p>
+        <p className="mb-5 text-xs text-ink-muted">大纲生成 · {project.page_count_mode === 'auto' ? 'AI 自动规划页数' : `${project.page_count} 页`} · {project.report_brief?.scenario === 'travel_plan' ? '旅行规划' : '演示文稿'}</p>
         <div className="flex items-start gap-3" role="status" aria-live="polite">
           <HeaderIcon className={cn('mt-1 size-6 shrink-0', headerColor, running && !retrying && !connectionError && 'animate-spin')} />
           <h2 className="min-w-0 break-words text-2xl leading-snug font-semibold">{title}</h2>
@@ -107,7 +107,7 @@ export function OutlineExecutionView({
             : failed ? failure?.retryable === false ? '请先处理上述问题，再重新生成。' : `本次任务已结束${(execution?.attempt ?? 1) >= (execution?.max_attempts ?? 2) ? '，自动重试次数已用尽' : ''}。` : ''}</p>
           {failure && <p className="mt-2 text-xs text-ink-muted">阶段：{STAGE_LABELS[failure.stage]} · 错误：{failure.code}</p>}
         </div>}
-        {success && <p className="mt-6 flex items-start gap-2 border-y border-line py-4 text-sm text-ink-soft"><Check className="mt-0.5 size-4 shrink-0 text-positive" />已保存 {outline.pages.length} 页大纲，可继续编辑并生成 PPT。{partial && '旅行资料中的待核实项仍需确认。'}</p>}
+        {success && <div className="mt-6 border-y border-line py-4 text-sm text-ink-soft"><p className="flex items-start gap-2"><Check className="mt-0.5 size-4 shrink-0 text-positive" />{project.page_count_mode === 'auto' ? `AI 建议 ${outline.pages.length} 页，请查看并确认方案。` : `已保存 ${outline.pages.length} 页大纲，可继续编辑并生成 PPT。`}{partial && '旅行资料中的待核实项仍需确认。'}</p>{project.page_count_mode === 'auto' && outline.blueprint?.page_count_reason && <p className="mt-2 pl-6 leading-6 text-ink-muted">{outline.blueprint.page_count_reason}</p>}</div>}
         {cancelled && <p className="mt-6 border-y border-line py-4 text-sm text-ink-soft">本次任务不会写入新的大纲。输入材料与已获取的旅行资料仍然保留。</p>}
         {running && (connectionError || queryError || stale) && <div role="status" className="mt-6 flex gap-2 border-y border-line py-3 text-warning">
           {connectionError || queryError ? <WifiOff className="mt-0.5 size-4 shrink-0" /> : <Clock3 className="mt-0.5 size-4 shrink-0" />}

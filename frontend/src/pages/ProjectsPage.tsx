@@ -110,7 +110,7 @@ function ProjectCard({
           )}
           <div className="flex items-center gap-2 text-xs text-ink-muted">
             <StatusPill status={project.status} />
-            <span>{project.page_count} 页</span>
+            <span>{project.page_count_mode === 'auto' && project.status === 'draft' ? 'AI 规划页数' : `${project.page_count} 页`}</span>
             <span aria-hidden>·</span>
             <span>{relativeTime(project.updated_at)}</span>
           </div>

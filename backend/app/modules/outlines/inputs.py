@@ -25,6 +25,10 @@ def _core_payload(project: Project) -> dict:
     }
     from app.engine.content.outline import ReportBrief
 
+    # 保持已有 fixed 项目的指纹兼容；切换规划模式会使正在生成的结果过期。
+    if getattr(project, "page_count_mode", "fixed") == "auto":
+        payload["page_count_mode"] = "auto"
+
     if getattr(project, "generation_method", "native") != "native":
         payload["generation_method"] = project.generation_method
         payload["skill_style"] = project.skill_style

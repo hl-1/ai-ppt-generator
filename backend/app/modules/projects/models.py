@@ -27,6 +27,7 @@ class Project(Base):
     audience: Mapped[str | None] = mapped_column(String(100))
     tone: Mapped[str] = mapped_column(String(32), nullable=False)
     page_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_count_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="fixed")
     theme_id: Mapped[str] = mapped_column(String(50), nullable=False)
     generation_method: Mapped[str] = mapped_column(String(32), nullable=False, default="native")
     skill_style: Mapped[str | None] = mapped_column(String(100))

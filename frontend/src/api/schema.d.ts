@@ -2014,6 +2014,11 @@ export interface components {
         /** DeckBlueprint */
         DeckBlueprint: {
             /**
+             * Page Count Reason
+             * @default
+             */
+            page_count_reason: string;
+            /**
              * Core Message
              * @default
              */
@@ -3445,6 +3450,12 @@ export interface components {
              */
             page_count: number;
             /**
+             * Page Count Mode
+             * @default fixed
+             * @enum {string}
+             */
+            page_count_mode: "fixed" | "auto";
+            /**
              * Theme Id
              * @default ivory
              */
@@ -3489,6 +3500,12 @@ export interface components {
             tone: "professional" | "plain" | "punchy";
             /** Page Count */
             page_count: number;
+            /**
+             * Page Count Mode
+             * @default fixed
+             * @enum {string}
+             */
+            page_count_mode: "fixed" | "auto";
             /** Theme Id */
             theme_id: string;
             /** Theme Overrides */
@@ -3553,6 +3570,12 @@ export interface components {
             tone: "professional" | "plain" | "punchy";
             /** Page Count */
             page_count: number;
+            /**
+             * Page Count Mode
+             * @default fixed
+             * @enum {string}
+             */
+            page_count_mode: "fixed" | "auto";
             /** Theme Id */
             theme_id: string;
             /** Theme Overrides */
@@ -3612,6 +3635,8 @@ export interface components {
             tone?: ("professional" | "plain" | "punchy") | null;
             /** Page Count */
             page_count?: number | null;
+            /** Page Count Mode */
+            page_count_mode?: ("fixed" | "auto") | null;
             /** Theme Id */
             theme_id?: string | null;
             /** Layout Mode */

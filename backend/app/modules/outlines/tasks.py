@@ -392,6 +392,7 @@ async def _load_generation_input(
             audience=project.audience,
             tone=project.tone,
             page_count=project.page_count,
+            page_count_mode=project.page_count_mode,
             content_density=normalize_density(getattr(project, "content_density", None)),
             topic_mode=any(source.kind == "topic" for source in project.sources),
             topic_request="\n\n".join(
@@ -445,7 +446,7 @@ async def _save_completed(
             raise ValueError("生成期间输入已修改，请重新生成大纲")
 
         outline.pages = [page.model_dump(mode="json") for page in pages]
-        if travel_research_id:
+        if travel_research_id or project.page_count_mode == "auto":
             project.page_count = len(pages)
         outline.blueprint = blueprint or {}
         outline.input_signature = input_signature

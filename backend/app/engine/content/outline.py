@@ -13,6 +13,7 @@ class ReportBrief(BaseModel):
 
 
 class DeckBlueprint(BaseModel):
+    page_count_reason: str = Field(default="", max_length=500)
     core_message: str = Field(default="", max_length=300)
     narrative: list[str] = Field(default_factory=list, max_length=12)
     decision_request: str = Field(default="", max_length=300)

@@ -7,11 +7,17 @@ const projectKey = (projectId: string) => ['projects', projectId] as const
 const projectListKey = ['projects'] as const
 
 export function useOutline(projectId: string) {
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: outlineKey(projectId),
     queryFn: async () => {
       try {
-        return await request<Outline>(`/projects/${projectId}/outline`)
+        const outline = await request<Outline>(`/projects/${projectId}/outline`)
+        if (outline.status === 'draft' || outline.status === 'confirmed') {
+          // 自动规划会在保存大纲时同步项目页数；轮询也要更新，兼容 SSE 断线。
+          void queryClient.invalidateQueries({ queryKey: projectKey(projectId), exact: true })
+        }
+        return outline
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) return null
         throw error

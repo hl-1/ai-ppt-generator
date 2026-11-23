@@ -170,6 +170,7 @@ function OutlineEditor({
   const [blueprint, setBlueprint] = useState(outline.blueprint)
   const [themeId, setThemeId] = useState(project.theme_id)
   const target = project.page_count
+  const pageLimit = project.generation_method === 'baoyu-slide-deck' ? 30 : PAGE_COUNT_RANGE.max
   const isTopicProject = project.sources.some((source) => source.kind === 'topic')
 
   const save = useUpdateOutline(project.id)
@@ -328,7 +329,7 @@ function OutlineEditor({
             countValid ? 'bg-surface-soft text-ink-muted' : 'bg-warning/12 text-warning',
           )}
         >
-          {pages.length} / {target} 页
+          {project.page_count_mode === 'auto' ? `${pages.length} 页 · AI 规划` : `${pages.length} / ${target} 页`}
         </span>
       }
       actions={
@@ -365,8 +366,8 @@ function OutlineEditor({
             {launch.isPending
               ? '启动中…'
               : project.generation_method === 'codex-ppt'
-                ? '生成代表样张'
-                : '生成 PPT'}
+                ? project.page_count_mode === 'auto' ? '确认方案并生成样张' : '生成代表样张'
+                : project.page_count_mode === 'auto' ? '确认方案并生成 PPT' : '生成 PPT'}
           </Button>
         </>
       }
@@ -394,6 +395,21 @@ function OutlineEditor({
               改标题、改要点、增删页、拖拽排序，改完自动保存。确认后开始生成 16:9 页面。
             </p>
           </div>
+
+          {project.page_count_mode === 'auto' && (
+            <section className="mb-5 rounded-2xl border border-accent/20 bg-accent-soft/40 p-5">
+              <h3 className="flex items-center gap-2 text-[15px] font-semibold">
+                <Sparkles className="size-4 text-accent" />
+                AI 页数方案 · {pages.length} 页
+              </h3>
+              {blueprint?.page_count_reason && (
+                <p className="mt-2 text-sm leading-6 text-ink-soft">{blueprint.page_count_reason}</p>
+              )}
+              <p className="mt-2 text-sm leading-6 text-ink-muted">
+                下方是逐页设计。可以直接增删页、调整要点，或在左侧补充要求重新规划；确认后再生成 PPT。
+              </p>
+            </section>
+          )}
 
           {actionError && (
             <p
@@ -461,7 +477,7 @@ function OutlineEditor({
             ))}
           </ol>
 
-          {pages.length < PAGE_COUNT_RANGE.max && (
+          {pages.length < pageLimit && (
             <button
               type="button"
               onClick={() => setPages((current) => [...current, blankPage(current.length + 1)])}
