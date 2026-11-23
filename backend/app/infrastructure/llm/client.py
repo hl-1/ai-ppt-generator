@@ -103,6 +103,10 @@ class StructuredChatClient:
         from app.modules.agents.runtime import execution_context
 
         context = execution_context.get()
+        if context and context.role_spec:
+            system = (
+                context.role_spec.instructions + "\n" + context.skill.instructions + "\n" + system
+            )
         if context and context.state.get("task_instruction"):
             system += "\n当前用户任务要求：\n" + context.state["task_instruction"]
         chain = _PROMPT | model.with_structured_output(schema, method="json_mode", include_raw=True)
@@ -136,7 +140,12 @@ class StructuredChatClient:
         if context:
             await context.before_model(reserved, message=f"正在{purpose}")
         try:
-            response = await chain.ainvoke(inputs)
+            try:
+                response = await chain.ainvoke(inputs)
+            except BaseException:
+                if context:
+                    await context.model_failed()
+                raise
             raw = response.get("raw") if isinstance(response, dict) else None
             if context:
                 await context.after_model(raw, reserved)

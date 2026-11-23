@@ -8,13 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.infrastructure.database.session import async_session_factory
+from app.modules.agents.contracts import fingerprint
 from app.modules.agents.models import AgentConversation, AgentEvent, AgentMessage, AgentRun
 from app.modules.agents.schemas import RunCreate, RunPublic
 from app.modules.agents.skills import load_skill
 from app.modules.decks.models import Slide
 from app.modules.projects.models import Project
 
-TERMINAL = {"completed", "failed", "cancelled", "budget_exhausted"}
+TERMINAL = {"completed", "failed", "cancelled", "budget_exhausted", "superseded"}
 
 
 def public_run(run: AgentRun) -> RunPublic:
@@ -32,8 +34,15 @@ def public_run(run: AgentRun) -> RunPublic:
             "input_version",
             "image_action",
             "page_count",
+            "page_id",
+            "page_title",
+            "page_position",
+            "round",
+            "local_round",
         }
     }
+    result.role_progress = run.state.get("role_progress", {})
+    result.repair_round = run.state.get("repair_round", 0)
     result.usage = run.state.get("usage", {})
     result.progress = run.state.get("progress", "")
     return result
@@ -58,7 +67,16 @@ async def conversation(session: AsyncSession, project: Project) -> AgentConversa
 
 def source_snapshot(project: Project) -> list[dict]:
     return [
-        {"ref": f"S{i}:{j}", **section}
+        {
+            "ref": f"S{i}:{j}",
+            **section,
+            "source_id": str(source.id),
+            "source_version": fingerprint(source.sections),
+            "section_id": fingerprint(
+                {"source": str(source.id), "position": j, "locator": section.get("locator", "")}
+            ),
+            "content_hash": fingerprint(section),
+        }
         for i, source in enumerate(project.sources, 1)
         for j, section in enumerate(source.sections, 1)
     ]
@@ -67,6 +85,12 @@ def source_snapshot(project: Project) -> list[dict]:
 async def create_run(session: AsyncSession, project: Project, body: RunCreate) -> AgentRun:
     if not get_settings().agent_runs_enabled:
         raise HTTPException(503, "任务服务尚未启用")
+    if body.execution_mode == "multi" and body.skill not in {
+        "slide-writing",
+        "baoyu-slide-deck",
+        "codex-ppt",
+    }:
+        raise HTTPException(422, "此任务使用独立技能执行；多角色协作适用于原生或图片式生成")
     await session.refresh(project, with_for_update=True)
     old = await session.scalar(
         select(AgentRun).where(
@@ -81,9 +105,16 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
             or old.input.get("revision") != body.revision
             or old.input.get("regenerate_all") != body.regenerate_all
             or old.input.get("image_action", "all") != body.image_action
+            or (body.execution_mode is not None and old.execution_mode != body.execution_mode)
         ):
             raise HTTPException(409, "请求标识已用于其他内容")
         return old
+    from app.modules.agents.orchestrator import assert_admission, enabled
+
+    if enabled(body) and body.skill in {"slide-writing", "baoyu-slide-deck", "codex-ppt"}:
+        await assert_admission(session, project)
+    else:
+        await assert_admission(session, project, multi_only=True)
     if body.skill in {"baoyu-slide-deck", "codex-ppt"}:
         from app.modules.image_decks.service import create_image_run
 
@@ -183,8 +214,16 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
         state={},
         event_seq=0,
     )
+    if body.skill == "slide-writing" and enabled(body):
+        from app.modules.agents.orchestrator import configure
+
+        configure(run, project)
     session.add(run)
     await session.flush()
+    if run.execution_mode == "multi":
+        from app.modules.agents.outbox import enqueue
+
+        await enqueue(session, run)
     session.add(
         AgentMessage(
             conversation_id=thread.id,
@@ -204,6 +243,16 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
 
 
 async def dispatch(run: AgentRun, queue) -> None:
+    if run.execution_mode == "multi":
+        from app.modules.agents import outbox
+
+        async with async_session_factory() as db:
+            current = await db.get(AgentRun, run.id)
+            if current.status == "queued":
+                await outbox.enqueue(db, current)
+                await db.commit()
+        await outbox.flush(queue)
+        return
     # The durable queued row is the outbox. Reconciliation retries any enqueue gap.
     try:
         await queue.enqueue_job(
@@ -220,7 +269,7 @@ async def request_domain_cancel(session, project_id, skill_name):
             .where(
                 AgentRun.project_id == project_id,
                 AgentRun.skill_name == skill_name,
-                AgentRun.status.in_(["queued", "running"]),
+                AgentRun.status.in_(["queued", "running", "waiting_dependencies", "waiting_user"]),
             )
             .with_for_update()
         )
@@ -235,6 +284,11 @@ async def track_domain_run(session, project, skill_name, prepared, request_key):
     from app.modules.outlines.inputs import project_input_signature
 
     await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
+    from app.modules.agents.orchestrator import assert_admission, enabled
+
+    await assert_admission(
+        session, project, multi_only=not (enabled() and skill_name == "slide-writing")
+    )
     thread = await conversation(session, project)
     skill = load_skill(skill_name)
     run = AgentRun(
@@ -259,8 +313,16 @@ async def track_domain_run(session, project, skill_name, prepared, request_key):
         state={"prepared": prepared, "legacy_domain": True},
         event_seq=0,
     )
+    if enabled() and skill_name == "slide-writing":
+        from app.modules.agents.orchestrator import configure
+
+        configure(run, project)
     session.add(run)
     await session.flush()
+    if run.execution_mode == "multi":
+        from app.modules.agents.outbox import enqueue
+
+        await enqueue(session, run)
     session.add(
         AgentMessage(
             conversation_id=thread.id,

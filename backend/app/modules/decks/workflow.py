@@ -111,7 +111,7 @@ def prepare_slide_input(
     return payload.model_copy(update=updates)
 
 
-def build_slide_workflow(generator: SlideGenerator):
+def build_slide_workflow(generator: SlideGenerator | None):
     """编译「准备 → 生成 → 校验 →（必要时）修复」的单页工作流。
 
     校验放进图里而不是调用方，是为了让修复轮次能拿到结构问题，
@@ -410,7 +410,7 @@ def build_slide_workflow(generator: SlideGenerator):
         return {"input": repaired, "repairs": state.get("repairs", 0) + 1}
 
     def route(state: SlideWorkflowState) -> str:
-        if state.get("pagination_ready"):
+        if generator is None or state.get("pagination_ready"):
             return END
         if state.get("repairs", 0) >= MAX_REPAIR_ROUNDS:
             return END
@@ -427,7 +427,11 @@ def build_slide_workflow(generator: SlideGenerator):
     graph.add_node("check", check)
     graph.add_node("repair", repair)
     graph.add_edge(START, "prepare")
-    graph.add_edge("prepare", "generate")
+    graph.add_conditional_edges(
+        "prepare",
+        lambda state: "check" if state.get("draft") else "generate",
+        {"check": "check", "generate": "generate"},
+    )
     graph.add_conditional_edges(
         "generate",
         lambda state: END if state.get("repair_failed") else "check",

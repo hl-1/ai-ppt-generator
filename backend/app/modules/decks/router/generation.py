@@ -96,7 +96,17 @@ async def generate_deck(
     _ensure_confirmed(project)
     _ensure_idle(await load_slides(session, project.id))
 
-    pending = await sync_slides(session, project, regenerate_all=body.regenerate_all)
+    from app.core.config import get_settings
+    from app.modules.agents.orchestrator import assert_admission
+
+    await session.refresh(project, with_for_update=True)
+    await assert_admission(session, project, multi_only=not get_settings().multi_agent_enabled)
+    pending = await sync_slides(
+        session,
+        project,
+        regenerate_all=body.regenerate_all,
+        preserve_content=get_settings().agent_runs_enabled and get_settings().multi_agent_enabled,
+    )
     slides = await load_slides(session, project.id)
     if not pending:
         raise HTTPException(
@@ -148,7 +158,15 @@ async def retry_slide(
 
     # 重试等价于把这一页退回待生成，走的仍是整份生成那条路径
     previous_status = project.status
-    reset_slide_for_regeneration(target, layout_mode=project.layout_mode)
+    from app.core.config import get_settings
+    from app.modules.agents.orchestrator import assert_admission
+
+    await session.refresh(project, with_for_update=True)
+    await assert_admission(session, project, multi_only=not get_settings().multi_agent_enabled)
+    if get_settings().agent_runs_enabled and get_settings().multi_agent_enabled:
+        target.status, target.error = "pending", None
+    else:
+        reset_slide_for_regeneration(target, layout_mode=project.layout_mode)
     project.status = "generating"
     from app.core.config import get_settings
 

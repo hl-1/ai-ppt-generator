@@ -5,6 +5,7 @@ from arq.worker import func
 from app.core.config import get_settings
 from app.infrastructure.database import models  # noqa: F401  # Worker 独立启动时注册全部模型
 from app.infrastructure.redis.namespace import redis_key
+from app.modules.agents.multi_tasks import execute_multi_agent_run
 from app.modules.agents.tasks import execute_agent_run, reconcile_agent_runs
 from app.modules.decks.preview_tasks import generate_preview
 from app.modules.decks.tasks import generate_deck
@@ -18,6 +19,13 @@ from app.worker.retry import MAX_TRIES
 
 class WorkerSettings:
     functions = [
+        func(
+            execute_multi_agent_run,
+            timeout=max(
+                get_settings().agent_timeout_seconds, get_settings().skill_deck_timeout_seconds
+            )
+            + 30,
+        ),
         generate_outline,
         func(generate_outline_proposal, timeout=100, max_tries=1),
         generate_deck,

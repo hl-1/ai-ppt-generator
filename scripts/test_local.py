@@ -40,6 +40,7 @@ async def main():
             "DATABASE_URL": url.set(database=database).render_as_string(hide_password=False),
             "REDIS_PREFIX": prefix,
             "AGENT_RUNS_ENABLED": "false",
+            "MULTI_AGENT_ENABLED": "false",
         }
         python = str(
             ROOT / "backend/.venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

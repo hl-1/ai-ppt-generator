@@ -1,0 +1,68 @@
+{
+  "coordinator": {
+    "version": "1.0.0",
+    "skills": [
+      "outline-planning"
+    ],
+    "allowed_tools": [
+      "generate_outline",
+      "validate_outline"
+    ],
+    "can_commit_project": false
+  },
+  "content": {
+    "version": "1.0.0",
+    "skills": [
+      "slide-content"
+    ],
+    "allowed_tools": [
+      "draft_page_content",
+      "search_project_sources"
+    ],
+    "can_commit_project": false
+  },
+  "design": {
+    "version": "1.0.0",
+    "skills": [
+      "slide-design",
+      "flowchart-generation"
+    ],
+    "allowed_tools": [
+      "draft_page_design",
+      "plan_deck_design",
+      "plan_visual_slide",
+      "generate_slide_image",
+      "validate_slide",
+      "parse_flowchart",
+      "generate_flowchart",
+      "validate_flowchart",
+      "search_project_sources"
+    ],
+    "can_commit_project": false
+  },
+  "reviewer": {
+    "version": "1.0.0",
+    "skills": [
+      "deck-review"
+    ],
+    "allowed_tools": [
+      "review_deck",
+      "validate_slide",
+      "review_visual_slide"
+    ],
+    "can_commit_project": false
+  },
+  "researcher": {
+    "version": "1.0.0",
+    "skills": [
+      "material-research",
+      "travel-planning"
+    ],
+    "allowed_tools": [
+      "search_project_sources",
+      "search_web",
+      "research_travel"
+    ],
+    "can_commit_project": false
+  }
+}

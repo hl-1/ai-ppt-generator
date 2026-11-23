@@ -120,6 +120,7 @@ async def sync_slides(
     project: Project,
     *,
     regenerate_all: bool = False,
+    preserve_content: bool = False,
 ) -> list[Slide]:
     """让页面行与已确认的大纲对齐，并返回待生成的页。
 
@@ -127,6 +128,13 @@ async def sync_slides(
     因此中断后再点一次就是断点续跑。只有布局被改过或用户要求整份重做时，
     才把对应页重置回待生成。
     """
+
+    def reset(slide, mode):
+        if preserve_content:
+            slide.status, slide.error = "pending", None
+        else:
+            reset_slide_for_regeneration(slide, layout_mode=mode)
+
     pages = outline_pages(project)
     existing = {slide.outline_page_id: slide for slide in await load_slides(session, project.id)}
     page_ids = {page.id for page in pages}
@@ -172,17 +180,17 @@ async def sync_slides(
             slide.title = page.title
             if regenerate_all or slide.layout_id != assigned_layout_id:
                 slide.layout_id = assigned_layout_id
-                reset_slide_for_regeneration(slide, layout_mode=project_mode)
+                reset(slide, project_mode)
             # flex 项目下，非 flex 或缺布局树的 ready 页重置为待生成
             elif (
                 project_mode == "flex"
                 and slide.status == "ready"
                 and (slide.layout_mode != "flex" or slide.layout_tree is None)
             ):
-                reset_slide_for_regeneration(slide, layout_mode="flex")
+                reset(slide, "flex")
 
         if slide.status != "ready":
-            reset_slide_for_regeneration(slide, layout_mode=project_mode)
+            reset(slide, project_mode)
             pending.append(slide)
 
     await session.flush()

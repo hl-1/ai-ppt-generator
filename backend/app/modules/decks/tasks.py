@@ -92,50 +92,8 @@ async def _generate_one(
         return
     await _publish(project_id, "slide_started", f"正在生成第 {page.position} 页", slide_id, page)
 
-    from app.engine.content.content_density import normalize_page_role
-
-    # The confirmed outline is the generation contract; planning already ran before confirmation.
+    payload = page_payload(context, slide_id)
     plan = page.page
-    assigned_layout_id = context.layout_id(page.position, plan.layout_id)
-    if assigned_layout_id != plan.layout_id:
-        plan = plan.model_copy(update={"layout_id": assigned_layout_id})
-    page = SlideTarget(page.position, plan)
-    page_role = normalize_page_role(getattr(page.page, "page_role", None))
-    visual_hint = getattr(page.page, "visual", None)
-    assigned_template = context.layout_template(page.position)
-    payload = SlideGenerationInput(
-        deck_title=context.title,
-        audience=context.audience,
-        tone=context.tone,
-        position=page.position,
-        total_pages=context.total,
-        page_title=page.page.title,
-        objective=page.page.objective,
-        key_points=page.page.key_points,
-        layout_id=assigned_layout_id,
-        layout_mode=context.layout_mode,
-        content_density=context.content_density,
-        page_role=page_role,
-        visual_type=getattr(page.page, "visual_type", None) or "auto",
-        topic_mode=context.topic_mode,
-        topic_request=context.topic_request,
-        travel_context=context.travel_context,
-        travel_page=plan.travel_page,
-        key_message=page.page.key_message,
-        evidence=page.page.evidence,
-        blueprint=context.blueprint,
-        sections=[
-            context.sections[ref] for ref in page.page.source_refs if ref in context.sections
-        ],
-        neighbor_titles=context.neighbor_titles(page.position),
-        other_page_briefs=context.other_page_briefs(page.position),
-        visual_hint=visual_hint,
-        image_plan=plan.image_plan,
-        # 跨页多样性必须提前分配：各页并发生成，看不到彼此的版式
-        layout_template=assigned_template.id if assigned_template else None,
-        skeleton_hint=assigned_template.hint if assigned_template else None,
-        allow_callout=allows_callout(page.position),
-    )
 
     try:
         slide, issues = await run_slide_workflow(
@@ -183,6 +141,54 @@ async def _generate_one(
                     await queue_image_job(session, queue, current, image_ids)
         except Exception as error:
             logger.warning("automatic image enqueue failed type=%s", type(error).__name__)
+
+
+def page_payload(context: "DeckContext", slide_id: uuid.UUID) -> SlideGenerationInput:
+    page = context.pages[slide_id]
+    from app.engine.content.content_density import normalize_page_role
+
+    # The confirmed outline is the generation contract; planning already ran before confirmation.
+    plan = page.page
+    assigned_layout_id = context.layout_id(page.position, plan.layout_id)
+    if assigned_layout_id != plan.layout_id:
+        plan = plan.model_copy(update={"layout_id": assigned_layout_id})
+    page = SlideTarget(page.position, plan)
+    page_role = normalize_page_role(getattr(page.page, "page_role", None))
+    visual_hint = getattr(page.page, "visual", None)
+    assigned_template = context.layout_template(page.position)
+    return SlideGenerationInput(
+        deck_title=context.title,
+        audience=context.audience,
+        tone=context.tone,
+        position=page.position,
+        total_pages=context.total,
+        page_title=page.page.title,
+        objective=page.page.objective,
+        key_points=page.page.key_points,
+        layout_id=assigned_layout_id,
+        layout_mode=context.layout_mode,
+        content_density=context.content_density,
+        page_role=page_role,
+        visual_type=getattr(page.page, "visual_type", None) or "auto",
+        topic_mode=context.topic_mode,
+        topic_request=context.topic_request,
+        travel_context=context.travel_context,
+        travel_page=plan.travel_page,
+        key_message=page.page.key_message,
+        evidence=page.page.evidence,
+        blueprint=context.blueprint,
+        sections=[
+            context.sections[ref] for ref in page.page.source_refs if ref in context.sections
+        ],
+        neighbor_titles=context.neighbor_titles(page.position),
+        other_page_briefs=context.other_page_briefs(page.position),
+        visual_hint=visual_hint,
+        image_plan=plan.image_plan,
+        # 跨页多样性必须提前分配：各页并发生成，看不到彼此的版式
+        layout_template=assigned_template.id if assigned_template else None,
+        skeleton_hint=assigned_template.hint if assigned_template else None,
+        allow_callout=allows_callout(page.position),
+    )
 
 
 class DeckContext:

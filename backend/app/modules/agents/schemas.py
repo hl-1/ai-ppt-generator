@@ -20,6 +20,7 @@ SkillName = Literal[
 
 class RunCreate(BaseModel):
     skill: SkillName
+    execution_mode: Literal["single", "multi"] | None = None
     instruction: str = Field(default="", max_length=2000)
     request_key: str = Field(min_length=1, max_length=100)
     slide_id: uuid.UUID | None = None
@@ -32,6 +33,15 @@ class RunPublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     request_key: str
+    execution_mode: str = "single"
+    executor_version: str = "single-v1"
+    root_run_id: uuid.UUID | None = None
+    parent_run_id: uuid.UUID | None = None
+    agent_role: str | None = None
+    stage: str | None = None
+    input_hash: str | None = None
+    role_progress: dict = Field(default_factory=dict)
+    repair_round: int = 0
     skill_name: str
     status: str
     instruction: str

@@ -38,6 +38,8 @@ class ToolResult(BaseModel):
 @dataclass
 class ExecutionContext:
     skill: Any
+    role_spec: Any = None
+    durable_run: Any = None
     record: Record | None = None
     state: dict = field(default_factory=dict)
     max_model_calls: int = 12
@@ -71,6 +73,12 @@ class ExecutionContext:
             raise BudgetExhausted("任务达到模型调用次数上限")
         if self.usage["tokens"] + estimated_tokens > self.max_tokens:
             raise BudgetExhausted("任务达到 Token 预算上限")
+        if self.durable_run:
+            from app.modules.agents.budgets import reserve
+
+            self.state["active_call_id"] = await reserve(
+                self.durable_run, "model", estimated_tokens
+            )
         self.usage["model_calls"] += 1
         # Reserve before the remote request. A crash cannot reset consumed budget.
         self.usage["tokens"] += estimated_tokens
@@ -79,9 +87,25 @@ class ExecutionContext:
     async def after_model(self, response: Any, reserved: int = 0) -> None:
         usage = getattr(response, "usage_metadata", None) or {}
         actual = usage.get("total_tokens")
+        if self.durable_run and self.state.get("active_call_id"):
+            from app.modules.agents.budgets import settle
+
+            await settle(
+                self.durable_run,
+                self.state.pop("active_call_id"),
+                actual if isinstance(actual, int) else None,
+            )
         if isinstance(actual, int):
             self.usage["tokens"] += actual - reserved
         await self.emit("model_completed", {"usage": self.usage})
+
+    async def model_failed(self) -> None:
+        if self.durable_run and self.state.get("active_call_id"):
+            from app.modules.agents.budgets import settle
+
+            await settle(
+                self.durable_run, self.state.pop("active_call_id"), status="outcome_unknown"
+            )
 
 
 execution_context: ContextVar[ExecutionContext | None] = ContextVar("agent_execution", default=None)
@@ -113,7 +137,8 @@ async def tool_loop(
     max_rounds: int = 4,
 ) -> str:
     context = execution_context.get() or ExecutionContext(skill=skill)
-    tool_map = {tool.name: tool for tool in tools if tool.name in skill.tools}
+    allowed = context.role_spec.tools_for(skill) if context.role_spec else set(skill.tools)
+    tool_map = {tool.name: tool for tool in tools if tool.name in allowed}
     bound = model.bind_tools(list(tool_map.values()))
     checkpoint = context.state.setdefault("loops", {}).get(phase)
     rounds = 0

@@ -161,6 +161,8 @@ def export_images(project, format):
     state = project.image_deck or {}
     if state.get("active_run_id") or state.get("signature") != signature(project):
         raise HTTPException(409, "页面正在生成或输入已变化")
+    if state.get("workflow_review", {}).get("status") not in {None, "completed"}:
+        raise HTTPException(409, "协作审核未完成，请先处理任务中的问题")
     pages = state.get("pages", [])
     if not pages or any(p["status"] != "ready" for p in pages):
         raise HTTPException(409, "请先完成所有页面，再导出")

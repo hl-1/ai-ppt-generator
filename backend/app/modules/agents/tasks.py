@@ -48,12 +48,16 @@ async def reconcile_agent_runs(ctx: dict) -> None:
                 select(AgentRun)
                 .where(
                     AgentRun.status.in_(["queued", "running"]),
+                    AgentRun.execution_mode == "single",
                     AgentRun.updated_at < datetime.now(UTC) - timedelta(seconds=30),
                 )
                 .limit(100)
             )
         ).all()
         identities = [(r.id, r.attempt) for r in rows]
+    from app.modules.agents.multi_tasks import reconcile_multi_agent_runs
+
+    await reconcile_multi_agent_runs(ctx)
     for run_id, attempt in identities:
         try:
             await ctx["redis"].enqueue_job(
@@ -70,6 +74,11 @@ async def execute_agent_run(worker: dict, run_id: str) -> None:
         run = await session.get(AgentRun, uuid.UUID(run_id))
         if not run or run.status in TERMINAL:
             return
+    if run.execution_mode == "multi":
+        from app.modules.agents.multi_tasks import execute_multi_agent_run
+
+        await execute_multi_agent_run(worker, run_id)
+        return
     # A session advisory lock survives transaction commits and is released on crash.
     # It serializes all agent writers for the project, including recovered jobs.
     async with engine.connect() as connection:

@@ -35,7 +35,10 @@ class AgentMessage(Identity, Base):
 class AgentRun(Identity, Base):
     __tablename__ = "agent_runs"
     __mapper_args__ = {"eager_defaults": True}
-    __table_args__ = (UniqueConstraint("project_id", "request_key", name="uq_agent_run_request"),)
+    __table_args__ = (
+        UniqueConstraint("project_id", "request_key", name="uq_agent_run_request"),
+        UniqueConstraint("root_run_id", "task_key", name="uq_agent_root_task"),
+    )
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
     )
@@ -46,6 +49,27 @@ class AgentRun(Identity, Base):
     skill_name: Mapped[str] = mapped_column(String(64))
     skill: Mapped[dict] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    execution_mode: Mapped[str] = mapped_column(
+        String(16), default="single", server_default="single"
+    )
+    executor_version: Mapped[str] = mapped_column(
+        String(32), default="single-v1", server_default="single-v1"
+    )
+    root_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
+    )
+    parent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE")
+    )
+    agent_role: Mapped[str | None] = mapped_column(String(24))
+    stage: Mapped[str | None] = mapped_column(String(48))
+    task_key: Mapped[str | None] = mapped_column(String(200))
+    agent_spec: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    input_hash: Mapped[str | None] = mapped_column(String(64))
+    lease_owner: Mapped[str | None] = mapped_column(String(64))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fencing_token: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     instruction: Mapped[str] = mapped_column(Text)
     input: Mapped[dict] = mapped_column(JSONB)
     state: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -91,3 +115,51 @@ class AgentEvent(Identity, Base):
     seq: Mapped[int] = mapped_column(Integer)
     kind: Mapped[str] = mapped_column(String(48))
     data: Mapped[dict] = mapped_column(JSONB)
+
+
+class AgentDependency(Base):
+    __tablename__ = "agent_task_dependencies"
+    upstream_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    downstream_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    artifact_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_artifacts.id", ondelete="CASCADE")
+    )
+
+
+class AgentDispatch(Identity, Base):
+    __tablename__ = "agent_dispatch_outbox"
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), unique=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AgentCall(Identity, Base):
+    __tablename__ = "agent_calls"
+    root_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(32), default="reserved")
+    reserved_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    actual_tokens: Mapped[int | None] = mapped_column(Integer)
+    data: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
+class AgentDecision(Identity, Base):
+    __tablename__ = "agent_decisions"
+    __table_args__ = (
+        UniqueConstraint("root_run_id", "request_key", name="uq_agent_decision_request"),
+    )
+    root_run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"))
+    request_key: Mapped[str] = mapped_column(String(100))
+    expected_hash: Mapped[str] = mapped_column(String(64))
+    decision: Mapped[dict] = mapped_column(JSONB)

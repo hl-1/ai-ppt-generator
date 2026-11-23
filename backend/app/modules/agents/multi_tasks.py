@@ -1,0 +1,548 @@
+"""Leased, isolated role execution on the existing ARQ Worker."""
+
+import asyncio
+import copy
+import json
+import logging
+import uuid
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from app.core.config import get_settings
+from app.infrastructure.database.session import async_session_factory
+from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
+from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key
+from app.modules.agents import image_workflow, outbox
+from app.modules.agents.artifacts import inputs_for, publish
+from app.modules.agents.budgets import CapacityDeferred
+from app.modules.agents.contracts import fingerprint
+from app.modules.agents.leases import claim, fenced, renew
+from app.modules.agents.models import AgentCall, AgentRun
+from app.modules.agents.native import draft_content, draft_design, review_candidates, with_evidence
+from app.modules.agents.orchestrator import (
+    IMAGE_METHODS,
+    VERSION,
+    advance,
+    cancel_tree,
+    finish_root,
+    initialize,
+)
+from app.modules.agents.registry import AgentSpec
+from app.modules.agents.runtime import (
+    BudgetExhausted,
+    ExecutionContext,
+    RunCancelled,
+    execution_context,
+)
+from app.modules.agents.service import TERMINAL, add_event
+from app.modules.agents.skills import Skill
+from app.modules.projects.models import Project
+
+logger = logging.getLogger(__name__)
+
+
+class DeckPlanSummary(BaseModel):
+    goal: str
+    audience_summary: str
+    terminology: list[str] = Field(default_factory=list)
+
+
+class EvidenceAssessment(BaseModel):
+    conflicts: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+
+
+def chat_for(root, worker):
+    cfg = get_settings()
+    if root.skill_name in IMAGE_METHODS:
+        model = worker.get("skill_chat_model") or create_skill_chat_model(
+            root.input["text_model_config"]
+        )
+        return StructuredChatClient(
+            model=model, api_key=skill_api_key(), credential_name="SKILL_LLM_API_KEY"
+        )
+    frozen = root.input["text_model_config"]
+    settings = cfg.model_copy(
+        update={
+            "llm_model": frozen["model"],
+            "llm_base_url": frozen["base_url"],
+            "llm_thinking_enabled": frozen["thinking_enabled"],
+            "llm_timeout_seconds": frozen["timeout"],
+        }
+    )
+    return StructuredChatClient(
+        model=worker.get("chat_model") or create_chat_model(settings), api_key=cfg.llm_api_key
+    )
+
+
+async def require_tool(run, name):
+    spec = AgentSpec.model_validate(run.agent_spec)
+    if name not in spec.tools_for(Skill.model_validate(run.skill)):
+        raise ValueError("角色或阶段未授权此工具")
+    from app.modules.agents.budgets import reserve, settle
+
+    call = await reserve(run, "tool")
+    await settle(run, call)
+
+
+async def perform(run, root, refs, worker):
+    chat = chat_for(root, worker)
+    payloads = {r["kind"]: r["payload"] for r in refs}
+    sid = run.input.get("page_id")
+    image = root.skill_name in IMAGE_METHODS
+    feedback = run.input.get("feedback")
+    if run.stage == "plan":
+        summary = await chat.complete(
+            DeckPlanSummary,
+            system="基于已确认页清单总结目标、受众与术语。只输出JSON，不增删或重排已确认页面。",
+            user=json.dumps(
+                {
+                    "title": root.input["title"],
+                    "pages": root.input["outline_pages"],
+                    "instruction": root.instruction,
+                },
+                ensure_ascii=False,
+            ),
+            purpose="确认协作计划",
+            max_tokens=2000,
+        )
+        return "deck_plan", {
+            **summary.model_dump(),
+            "targets": root.input["targets"],
+            "page_count_mode": root.input.get("page_count_mode", "fixed"),
+        }
+    if run.stage == "evidence":
+        await require_tool(run, "search_project_sources")
+        entries = copy.deepcopy(root.input.get("sources", []))
+        gaps = []
+        if feedback and get_settings().firecrawl_api_key:
+            await require_tool(run, "search_web")
+            import httpx
+
+            from app.infrastructure.providers.travel import TravelProviders
+            from app.modules.travel.schemas import ResearchData
+
+            async with httpx.AsyncClient() as client:
+                provider = TravelProviders(client, get_settings(), ResearchData())
+                await provider.search(str(feedback)[:300])
+                for source in provider.data.sources:
+                    data = source.model_dump(mode="json")
+                    digest = fingerprint(data)
+                    entries.append(
+                        {
+                            "ref": f"R:{digest[:12]}",
+                            "source_id": digest,
+                            "source_version": digest,
+                            "section_id": digest,
+                            "content_hash": digest,
+                            **data,
+                        }
+                    )
+        assessment = await chat.complete(
+            EvidenceAssessment,
+            system=(
+                "只根据材料输出JSON conflicts和gaps。判断材料冲突及明确要求尚缺的证据，"
+                "不编造新来源；普通主题知识允许明确为概念性说明。"
+            ),
+            user=json.dumps({"sources": entries, "questions": feedback}, ensure_ascii=False),
+            purpose="核对证据",
+            max_tokens=2000,
+        )
+        return "evidence", {
+            "entries": entries,
+            "conflicts": assessment.conflicts,
+            "gaps": gaps + assessment.gaps,
+        }
+    if run.stage == "visual_system":
+        await require_tool(run, "plan_deck_design")
+        return "visual_system", await image_workflow.design_deck(chat, root.input, root.instruction)
+    if run.stage == "content":
+        await require_tool(run, "draft_page_content")
+        evidence = payloads.get("evidence", {})
+        feedback = {
+            "issues": feedback,
+            "evidence_gaps": evidence.get("gaps", []),
+            "evidence_conflicts": evidence.get("conflicts", []),
+            "brief": payloads.get("deck_plan"),
+            "previous": payloads.get("content"),
+        }
+        # Repair nodes inherit the evidence already bound to the previous content artifact.
+        entries = evidence.get("entries") or payloads.get("content", {}).get("source_entries", [])
+        supplemental = [entry for entry in entries if entry["ref"].startswith("R:")]
+        if image:
+            page = next(p for p in root.input["pages"] if p["id"] == sid)
+            snapshot = {**root.input, "sources": root.input["sources"] + supplemental}
+            result = await image_workflow.content_page(chat, snapshot, page, feedback)
+        else:
+            payload = with_evidence(root.input["payloads"][sid], supplemental)
+            result = await draft_content(chat, payload, feedback)
+        return "content", {**result, "source_entries": supplemental}
+    if run.stage == "design":
+        await require_tool(run, "draft_page_design")
+        return "design", await draft_design(
+            chat,
+            root.input["payloads"][sid],
+            payloads["content"],
+            sid,
+            {"id": root.input["theme_id"], "overrides": root.input["theme_overrides"]},
+            feedback,
+        )
+    if run.stage == "assets":
+        await require_tool(run, "generate_slide_image")
+        from app.modules.agents.assets import resolve_assets
+
+        return "design", await resolve_assets(run, root, payloads["design"], worker)
+    if run.stage == "visual_plan":
+        await require_tool(run, "plan_visual_slide")
+        page = next(p for p in root.input["pages"] if p["id"] == sid)
+        return "visual_plan", await image_workflow.plan_page(
+            chat,
+            root.input,
+            page,
+            payloads["visual_system"],
+            payloads["content"],
+            root.instruction + str(feedback or ""),
+        )
+    if run.stage == "image":
+        await require_tool(run, "generate_slide_image")
+        return "image", await image_workflow.generate_image(
+            run, root, payloads["visual_plan"], worker, feedback
+        )
+    if run.stage == "review_image":
+        await require_tool(run, "review_visual_slide")
+        return "visual_review", await image_workflow.review_image(
+            chat, root.input, payloads["image"], payloads["visual_system"]
+        )
+    if run.stage == "review":
+        await require_tool(run, "review_deck")
+        if image:
+            async with async_session_factory() as session:
+                candidates = {}
+                for page_id, image_id in root.state["image"].items():
+                    image_run = await session.get(AgentRun, uuid.UUID(image_id))
+                    review_run = await session.get(
+                        AgentRun, uuid.UUID(root.state["reviews"][page_id])
+                    )
+                    candidates[page_id] = image_workflow.review_candidate(
+                        image_run.result, review_run.result
+                    )
+        else:
+            candidates = {
+                next(c["payload"]["slide"]["id"] for c in [ref]): ref["payload"] for ref in refs
+            }
+        sources = {s["ref"]: s for s in root.input["sources"]}
+        for candidate in candidates.values():
+            sources.update({s["ref"]: s for s in candidate.get("source_entries", [])})
+        result = await review_candidates(chat, candidates, list(sources.values()))
+        if not image:
+            from app.modules.decks.models import Slide
+            from app.modules.decks.quality import build_quality_report
+            from app.modules.decks.service import load_slides
+
+            async with async_session_factory() as session:
+                project = await session.get(Project, root.project_id)
+                rows = await load_slides(session, root.project_id)
+                shadows = []
+                for row in rows:
+                    value = candidates.get(str(row.id))
+                    if value:
+                        content = value["slide"]
+                        shadows.append(
+                            Slide(
+                                id=row.id,
+                                project_id=row.project_id,
+                                outline_page_id=row.outline_page_id,
+                                position=row.position,
+                                title=row.title,
+                                status="ready",
+                                revision=row.revision,
+                                **{
+                                    k: content.get(k)
+                                    for k in [
+                                        "blocks",
+                                        "layout_tree",
+                                        "layout_mode",
+                                        "layout_id",
+                                        "speaker_notes",
+                                    ]
+                                },
+                                issues=value["issues"],
+                            )
+                        )
+                    else:
+                        shadows.append(row)
+                quality = build_quality_report(project, shadows)
+            for index, issue in enumerate(quality.issues):
+                if issue.slide_id in candidates or not issue.slide_id:
+                    result["issues"].append(
+                        {
+                            "issue_id": f"delivery:{index}",
+                            "severity": issue.severity,
+                            "owner": "design",
+                            "page_id": issue.slide_id or next(iter(candidates)),
+                            "block_id": issue.slot_id,
+                            "message": issue.message,
+                            "evidence": issue.code or "export_check",
+                            "acceptance": "通过原有交付校验",
+                        }
+                    )
+        return "review", result
+    raise ValueError("执行器不支持此阶段")
+
+
+async def projection(session, project, root, run, kind, result):
+    """One-way compatibility projection, in the fenced artifact transaction."""
+    if root.skill_name not in IMAGE_METHODS:
+        return
+    from app.modules.image_decks.service import signature
+
+    state = copy.deepcopy(project.image_deck)
+    if signature(project) != root.input["signature"] or state.get("active_run_id") != str(root.id):
+        raise ValueError("图片项目输入或运行归属已变化")
+    sid = run.input.get("page_id")
+    page = next((p for p in state["pages"] if p["id"] == sid), None)
+    if kind == "visual_system":
+        state["design_plan"] = result
+        state["design_sample_version"] = root.input.get("sample_version")
+    elif kind == "visual_plan":
+        page.update(
+            prompt=result["prompt"],
+            visible_text=result["visible_text"],
+            speaker_notes=result["speaker_notes"],
+            stage="image",
+        )
+    elif kind == "image":
+        page["versions"] = [*page.get("versions", []), result]
+        page.update(url=result["url"], stage="reviewing", status="generating")
+    elif kind == "visual_review":
+        version = next(v for v in page["versions"] if v["id"] == result["version_id"])
+        version["review"] = result
+        if result["acceptable"]:
+            page.update(
+                selected_version=version["id"],
+                url=version["url"],
+                status="ready",
+                stage="ready",
+                completed_run_id=str(root.id),
+                error=None,
+            )
+        else:
+            page.update(status="pending", stage="repairing", error="；".join(result["issues"]))
+    state["revision"] = state.get("revision", 0) + 1
+    project.image_deck = state
+
+
+async def finish_child(run, context, refs, kind=None, result=None, error=None, status="completed"):
+    async with async_session_factory() as session:
+        project = await session.get(Project, run.project_id, with_for_update=True)
+        root = await session.get(AgentRun, run.root_run_id, with_for_update=True)
+        row = await fenced(session, run.id, run.lease_owner, run.fencing_token)
+        if root.cancel_requested or root.status in TERMINAL:
+            raise RunCancelled()
+        uncertain = await session.scalar(
+            select(AgentCall).where(
+                AgentCall.run_id == row.id,
+                AgentCall.kind == "image",
+                AgentCall.status == "reserved",
+            )
+        )
+        if uncertain:
+            uncertain.status = "external_outcome_unknown"
+            status = "waiting_user"
+            error = "生图请求结果不确定，重发可能再次计费"
+            result = None
+            state = copy.deepcopy(root.state)
+            state.setdefault("paused_at", datetime.now(UTC).isoformat())
+            root.state = state
+        if result is not None:
+            artifact = await publish(session, row, kind, result, refs)
+            await projection(session, project, root, row, kind, result)
+            row.result = result
+            event = {"artifact_id": str(artifact.id), "content_hash": artifact.data["content_hash"]}
+        else:
+            event = {}
+        row.status, row.error, row.finish_reason = status, error, status
+        row.lease_owner, row.lease_until = None, None
+        row.state = copy.deepcopy(context.state)
+        row.state["elapsed_seconds"] = context.elapsed
+        data = {
+            **event,
+            "child_run_id": str(row.id),
+            "agent_role": row.agent_role,
+            "stage": row.stage,
+            "page_id": row.input.get("page_id"),
+            "status": status,
+            "message": error or "阶段产物已保存",
+        }
+        await add_event(session, row, status, data)
+        await add_event(session, root, "child_completed", data)
+        await session.commit()
+
+
+async def execute_multi_agent_run(worker, run_id):
+    run = await claim(uuid.UUID(run_id))
+    if run is None:
+        return
+    if run.executor_version != VERSION:
+        return
+    root = run
+    if run.root_run_id:
+        async with async_session_factory() as session:
+            root = await session.get(AgentRun, run.root_run_id)
+            refs = await inputs_for(session, run)
+    else:
+        refs = []
+    spec = AgentSpec.model_validate(run.agent_spec)
+    context = ExecutionContext(
+        skill=Skill.model_validate(run.skill),
+        role_spec=spec,
+        durable_run=run if run.root_run_id else None,
+        state=copy.deepcopy(run.state),
+        max_model_calls=50,
+        max_tokens=512000,
+        timeout_seconds=run.state.get("elapsed_seconds", 0)
+        + max(1, int((run.deadline - datetime.now(UTC)).total_seconds())),
+    )
+    context.state["task_instruction"] = run.instruction
+    parent = asyncio.current_task()
+
+    async def record(kind, data, current):
+        async with async_session_factory() as session:
+            parent_row = await session.get(AgentRun, root.id, with_for_update=True)
+            row = await fenced(session, run.id, run.lease_owner, run.fencing_token)
+            if parent_row.cancel_requested:
+                raise RunCancelled()
+            row.state = copy.deepcopy(current)
+            row.state["elapsed_seconds"] = context.elapsed
+            safe = {
+                "message": data.get("message", "正在执行角色任务"),
+                "child_run_id": str(run.id),
+                "agent_role": run.agent_role,
+                "stage": run.stage,
+                "page_id": run.input.get("page_id"),
+            }
+            await add_event(session, row, kind, safe)
+            if row.id != parent_row.id:
+                await add_event(session, parent_row, "child_progress", safe)
+            await session.commit()
+
+    context.record = record
+    token = execution_context.set(context)
+
+    async def heartbeat():
+        while True:
+            await asyncio.sleep(10)
+            try:
+                await renew(run.id, run.lease_owner, run.fencing_token)
+            except Exception:
+                parent.cancel("lease_lost")
+                return
+
+    monitor = asyncio.create_task(heartbeat())
+    try:
+        async with asyncio.timeout(max(1, context.timeout_seconds - context.elapsed)):
+            if not run.root_run_id:
+                await initialize(run)
+            else:
+                kind, result = await perform(run, root, refs, worker)
+                await finish_child(run, context, refs, kind, result)
+    except CapacityDeferred:
+        async with async_session_factory() as session:
+            await session.get(AgentRun, root.id, with_for_update=True)
+            row = await fenced(session, run.id, run.lease_owner, run.fencing_token)
+            row.status = "pending"
+            row.state = {
+                **row.state,
+                "not_before": (datetime.now(UTC) + timedelta(seconds=3)).isoformat(),
+            }
+            row.lease_owner, row.lease_until = None, None
+            await session.commit()
+    except RunCancelled:
+        pass
+    except asyncio.CancelledError:
+        # A crashed/retired worker cannot commit. Lease recovery decides whether reissuing is safe.
+        raise
+    except Exception as error:
+        from app.infrastructure.llm.errors import MODEL_ERROR_LABELS, safe_error_details
+
+        details = safe_error_details(error)
+        logger.warning(
+            "multi-agent stage failed run=%s stage=%s details=%s", run.id, run.stage, details
+        )
+        message = (
+            str(error)[:500]
+            if isinstance(error, (ValueError, BudgetExhausted, TimeoutError))
+            else MODEL_ERROR_LABELS.get(details["error_code"], "阶段执行失败，可重试失败任务")
+        )
+        status = (
+            "budget_exhausted" if isinstance(error, (BudgetExhausted, TimeoutError)) else "failed"
+        )
+        if run.root_run_id:
+            with suppress(RunCancelled):
+                await finish_child(run, context, refs, error=message, status=status)
+        else:
+            async with async_session_factory() as session:
+                project = await session.get(Project, run.project_id, with_for_update=True)
+                row = await fenced(session, run.id, run.lease_owner, run.fencing_token)
+                await cancel_tree(session, row)
+                row.cancel_requested = False
+                await finish_root(session, project, row, status, message)
+                await session.commit()
+    finally:
+        monitor.cancel()
+        with suppress(asyncio.CancelledError):
+            await monitor
+        execution_context.reset(token)
+    await advance(root.id)
+    await publish_domain_progress(root.id)
+    await outbox.flush(worker.get("redis"))
+
+
+async def reconcile_multi_agent_runs(worker):
+    async with async_session_factory() as session:
+        roots = (
+            await session.scalars(
+                select(AgentRun)
+                .where(
+                    AgentRun.execution_mode == "multi",
+                    AgentRun.parent_run_id.is_(None),
+                    AgentRun.status.not_in(TERMINAL),
+                )
+                .limit(100)
+            )
+        ).all()
+    for root in roots:
+        if root.state.get("graph_initialized"):
+            await advance(root.id)
+        elif root.status == "queued" or (
+            root.status == "running" and root.lease_until and root.lease_until <= datetime.now(UTC)
+        ):
+            async with async_session_factory() as session:
+                row = await session.get(AgentRun, root.id, with_for_update=True)
+                if row.status == "running" and row.lease_until > datetime.now(UTC):
+                    continue
+                row.status = "queued"
+                await outbox.enqueue(session, row)
+                await session.commit()
+    await outbox.flush(worker.get("redis"))
+
+
+async def publish_domain_progress(root_id):
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, root_id)
+    if root and root.skill_name == "slide-writing":
+        from app.modules.decks.tasks import _publish
+
+        kind = (
+            "completed"
+            if root.status == "completed"
+            else "failed"
+            if root.status in TERMINAL
+            else "slide_started"
+        )
+        await _publish(
+            root.project_id, kind, root.state.get("progress", "各角色正在协作"), None, None
+        )

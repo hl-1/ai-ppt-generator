@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -63,7 +64,7 @@ async def start_run(body: RunCreate, project: OwnedProject, session: SessionDep,
 async def list_runs(project: OwnedProject, session: SessionDep):
     rows = await session.scalars(
         select(AgentRun)
-        .where(AgentRun.project_id == project.id)
+        .where(AgentRun.project_id == project.id, AgentRun.parent_run_id.is_(None))
         .order_by(AgentRun.created_at.desc())
         .limit(100)
     )
@@ -79,6 +80,15 @@ async def get_run(run_id: uuid.UUID, project: OwnedProject, session: SessionDep)
 async def cancel_run(run_id: uuid.UUID, project: OwnedProject, session: SessionDep):
     await session.refresh(project, with_for_update=True)
     row = await owned_run(session, project, run_id, lock=True)
+    if row.execution_mode == "multi" and row.parent_run_id:
+        raise HTTPException(409, "请通过根任务取消协作")
+    if row.execution_mode == "multi" and row.status not in TERMINAL:
+        from app.modules.agents.orchestrator import cancel_tree, finish_root
+
+        await cancel_tree(session, row)
+        await finish_root(session, project, row, "cancelled")
+        await session.commit()
+        return public_run(row)
     if row.status not in TERMINAL:
         row.cancel_requested = True
         if row.status == "queued":
@@ -134,6 +144,18 @@ async def retry_run(
     queue: QueueDep,
 ):
     row = await owned_run(session, project, run_id)
+    if row.execution_mode == "multi":
+        if row.parent_run_id:
+            raise HTTPException(409, "请通过根任务补做失败阶段")
+        from app.modules.agents.decisions import retry_workflow
+        from app.modules.agents.orchestrator import advance
+        from app.modules.agents.outbox import flush
+
+        await retry_workflow(session, project, row, body.request_key)
+        await advance(row.id)
+        await flush(queue)
+        await session.refresh(row)
+        return public_run(row)
     if row.status not in TERMINAL:
         raise HTTPException(409, "任务仍在执行")
     slide_id = row.input.get("slide_id")
@@ -170,6 +192,70 @@ async def retry_run(
     )
     await dispatch(new, queue)
     return public_run(new)
+
+
+@router.get("/agent-runs/{run_id}/children", response_model=list[RunPublic])
+async def children(
+    run_id: uuid.UUID, project: OwnedProject, session: SessionDep, offset: int = 0, limit: int = 100
+):
+    await owned_run(session, project, run_id)
+    rows = await session.scalars(
+        select(AgentRun)
+        .where(AgentRun.root_run_id == run_id, AgentRun.project_id == project.id)
+        .order_by(AgentRun.created_at, AgentRun.id)
+        .offset(max(0, offset))
+        .limit(min(500, max(1, limit)))
+    )
+    return [public_run(row) for row in rows]
+
+
+@router.get("/agent-runs/{run_id}/artifacts")
+async def artifacts(
+    run_id: uuid.UUID, project: OwnedProject, session: SessionDep, offset: int = 0, limit: int = 100
+):
+    await owned_run(session, project, run_id)
+    rows = await session.scalars(
+        select(AgentArtifact)
+        .join(AgentRun, AgentRun.id == AgentArtifact.run_id)
+        .where(
+            AgentRun.project_id == project.id,
+            (AgentRun.id == run_id) | (AgentRun.root_run_id == run_id),
+        )
+        .order_by(AgentArtifact.created_at, AgentArtifact.id)
+        .offset(max(0, offset))
+        .limit(min(500, max(1, limit)))
+    )
+    return [
+        {"id": str(row.id), "run_id": str(row.run_id), "kind": row.kind, "data": row.data}
+        for row in rows
+    ]
+
+
+class RecoveryDecision(BaseModel):
+    child_run_id: uuid.UUID
+    expected_hash: str = Field(min_length=64, max_length=64)
+    request_key: str = Field(min_length=1, max_length=100)
+    decision: Literal["resend"] = "resend"
+
+
+@router.post("/agent-runs/{run_id}/decisions", response_model=RunPublic)
+async def decisions(
+    run_id: uuid.UUID,
+    body: RecoveryDecision,
+    project: OwnedProject,
+    session: SessionDep,
+    queue: QueueDep,
+):
+    from app.modules.agents.decisions import decide_resend
+    from app.modules.agents.orchestrator import advance
+    from app.modules.agents.outbox import flush
+
+    row = await owned_run(session, project, run_id)
+    await decide_resend(session, project, row, body)
+    await advance(row.id)
+    await flush(queue)
+    await session.refresh(row)
+    return public_run(row)
 
 
 @router.get("/conversation/messages", response_model=list[MessagePublic])

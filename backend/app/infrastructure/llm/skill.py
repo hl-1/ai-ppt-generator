@@ -34,6 +34,8 @@ def skill_model_config() -> dict:
         "base_url": settings.skill_llm_base_url.rstrip("/"),
         "model": settings.skill_llm_model,
         "wire_api": "responses",
+        "timeout_seconds": settings.skill_llm_timeout_seconds,
+        "streaming": settings.skill_llm_streaming,
         "reasoning_effort": settings.skill_llm_reasoning_effort,
     }
 
@@ -49,10 +51,12 @@ def create_skill_chat_model(
         use_responses_api=True,
         reasoning={"effort": config["reasoning_effort"]},
         store=False,
-        timeout=get_settings().skill_llm_timeout_seconds,
-        stream_chunk_timeout=get_settings().skill_llm_timeout_seconds,
+        timeout=config.get("timeout_seconds", get_settings().skill_llm_timeout_seconds),
+        stream_chunk_timeout=config.get(
+            "timeout_seconds", get_settings().skill_llm_timeout_seconds
+        ),
         max_tokens=16384,
         max_retries=0,
         http_async_client=http_async_client,
-        streaming=get_settings().skill_llm_streaming,
+        streaming=config.get("streaming", get_settings().skill_llm_streaming),
     )

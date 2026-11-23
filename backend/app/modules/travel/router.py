@@ -79,6 +79,10 @@ async def get_research(project: OwnedProject, session: SessionDep):
     "/projects/{project_id}/travel/refresh", response_model=TravelResearchAccepted, status_code=202
 )
 async def refresh(project: OwnedProject, session: SessionDep, queue: QueueDep):
+    from app.modules.agents.orchestrator import assert_admission
+
+    await session.refresh(project, with_for_update=True)
+    await assert_admission(session, project, multi_only=True)
     _ensure_outline_unlocked(project)
     if not is_travel(project):
         raise HTTPException(422, "此项目不是旅游规划")

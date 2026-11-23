@@ -171,12 +171,22 @@ async def create_image_run(session, project, body):
         state={"prepared": {"kind": "image-deck"}},
         event_seq=0,
     )
+    from app.modules.agents.orchestrator import configure, enabled
+
+    if enabled(body):
+        configure(run, project)
+        run.input["pages"] = [
+            {**page, "position": i} for i, page in enumerate(run.input["pages"], 1)
+        ]
     state.update(
         phase="generating", active_run_id=str(run.id), revision=state.get("revision", 0) + 1
     )
     project.image_deck, project.status = state, "generating"
     session.add(run)
     await session.flush()
+    if run.execution_mode == "multi":
+        from app.modules.agents.outbox import enqueue
+        await enqueue(session, run)
     session.add(
         AgentMessage(
             conversation_id=thread.id,

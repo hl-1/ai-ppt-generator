@@ -72,6 +72,10 @@ async def prepare_domain(run: AgentRun, kind: str):
         return context.state["prepared"]
     async with async_session_factory() as session:
         project = await session.get(Project, run.project_id, with_for_update=True)
+        if run.execution_mode == "multi":
+            from app.modules.agents.leases import fenced
+
+            await fenced(session, run.id, run.lease_owner, run.fencing_token)
         from app.modules.outlines.inputs import project_input_signature
 
         if project_input_signature(project) != run.input["input_version"]:
@@ -120,7 +124,10 @@ async def prepare_domain(run: AgentRun, kind: str):
             if any(s.status == "generating" for s in await load_slides(session, project.id)):
                 raise ValueError("页面正在生成")
             pending = await sync_slides(
-                session, project, regenerate_all=run.input["regenerate_all"]
+                session,
+                project,
+                regenerate_all=run.input["regenerate_all"],
+                preserve_content=run.execution_mode == "multi",
             )
             state["slide_ids"] = [str(s.id) for s in pending]
             await clear_cancel(project.id)

@@ -141,6 +141,9 @@ async def generate_outline(
     queue: QueueDep,
 ) -> OutlineGenerateAccepted:
     await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
+    from app.modules.agents.orchestrator import assert_admission
+
+    await assert_admission(session, project, multi_only=True)
     await session.refresh(project, ["outline"])
     if project.page_count_mode == "auto" and project.outline is None and project.outline_proposal:
         from app.modules.outlines.proposal import approved_proposal

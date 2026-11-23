@@ -58,10 +58,11 @@
   },
   "deck-review": {
     "description": "定位整稿的重复、证据、排版和一致性问题。",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "tools": [
       "review_deck",
-      "validate_slide"
+      "validate_slide",
+      "review_visual_slide"
     ],
     "output": "ExportCheckReport"
   },
@@ -106,5 +107,26 @@
       "generate_slide_image"
     ],
     "output": "ImageDeckResult"
+  },
+  "slide-content": {
+    "description": "根据大纲和证据生成不含几何布局的内容草稿。",
+    "version": "1.0.0",
+    "tools": [
+      "draft_page_content",
+      "search_project_sources"
+    ],
+    "output": "PageContentDraft@1"
+  },
+  "slide-design": {
+    "description": "根据冻结内容生成布局和图片候选。",
+    "version": "1.0.0",
+    "tools": [
+      "draft_page_design",
+      "plan_deck_design",
+      "plan_visual_slide",
+      "generate_slide_image",
+      "validate_slide"
+    ],
+    "output": "PageDesignDraft@1"
   }
 }
