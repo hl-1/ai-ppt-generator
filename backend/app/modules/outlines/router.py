@@ -13,12 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_queue
 from app.api.sse import event_stream_response
 from app.engine.content.evidence import evidence_problem, prepare_page_plan
+from app.engine.content.image_outline import image_outline_page
+from app.engine.content.outline import OutlinePage
 from app.engine.layout.layout import load_layouts
 from app.engine.quality.topic_uniqueness import find_duplicate_topic_pages
 from app.infrastructure.database.session import get_session
 from app.infrastructure.llm.base import OutlineSourceSection
 from app.infrastructure.llm.errors import InvalidOutlineOutputError, LLMNotConfiguredError
 from app.infrastructure.llm.factory import create_outline_generator
+from app.infrastructure.llm.skill import SKILL_METHODS
 from app.modules.decks.service import invalidate_outline_slides
 from app.modules.outlines.errors import outline_failure
 from app.modules.outlines.inputs import migrate_outline_signature, outline_input_matches
@@ -75,7 +78,12 @@ def _ensure_draft(outline: ProjectOutline) -> None:
 async def _validate_pages(project: Project, pages: list, session: AsyncSession) -> None:
     from app.modules.projects.schemas import MAX_PAGE_COUNT
 
-    limit = max(MAX_PAGE_COUNT, project.page_count if is_travel(project) else 0)
+    skill_mode = project.generation_method in SKILL_METHODS
+    limit = (
+        30
+        if project.generation_method == "baoyu-slide-deck"
+        else max(MAX_PAGE_COUNT, project.page_count if is_travel(project) else 0)
+    )
     if len(pages) > limit:
         raise HTTPException(422, f"大纲页数不能超过 {limit} 页")
     sources = {
@@ -93,25 +101,27 @@ async def _validate_pages(project: Project, pages: list, session: AsyncSession) 
         ):
             raise HTTPException(409, "旅行资料已更新或失效，请重新生成大纲")
         sources.update({section.ref: section.text for section in travel_sections(research)})
-        from app.modules.travel.outline import travel_coverage_issues
+        if not skill_mode:
+            from app.modules.travel.outline import travel_coverage_issues
 
-        problems = travel_coverage_issues(pages, travel_context(research))
-        if problems:
-            raise HTTPException(422, "；".join(problems))
+            problems = travel_coverage_issues(pages, travel_context(research))
+            if problems:
+                raise HTTPException(422, "；".join(problems))
     for page in pages:
         if any(ref not in sources for ref in page.source_refs):
             raise HTTPException(status_code=422, detail=f"{page.title}：引用的来源不存在")
-        for item in page.evidence:
+        for item in page.evidence if not skill_mode else []:
             problem = evidence_problem(item, sources)
             if problem:
                 raise HTTPException(status_code=422, detail=f"{page.title}：{problem}")
-    valid_layouts = load_layouts()
-    invalid = sorted({page.layout_id for page in pages if page.layout_id not in valid_layouts})
-    if invalid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"大纲包含未知布局：{'、'.join(invalid)}",
-        )
+    if not skill_mode:
+        valid_layouts = load_layouts()
+        invalid = sorted({page.layout_id for page in pages if page.layout_id not in valid_layouts})
+        if invalid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"大纲包含未知布局：{'、'.join(invalid)}",
+            )
     if len(pages) != project.page_count:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -342,9 +352,14 @@ async def update_outline(
         for j, section in enumerate(source.sections, 1)
     }
     topic_mode = any(source.kind == "topic" for source in project.sources)
-    prepared_pages = [
-        prepare_page_plan(page, sources, topic_mode=topic_mode) for page in body.pages
-    ]
+    prepared_pages = (
+        [
+            OutlinePage(**image_outline_page(page.model_dump()), layout_id="bullets")
+            for page in body.pages
+        ]
+        if project.generation_method in SKILL_METHODS
+        else [prepare_page_plan(page, sources, topic_mode=topic_mode) for page in body.pages]
+    )
     await invalidate_outline_slides(
         session,
         project,
@@ -368,6 +383,8 @@ async def fit_outline_page_evidence(
     session: SessionDep,
 ) -> ProjectOutline:
     """按用户选择的图表类型，用来源材料重构一页大纲。"""
+    if project.generation_method in SKILL_METHODS:
+        raise HTTPException(422, "图片式 Skill 由自身设计流程规划页面，不使用原生图表重构")
     outline = _outline_or_404(project)
     _ensure_draft(outline)
     _ensure_revision(outline, body.revision)
@@ -470,7 +487,9 @@ async def confirm_outline(
         outline.input_signature = migrated
     pages = [*map(_page_from_dict, outline.pages)]
     await _validate_pages(project, pages, session)
-    if any(source.kind == "topic" for source in project.sources):
+    if project.generation_method not in SKILL_METHODS and any(
+        source.kind == "topic" for source in project.sources
+    ):
         duplicates = find_duplicate_topic_pages(pages, travel_mode=is_travel(project))
         if duplicates:
             raise HTTPException(

@@ -2,6 +2,7 @@
 
 import json
 
+from app.engine.content.image_outline import image_outline_page
 from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.llm.errors import InvalidModelOutputError
 from app.infrastructure.llm.normalization import model_output_feedback
@@ -40,6 +41,7 @@ async def _plan(chat, schema, system, payload, *, purpose, validate, images=None
 async def plan_deck_design(
     chat: StructuredChatClient, payload: dict, *, images=None
 ) -> DeckDesignPlan:
+    payload = {**payload, "pages": [image_outline_page(page) for page in payload["pages"]]}
     expected = {str(page["id"]) for page in payload["pages"]}
 
     def validate(plan):
@@ -71,6 +73,8 @@ async def plan_deck_design(
 
 
 async def plan_visual_slide(chat: StructuredChatClient, payload: dict) -> VisualSlidePlan:
+    # Also protect retries of runs whose frozen input predates this contract.
+    payload = {**payload, "page": image_outline_page(payload["page"])}
     system = (
         "你是幻灯片视觉设计师。只规划输入 page 对应的这一页，"
         "输出一个 JSON 对象，字段为 prompt、visible_text 和 speaker_notes。"

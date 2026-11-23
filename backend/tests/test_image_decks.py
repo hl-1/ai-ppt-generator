@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from PIL import Image
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
+from sqlalchemy import select
 
 from app.api.deps import get_queue
 from app.core.config import get_settings
@@ -179,6 +180,82 @@ async def execute(run, provider):
     await execute_agent_run(
         {"skill_chat_model": object(), "skill_image_provider": provider}, run["id"]
     )
+
+
+@pytest.mark.parametrize("method", ["baoyu-slide-deck", "codex-ppt"])
+async def test_skill_planners_drop_native_fields_and_replace_legacy_design_cache(
+    client, planner, monkeypatch, method
+):
+    from app.engine.content.image_outline import IMAGE_OUTLINE_CONTRACT
+
+    design_inputs = []
+    fake_complete = StructuredChatClient.complete
+
+    async def capture(self, schema, **kwargs):
+        if schema is DeckDesignPlan:
+            design_inputs.append(json.loads(kwargs["user"]))
+        return await fake_complete(self, schema, **kwargs)
+
+    monkeypatch.setattr(StructuredChatClient, "complete", capture)
+    headers = await _sign_up(client)
+    base = await project(client, headers, method)
+    project_id = uuid.UUID(base.rsplit("/", 1)[1])
+    async with async_session_factory() as session:
+        outline = await session.scalar(
+            select(ProjectOutline).where(ProjectOutline.project_id == project_id)
+        )
+        legacy_pages = copy.deepcopy(outline.pages)
+        for page in legacy_pages:
+            page.update(
+                visual="用自由构图呈现系统组件关系",
+                narrative_role="performance",
+                evidence_kind="trend",
+                visual_type="line",
+                evidence=[{"source_ref": "S1:1", "quote": "旧图表证据"}],
+                planning_notes=["旧版布局要求"],
+                image_plan={"subject": "旧图库对象", "queries": ["legacy stock"]},
+            )
+        outline.pages = legacy_pages
+        await session.commit()
+
+    first, _ = await launch(client, base, headers, "sample")
+    images = Images()
+    await execute(first, images)
+    assert len(design_inputs) == 1
+    async with async_session_factory() as session:
+        row = await session.get(Project, project_id)
+        state = copy.deepcopy(row.image_deck)
+        state.pop("outline_contract")
+        assert state["design_plan"]
+        row.image_deck = state
+        await session.commit()
+    second, _ = await launch(client, base, headers, "sample")
+    async with async_session_factory() as session:
+        run = await session.get(AgentRun, uuid.UUID(second["id"]))
+        assert run.input["outline_contract"] == IMAGE_OUTLINE_CONTRACT
+        assert run.input["design_plan"] is None
+        assert "layout_id" not in run.input["pages"][0]
+        # Old runs can still carry native fields in frozen input. The actual
+        # model boundaries must filter these too, without changing the source.
+        run.input = {**run.input, "pages": legacy_pages}
+        await session.commit()
+    await execute(second, images)
+    assert len(design_inputs) == 2
+    for page in [p for call in design_inputs for p in call["pages"]] + [
+        call["page"] for call in planner
+    ]:
+        assert page["visual"] == "用自由构图呈现系统组件关系"
+        assert page["source_refs"] == ["S1:1"]
+        assert not {
+            "layout_id",
+            "narrative_role",
+            "evidence_kind",
+            "visual_type",
+            "image_plan",
+            "evidence",
+            "planning_notes",
+        }.intersection(page)
+    assert "image_plan" in legacy_pages[0]
 
 
 def test_configuration_isolation_and_pinned_resources(monkeypatch):

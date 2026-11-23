@@ -1,5 +1,13 @@
 import { Check, GripVertical, Loader2, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
-import { type ReactNode, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { WorkbenchHeader } from '@/components/WorkbenchHeader'
 import { Button } from '@/components/ui/Button'
 import {
@@ -11,7 +19,11 @@ import {
 } from '@/features/outline/api'
 import { outlineRequestErrorMessage } from '@/features/outline/errors'
 import { OutlineExecutionView } from '@/features/outline/OutlineExecutionView'
-import { INITIAL_REVIEW_STATUS, type OutlineReviewHandle, type OutlineReviewStatus } from '@/features/outline/review'
+import {
+  INITIAL_REVIEW_STATUS,
+  type OutlineReviewHandle,
+  type OutlineReviewStatus,
+} from '@/features/outline/review'
 import type { Outline, OutlinePage } from '@/features/outline/types'
 import { useConfirmAndGenerate } from '@/features/outline/useConfirmAndGenerate'
 import { useOutlineProgress } from '@/features/outline/useOutlineProgress'
@@ -172,6 +184,7 @@ function OutlineEditor({
   const [blueprint, setBlueprint] = useState(outline.blueprint)
   const [themeId, setThemeId] = useState(project.theme_id)
   const target = project.page_count
+  const skillMode = project.generation_method !== 'native'
   const pageLimit = project.generation_method === 'baoyu-slide-deck' ? 30 : PAGE_COUNT_RANGE.max
   const isTopicProject = project.sources.some((source) => source.kind === 'topic')
 
@@ -195,13 +208,14 @@ function OutlineEditor({
     [outline.pages, pages, blueprint, outline.blueprint],
   )
   const countValid = pages.length === target
-  const incomplete = pages.some(pageIncomplete)
+  const incomplete = pages.some((page) => pageIncomplete(page, skillMode))
   // 刚点「+ 要点」的空行：暂停 autosave，避免 normalize 后空行被立刻清掉
   const draftingPoint = pages.some((page) =>
     page.key_points.some((point) => point.trim().length === 0),
   )
   const persisting = save.isPending || updateProject.isPending || refit.isPending
   const autosave = useAutosave({
+    skillMode,
     blueprint,
     revision: outline.revision,
     pages,
@@ -242,9 +256,12 @@ function OutlineEditor({
     onReviewStatusChange?.({ busy: blockedReason !== null, confirming: starting, blockedReason })
   }, [blockedReason, starting, onReviewStatusChange])
 
-  useEffect(() => () => {
-    onReviewStatusChange?.(INITIAL_REVIEW_STATUS)
-  }, [onReviewStatusChange])
+  useEffect(
+    () => () => {
+      onReviewStatusChange?.(INITIAL_REVIEW_STATUS)
+    },
+    [onReviewStatusChange],
+  )
 
   const drag = useDragSort((from, to) => setPages((current) => moveItem(current, from, to)))
 
@@ -257,6 +274,7 @@ function OutlineEditor({
     visualType: VisualType,
     optimisticPage: OutlinePage,
   ) => {
+    if (skillMode) return
     const current = pages[index]
     if (visualType === 'photo' || visualType === 'illustration') return
     if (!current?.id) return
@@ -301,6 +319,7 @@ function OutlineEditor({
   }
 
   const changePageMode = (index: number, value: OutlineModeValue) => {
+    if (skillMode) return
     const page = pages[index]
     if (!page) return
     const next = applyModeChoice(page, value)
@@ -334,7 +353,7 @@ function OutlineEditor({
       // 对话和右侧按钮共用此入口，保留本地选择的主题与最新大纲。
       await launch.mutateAsync({
         revision: outline.revision,
-        ...(dirty ? { pages: normalizePages(pages), blueprint } : {}),
+        ...(dirty ? { pages: normalizePages(pages, skillMode), blueprint } : {}),
         ...(themeId === project.theme_id ? {} : { themeId }),
       })
     } finally {
@@ -360,7 +379,9 @@ function OutlineEditor({
             countValid ? 'bg-surface-soft text-ink-muted' : 'bg-warning/12 text-warning',
           )}
         >
-          {project.page_count_mode === 'auto' ? `${pages.length} 页 · AI 规划` : `${pages.length} / ${target} 页`}
+          {project.page_count_mode === 'auto'
+            ? `${pages.length} 页 · AI 规划`
+            : `${pages.length} / ${target} 页`}
         </span>
       }
       actions={
@@ -387,7 +408,11 @@ function OutlineEditor({
           <Button
             size="sm"
             disabled={incomplete || draftingPoint || starting || persisting || regenerate.isPending}
-            onClick={() => void startGeneration().catch(() => { /* actionError 显示具体原因 */ })}
+            onClick={() =>
+              void startGeneration().catch(() => {
+                /* actionError 显示具体原因 */
+              })
+            }
           >
             {starting ? (
               <Loader2 className="size-4 animate-spin" />
@@ -397,8 +422,12 @@ function OutlineEditor({
             {starting
               ? '启动中…'
               : project.generation_method === 'codex-ppt'
-                ? project.page_count_mode === 'auto' ? '确认方案并生成样张' : '生成代表样张'
-                : project.page_count_mode === 'auto' ? '确认方案并生成 PPT' : '生成 PPT'}
+                ? project.page_count_mode === 'auto'
+                  ? '确认方案并生成样张'
+                  : '生成代表样张'
+                : project.page_count_mode === 'auto'
+                  ? '确认方案并生成 PPT'
+                  : '生成 PPT'}
           </Button>
         </>
       }
@@ -434,10 +463,13 @@ function OutlineEditor({
                 AI 页数方案 · {pages.length} 页
               </h3>
               {blueprint?.page_count_reason && (
-                <p className="mt-2 text-sm leading-6 text-ink-soft">{blueprint.page_count_reason}</p>
+                <p className="mt-2 text-sm leading-6 text-ink-soft">
+                  {blueprint.page_count_reason}
+                </p>
               )}
               <p className="mt-2 text-sm leading-6 text-ink-muted">
-                下方是逐页设计。可以直接增删页、调整要点，或在左侧补充要求重新规划；确认后再生成 PPT。
+                下方是逐页设计。可以直接增删页、调整要点，或在左侧补充要求重新规划；确认后再生成
+                PPT。
               </p>
             </section>
           )}
@@ -453,7 +485,9 @@ function OutlineEditor({
 
           {blueprint && (
             <section className="mb-5 rounded-2xl border border-line bg-surface p-5">
-              <h3 className="text-[15px] font-semibold">整套汇报主线</h3>
+              <h3 className="text-[15px] font-semibold">
+                {skillMode ? '整套叙事主线' : '整套汇报主线'}
+              </h3>
               <label className="mt-3 block text-sm text-ink-muted">
                 核心判断
                 <textarea
@@ -472,11 +506,11 @@ function OutlineEditor({
               </label>
               <p className="mt-2 text-[15px] text-ink-soft">{blueprint.narrative?.join(' → ')}</p>
               <label className="mt-3 block text-sm text-ink-muted">
-                决策诉求
+                {skillMode ? '总结或行动' : '决策诉求'}
                 <input
                   value={blueprint.decision_request ?? ''}
                   maxLength={300}
-                  aria-label="整套决策诉求"
+                  aria-label={skillMode ? '整套总结或行动' : '整套决策诉求'}
                   onChange={(event) =>
                     setBlueprint({
                       ...blueprint,
@@ -494,6 +528,7 @@ function OutlineEditor({
               <PageCard
                 key={page.id}
                 page={page}
+                skillMode={skillMode}
                 index={index}
                 dragProps={drag.itemProps(index)}
                 dragOver={drag.overIndex === index}
@@ -511,7 +546,9 @@ function OutlineEditor({
           {pages.length < pageLimit && (
             <button
               type="button"
-              onClick={() => setPages((current) => [...current, blankPage(current.length + 1)])}
+              onClick={() =>
+                setPages((current) => [...current, blankPage(current.length + 1, skillMode)])
+              }
               className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-line-strong py-3.5 text-[15px] text-ink-muted transition-colors hover:border-accent hover:text-accent"
             >
               <Plus className="size-4" />
@@ -593,6 +630,7 @@ function OutlineEditor({
 
 function PageCard({
   page,
+  skillMode,
   index,
   dragProps,
   dragOver,
@@ -605,6 +643,7 @@ function PageCard({
   onRemove,
 }: {
   page: OutlinePage
+  skillMode: boolean
   index: number
   dragProps: Record<string, unknown>
   dragOver: boolean
@@ -658,104 +697,107 @@ function PageCard({
             className="mt-1 w-full resize-none rounded-lg bg-transparent px-1.5 py-1 text-[15px] leading-relaxed text-ink-muted transition-colors hover:bg-surface-soft focus:bg-surface-soft focus:text-ink-soft focus:outline-none"
           />
 
-          <div className="my-2 flex flex-wrap gap-2 text-sm">
-            <select
-              aria-label={`第 ${index + 1} 页叙事职责`}
-              value={page.narrative_role ?? 'supporting'}
-              onChange={(event) =>
-                onChange({
-                  ...page,
-                  narrative_role: event.target.value as OutlinePage['narrative_role'],
-                })
-              }
-              className="rounded-lg border border-line bg-surface p-2"
-            >
-              {Object.entries(NARRATIVE_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label={`第 ${index + 1} 页表达方式或图表类型`}
-              value={modeValue(page)}
-              disabled={refitting}
-              onChange={(event) => onModeChange(event.target.value as OutlineModeValue)}
-              className="rounded-lg border border-line bg-surface p-2"
-            >
-              <optgroup label="视觉表达">
-                {Object.entries(VISUAL_LABELS).map(([value, label]) => (
-                  <option key={value} value={`visual:${value}`}>
+          {!skillMode && (
+            <div className="my-2 flex flex-wrap gap-2 text-sm">
+              <select
+                aria-label={`第 ${index + 1} 页叙事职责`}
+                value={page.narrative_role ?? 'supporting'}
+                onChange={(event) =>
+                  onChange({
+                    ...page,
+                    narrative_role: event.target.value as OutlinePage['narrative_role'],
+                  })
+                }
+                className="rounded-lg border border-line bg-surface p-2"
+              >
+                {Object.entries(NARRATIVE_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
                     {label}
                   </option>
                 ))}
-              </optgroup>
-              <optgroup label="其他表达">
-                {Object.entries(NON_VISUAL_LABELS).map(([value, label]) => (
-                  <option key={value} value={`evidence:${value}`}>
-                    {label}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-          </div>
-          {(page.visual_type === 'photo' ||
-            page.visual_type === 'illustration' ||
-            page.image_plan) && (
-            <div className="mb-3 grid gap-2 sm:grid-cols-2">
-              <label className="text-sm text-ink-muted">
-                配图对象
-                <input
-                  value={page.image_plan?.subject ?? page.visual ?? page.title}
-                  maxLength={120}
-                  aria-label={`第 ${index + 1} 页配图对象`}
-                  onChange={(event) =>
-                    onChange({
-                      ...page,
-                      visual: event.target.value,
-                      image_plan: {
-                        ...page.image_plan,
-                        subject: event.target.value,
-                        queries: [],
-                        source: page.visual_type === 'illustration' ? 'generated' : 'stock',
-                        require_real: page.visual_type !== 'illustration',
-                        purpose: 'subject',
-                      },
-                    })
-                  }
-                  className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-[15px]"
-                />
-              </label>
-              <label className="text-sm text-ink-muted">
-                检索关键词
-                <input
-                  value={(page.image_plan?.queries ?? []).join(', ')}
-                  maxLength={480}
-                  aria-label={`第 ${index + 1} 页配图检索关键词`}
-                  onChange={(event) =>
-                    onChange({
-                      ...page,
-                      image_plan: {
-                        ...page.image_plan,
-                        subject: page.image_plan?.subject ?? page.visual ?? page.title,
-                        queries: event.target.value.split(/[,，]/).slice(0, 4),
-                        source: page.visual_type === 'illustration' ? 'generated' : 'stock',
-                        require_real: page.visual_type !== 'illustration',
-                        purpose: 'subject',
-                      },
-                    })
-                  }
-                  className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-[15px]"
-                />
-              </label>
+              </select>
+              <select
+                aria-label={`第 ${index + 1} 页表达方式或图表类型`}
+                value={modeValue(page)}
+                disabled={refitting}
+                onChange={(event) => onModeChange(event.target.value as OutlineModeValue)}
+                className="rounded-lg border border-line bg-surface p-2"
+              >
+                <optgroup label="视觉表达">
+                  {Object.entries(VISUAL_LABELS).map(([value, label]) => (
+                    <option key={value} value={`visual:${value}`}>
+                      {label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="其他表达">
+                  {Object.entries(NON_VISUAL_LABELS).map(([value, label]) => (
+                    <option key={value} value={`evidence:${value}`}>
+                      {label}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
             </div>
           )}
-          {refitting && (
+          {!skillMode &&
+            (page.visual_type === 'photo' ||
+              page.visual_type === 'illustration' ||
+              page.image_plan) && (
+              <div className="mb-3 grid gap-2 sm:grid-cols-2">
+                <label className="text-sm text-ink-muted">
+                  配图对象
+                  <input
+                    value={page.image_plan?.subject ?? page.visual ?? page.title}
+                    maxLength={120}
+                    aria-label={`第 ${index + 1} 页配图对象`}
+                    onChange={(event) =>
+                      onChange({
+                        ...page,
+                        visual: event.target.value,
+                        image_plan: {
+                          ...page.image_plan,
+                          subject: event.target.value,
+                          queries: [],
+                          source: page.visual_type === 'illustration' ? 'generated' : 'stock',
+                          require_real: page.visual_type !== 'illustration',
+                          purpose: 'subject',
+                        },
+                      })
+                    }
+                    className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-[15px]"
+                  />
+                </label>
+                <label className="text-sm text-ink-muted">
+                  检索关键词
+                  <input
+                    value={(page.image_plan?.queries ?? []).join(', ')}
+                    maxLength={480}
+                    aria-label={`第 ${index + 1} 页配图检索关键词`}
+                    onChange={(event) =>
+                      onChange({
+                        ...page,
+                        image_plan: {
+                          ...page.image_plan,
+                          subject: page.image_plan?.subject ?? page.visual ?? page.title,
+                          queries: event.target.value.split(/[,，]/).slice(0, 4),
+                          source: page.visual_type === 'illustration' ? 'generated' : 'stock',
+                          require_real: page.visual_type !== 'illustration',
+                          purpose: 'subject',
+                        },
+                      })
+                    }
+                    className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-[15px]"
+                  />
+                </label>
+              </div>
+            )}
+          {!skillMode && refitting && (
             <p className="mb-2 rounded-lg bg-accent/8 px-3 py-2 text-sm text-accent">
               AI 正在根据来源数据重构当前页面…
             </p>
           )}
-          {refitError && (
+          {!skillMode && refitError && (
             <p className="mb-2 rounded-lg bg-warning/8 px-3 py-2 text-sm text-warning">
               {refitError}
             </p>
@@ -768,14 +810,28 @@ function PageCard({
             onChange={(event) => onChange({ ...page, key_message: event.target.value })}
             className="mb-2 w-full rounded-lg border border-line px-2 py-1.5 text-[15px]"
           />
-          {(page.planning_notes?.length ?? 0) > 0 && (
+          {skillMode && (
+            <label className="mb-3 block text-sm text-ink-muted">
+              视觉构想
+              <textarea
+                aria-label={`第 ${index + 1} 页视觉构想`}
+                value={page.visual ?? ''}
+                rows={2}
+                maxLength={120}
+                placeholder="用什么画面或构图表达这一页"
+                onChange={(event) => onChange({ ...page, visual: event.target.value || null })}
+                className="mt-1 w-full rounded-lg border border-line bg-surface p-2 text-[15px] text-ink"
+              />
+            </label>
+          )}
+          {!skillMode && (page.planning_notes?.length ?? 0) > 0 && (
             <ul className="mb-2 rounded-lg bg-warning/8 p-3 text-sm text-warning">
               {page.planning_notes?.map((note, i) => (
                 <li key={i}>{note}</li>
               ))}
             </ul>
           )}
-          {(page.evidence?.length ?? 0) > 0 && (
+          {!skillMode && (page.evidence?.length ?? 0) > 0 && (
             <details className="mb-3 text-sm text-ink-muted">
               <summary className="cursor-pointer">查看支撑证据（{page.evidence?.length}）</summary>
               {page.evidence?.map((item, i) => (
@@ -846,6 +902,7 @@ function PageCard({
 
 /** 大纲改动自动落库；同一时刻只允许一个保存在飞，避免 revision 撞车 */
 function useAutosave({
+  skillMode,
   blueprint,
   revision,
   pages,
@@ -856,6 +913,7 @@ function useAutosave({
   save,
   saving,
 }: {
+  skillMode: boolean
   blueprint: Outline['blueprint']
   revision: number
   pages: OutlinePage[]
@@ -874,10 +932,10 @@ function useAutosave({
     if (!dirty || !enabled || saving) return
     const timer = window.setTimeout(() => {
       savedOnceRef.current = true
-      void saveRef.current({ revision, pages: normalizePages(pages) })
+      void saveRef.current({ revision, pages: normalizePages(pages, skillMode) })
     }, 900)
     return () => window.clearTimeout(timer)
-  }, [dirty, enabled, saving, pages, revision, pageCount, blueprint])
+  }, [dirty, enabled, saving, pages, revision, pageCount, blueprint, skillMode])
 
   if (saving) return '保存中…'
   if (dirty && draftingPoint) return '编辑中…'
@@ -997,8 +1055,8 @@ function applyModeChoice(page: OutlinePage, value: OutlineModeValue): OutlinePag
 }
 
 /** 新页给可用的占位内容而不是空白：空标题、空目标在服务端是非法的 */
-function blankPage(index: number): OutlinePage {
-  return {
+function blankPage(index: number, skillMode: boolean): OutlinePage {
+  const page: OutlinePage = {
     id: crypto.randomUUID(),
     title: `第 ${index} 页`,
     objective: '这一页要说明的结论',
@@ -1006,38 +1064,64 @@ function blankPage(index: number): OutlinePage {
     source_refs: [],
     layout_id: 'bullets',
     page_role: 'content',
+    key_message: '',
     narrative_role: 'supporting',
     evidence_kind: 'narrative',
     visual_type: 'auto',
-    key_message: '',
+  }
+  if (skillMode) return page
+  return {
+    ...page,
     evidence: [],
     planning_notes: [],
   }
 }
 
 /** 去掉空白要点再落库，避免生成时出现空条目 */
-function normalizePages(pages: OutlinePage[]): OutlinePage[] {
+function normalizePages(pages: OutlinePage[], skillMode: boolean): OutlinePage[] {
   return pages.map((page) => ({
-    ...page,
+    ...(skillMode ? skillContentPage(page) : page),
     title: page.title.trim(),
     objective: page.objective.trim(),
     key_points: page.key_points.map((point) => point.trim()).filter((point) => point.length > 0),
-    image_plan: page.image_plan
+    ...(!skillMode
       ? {
-          ...page.image_plan,
-          subject: page.image_plan.subject.trim(),
-          queries: page.image_plan.queries.map((query) => query.trim()).filter(Boolean),
+          image_plan: page.image_plan
+            ? {
+                ...page.image_plan,
+                subject: page.image_plan.subject.trim(),
+                queries: page.image_plan.queries.map((query) => query.trim()).filter(Boolean),
+              }
+            : page.image_plan,
         }
-      : page.image_plan,
+      : {}),
   }))
 }
 
-function pageIncomplete(page: OutlinePage): boolean {
+function skillContentPage(page: OutlinePage): OutlinePage {
+  return {
+    id: page.id,
+    title: page.title,
+    objective: page.objective,
+    key_message: page.key_message,
+    key_points: page.key_points,
+    source_refs: page.source_refs,
+    page_role: page.page_role,
+    visual: page.visual,
+    layout_id: 'bullets',
+    // Shared API compatibility only; the backend excludes these from Skill planning.
+    narrative_role: 'supporting',
+    evidence_kind: 'narrative',
+    visual_type: 'auto',
+  }
+}
+
+function pageIncomplete(page: OutlinePage, skillMode: boolean): boolean {
   const points = page.key_points.filter((point) => point.trim().length > 0)
   return (
     page.title.trim().length === 0 ||
     page.objective.trim().length === 0 ||
     points.length < MIN_KEY_POINTS ||
-    (page.image_plan != null && !page.image_plan.subject.trim())
+    (!skillMode && page.image_plan != null && !page.image_plan.subject.trim())
   )
 }

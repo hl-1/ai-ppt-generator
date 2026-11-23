@@ -285,8 +285,11 @@ async def test_auto_page_count_uses_model_proposal_without_padding(method):
     response = json.loads(_valid_outline_json(page_count=7))
     response["blueprint"]["page_count_reason"] = "建议7页，背景、核心能力和总结分别展开。"
     chat = FakeChat(json.dumps(response, ensure_ascii=False))
-    generator_type = DeepSeekOutlineGenerator if method == "native" else ImageDeckOutlineGenerator
-    generator = generator_type(chat=chat, layout_ids=frozenset({"bullets"}))
+    generator = (
+        DeepSeekOutlineGenerator(chat=chat, layout_ids=frozenset({"bullets"}))
+        if method == "native"
+        else ImageDeckOutlineGenerator(chat=chat)
+    )
     payload = _input(page_count=10).model_copy(
         update={"page_count_mode": "auto", "generation_method": method}
     )
@@ -309,13 +312,78 @@ async def test_auto_page_count_rejects_out_of_range_or_missing_reason(count, rea
     response = json.loads(_valid_outline_json(page_count=count))
     response["blueprint"]["page_count_reason"] = reason
     chat = SequenceChat([json.dumps(response, ensure_ascii=False)])
-    generator = ImageDeckOutlineGenerator(chat=chat, layout_ids=frozenset({"bullets"}))
+    generator = ImageDeckOutlineGenerator(chat=chat)
     payload = _input(page_count=10).model_copy(
         update={"page_count_mode": "auto", "generation_method": "baoyu-slide-deck"}
     )
     with pytest.raises(InvalidOutlineOutputError):
         await generator.generate(payload)
     assert len(chat.system_prompts) == 2
+
+
+@pytest.mark.parametrize("method", ["baoyu-slide-deck", "codex-ppt"])
+async def test_skill_outline_uses_content_schema_and_preserves_visual_intent(method, monkeypatch):
+    from app.infrastructure.llm.image_deck_outline import ImageDeckOutlineGenerator
+
+    response = json.loads(_valid_outline_json(page_count=2))
+    for page in response["pages"]:
+        page.update(
+            visual="以嵌套结构图表达上下文与状态的关系",
+            layout_id="skill-free-composition",
+            evidence_kind="chart",
+            narrative_role="performance",
+            planning_notes=["旧原生提示"],
+        )
+    chat = FakeChat(json.dumps(response, ensure_ascii=False))
+    generator = ImageDeckOutlineGenerator(chat=chat)
+
+    def native_planning_forbidden(*args, **kwargs):
+        raise AssertionError("Skill must bypass native outline planning")
+
+    for name in (
+        "plan_page_image",
+        "normalize_topic_pages",
+        "prepare_page_plan",
+        "plan_deck_images",
+        "find_duplicate_topic_pages",
+    ):
+        monkeypatch.setattr(f"app.modules.outlines.workflow.{name}", native_planning_forbidden)
+    monkeypatch.setattr(
+        "app.modules.travel.outline.build_travel_outline", native_planning_forbidden
+    )
+    payload = _input(page_count=2).model_copy(
+        update={
+            "generation_method": method,
+            "topic_mode": True,
+            "travel_context": {"research_id": "fixture"},
+            "presentation_rules": "所选 Skill 风格：测试蓝图",
+            "instructions": ["保留架构层级"],
+        }
+    )
+    draft = await run_outline_workflow(build_outline_workflow(generator), payload)
+    assert draft.pages[0].visual == response["pages"][0]["visual"]
+    assert draft.pages[0].planning_notes == []
+    assert draft.pages[0].image_plan is None
+    assert "所选 Skill 风格：测试蓝图" in chat.last_system
+    assert "保留架构层级" in chat.last_user
+    for field in ("layout_id", "narrative_role", "evidence_kind", "image_plan", "visual_type"):
+        assert field not in chat.last_system
+        assert field not in chat.last_user
+
+
+@pytest.mark.parametrize("problem", ["count", "source"])
+async def test_skill_outline_repairs_content_without_native_page_padding(problem):
+    from app.infrastructure.llm.image_deck_outline import ImageDeckOutlineGenerator
+
+    bad = _valid_outline_json(
+        page_count=1 if problem == "count" else 2,
+        ref="S1:1" if problem == "count" else "S9:9",
+    )
+    chat = SequenceChat([bad, _valid_outline_json(page_count=2)])
+    draft = await ImageDeckOutlineGenerator(chat=chat).generate(_input(page_count=2))
+    assert len(draft.pages) == 2
+    assert len(chat.system_prompts) == 2
+    assert all("narrative_role" not in prompt for prompt in chat.system_prompts)
 
 
 @pytest.mark.asyncio

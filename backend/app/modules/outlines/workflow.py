@@ -16,6 +16,7 @@ from app.infrastructure.llm.base import (
     OutlineSourceSection,
 )
 from app.infrastructure.llm.errors import InvalidOutlineOutputError
+from app.infrastructure.llm.skill import SKILL_METHODS
 
 # 总预算压住 prompt 体积，单节上限避免某一节吞掉全部配额；
 # 按整节追加，超长只截断该节正文，保证 ref 与文本不会错位。
@@ -99,6 +100,8 @@ def build_outline_workflow(generator: OutlineGenerator):
 
     async def generate(state: OutlineWorkflowState) -> dict[str, OutlineDraft]:
         payload = state["prepared"]
+        if payload.generation_method in SKILL_METHODS:
+            return {"draft": await generator.generate(payload)}
         # Validate travel evidence against the saved source, not a prompt excerpt.
         source_sections = state["input"].sections if payload.travel_context else payload.sections
         sources = {section.ref: section.text for section in source_sections}

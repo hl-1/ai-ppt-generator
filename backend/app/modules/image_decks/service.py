@@ -8,6 +8,7 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.engine.content.image_outline import IMAGE_OUTLINE_CONTRACT, image_outline_page
 from app.infrastructure.llm.skill import skill_api_key, skill_model_config
 from app.modules.agents.models import AgentMessage, AgentRun
 from app.modules.agents.service import add_event, conversation, source_snapshot
@@ -123,11 +124,16 @@ async def create_image_run(session, project, body):
     # New runs pick up adapter upgrades; existing runs retain their frozen input.
     current_bundle = bundle(body.skill, project.skill_style)
     text_config = skill_model_config()
-    if state["bundle"] != current_bundle or state.get("text_model_config") != text_config:
+    if (
+        state["bundle"] != current_bundle
+        or state.get("text_model_config") != text_config
+        or state.get("outline_contract") != IMAGE_OUTLINE_CONTRACT
+    ):
         state.pop("design_plan", None)
         state.pop("design_sample_version", None)
     state["bundle"] = current_bundle
     state["text_model_config"] = text_config
+    state["outline_contract"] = IMAGE_OUTLINE_CONTRACT
     if body.image_action == "sample" or (body.skill == "baoyu-slide-deck" and body.regenerate_all):
         state["model_config"] = model_config()
     for p in state["pages"]:
@@ -146,7 +152,8 @@ async def create_image_run(session, project, body):
         input={
             "title": project.title,
             "sources": source_snapshot(project),
-            "pages": copy.deepcopy(project.outline.pages),
+            "pages": [image_outline_page(page) for page in project.outline.pages],
+            "outline_contract": IMAGE_OUTLINE_CONTRACT,
             "signature": current_signature,
             "bundle": state["bundle"],
             "model_config": state["model_config"],

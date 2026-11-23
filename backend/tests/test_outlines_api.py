@@ -114,6 +114,62 @@ class BrokenGenerator:
         raise self._error
 
 
+@pytest.mark.parametrize("method", ["baoyu-slide-deck", "codex-ppt"])
+async def test_skill_outline_edit_and_confirm_skip_native_rules(client, queue, method, monkeypatch):
+    headers = await _sign_up(client)
+    project = await _project(client, headers)
+    base = f"/api/v1/projects/{project['id']}"
+    changed = await client.patch(base, headers=headers, json={"generation_method": method})
+    assert changed.status_code == 200
+    accepted = await client.post(base + "/outline/generate", headers=headers)
+    await generate_outline(
+        {"skill_outline_generator": FakeGenerator()}, project["id"], accepted.json()["job_id"]
+    )
+    outline = (await client.get(base + "/outline", headers=headers)).json()
+    pages = outline["pages"]
+    pages[0].update(
+        layout_id="free-skill-layout",
+        narrative_role="performance",
+        evidence_kind="trend",
+        visual_type="line",
+        visual="用自由构图展现架构层级与信息流",
+        evidence=[{"source_ref": "S9:9", "quote": "不应触发原生图表证据校验"}],
+        image_plan={"subject": "旧配图", "queries": ["old stock"]},
+        planning_notes=["旧规则"],
+    )
+
+    def native_forbidden(*args, **kwargs):
+        raise AssertionError("Native rules must not run for image Skills")
+
+    for name in (
+        "prepare_page_plan",
+        "load_layouts",
+        "evidence_problem",
+        "create_outline_generator",
+    ):
+        monkeypatch.setattr(f"app.modules.outlines.router.{name}", native_forbidden)
+    response = await client.patch(
+        base + "/outline", headers=headers, json={"revision": outline["revision"], "pages": pages}
+    )
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    page = saved["pages"][0]
+    assert page["visual"] == pages[0]["visual"]
+    assert page["image_plan"] is None and page["evidence"] == []
+    assert page["planning_notes"] == []
+    refused = await client.post(
+        base + f"/outline/pages/{page['id']}/fit-evidence",
+        headers=headers,
+        json={"revision": saved["revision"], "evidence_kind": "trend", "visual_type": "line"},
+    )
+    assert refused.status_code == 422
+    confirmed = await client.post(
+        base + "/outline/confirm", headers=headers, json={"revision": saved["revision"]}
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["pages"][0]["visual"] == pages[0]["visual"]
+
+
 class FakeGenerator:
     async def generate(self, payload: OutlineGenerationInput) -> OutlineDraft:
         return OutlineDraft(
