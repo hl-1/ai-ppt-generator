@@ -1,3 +1,4 @@
+import base64
 import json
 from typing import TypeVar
 from urllib.parse import urlparse
@@ -5,7 +6,7 @@ from urllib.parse import urlparse
 import httpx
 from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.utils.json import parse_json_markdown
 from langchain_openai import ChatOpenAI
@@ -68,9 +69,12 @@ def create_chat_model(settings: Settings | None = None) -> ChatOpenAI:
 class StructuredChatClient:
     """统一读取模型 JSON，再交给各业务结构规范化和校验。"""
 
-    def __init__(self, *, model: BaseChatModel, api_key: str) -> None:
+    def __init__(
+        self, *, model: BaseChatModel, api_key: str, credential_name: str = "LLM_API_KEY"
+    ) -> None:
         self._model = model
         self._api_key = api_key
+        self._credential_name = credential_name
         self.fatal_error_code: str | None = None
         self._fatal_error: Exception | None = None
 
@@ -82,9 +86,10 @@ class StructuredChatClient:
         user: str,
         purpose: str,
         max_tokens: int | None = None,
+        images: list[bytes] | None = None,
     ) -> T:
         if not self._api_key.strip():
-            raise LLMNotConfiguredError(f"未配置 LLM API Key，无法{purpose}")
+            raise LLMNotConfiguredError(f"未配置 {self._credential_name}，无法{purpose}")
         if self.fatal_error_code:
             raise LLMUnavailableError(
                 MODEL_ERROR_LABELS[self.fatal_error_code]
@@ -101,17 +106,46 @@ class StructuredChatClient:
         if context and context.state.get("task_instruction"):
             system += "\n当前用户任务要求：\n" + context.state["task_instruction"]
         chain = _PROMPT | model.with_structured_output(schema, method="json_mode", include_raw=True)
-        reserved = max(256, (len(system) + len(user)) // 2) + (max_tokens or 4096)
+        inputs = {"system": system, "user": user}
+        if images:
+            chain = model.with_structured_output(schema, method="json_mode", include_raw=True)
+            inputs = [
+                SystemMessage(content=system),
+                HumanMessage(
+                    content=[
+                        {"type": "text", "text": user},
+                        *[
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": "data:image/png;base64,"
+                                    + base64.b64encode(data).decode(),
+                                    "detail": "high",
+                                },
+                            }
+                            for data in images
+                        ],
+                    ]
+                ),
+            ]
+        reserved = (
+            max(256, (len(system) + len(user)) // 2)
+            + (max_tokens or 4096)
+            + len(images or []) * 2048
+        )
         if context:
             await context.before_model(reserved)
         try:
-            response = await chain.ainvoke({"system": system, "user": user})
+            response = await chain.ainvoke(inputs)
             raw = response.get("raw") if isinstance(response, dict) else None
             if context:
                 await context.after_model(raw, reserved)
             if not isinstance(raw, BaseMessage):
                 raise InvalidModelOutputError("模型未返回可解析的内容")
-            if raw.response_metadata.get("finish_reason") == "length":
+            if (
+                raw.response_metadata.get("finish_reason") == "length"
+                or raw.response_metadata.get("status") == "incomplete"
+            ):
                 raise InvalidModelOutputError("模型返回内容被截断，请缩短输出后重试")
             content = raw.content
             if isinstance(content, list):
@@ -121,7 +155,7 @@ class StructuredChatClient:
                     if isinstance(item, str)
                     or (
                         isinstance(item, dict)
-                        and item.get("type") == "text"
+                        and item.get("type") in {"text", "output_text"}
                         and isinstance(item.get("text"), str)
                     )
                 )

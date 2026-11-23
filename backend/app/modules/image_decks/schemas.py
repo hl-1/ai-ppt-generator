@@ -30,4 +30,25 @@ class NotesRequest(BaseModel):
 
 class VisualSlidePlan(BaseModel):
     prompt: str = Field(min_length=20, max_length=16000)
+    visible_text: list[str] = Field(min_length=1, max_length=20)
     speaker_notes: str = Field(default="", max_length=12000)
+
+
+class SlideDirection(BaseModel):
+    page_id: str
+    role: str = Field(min_length=1, max_length=60)
+    key_message: str = Field(min_length=1, max_length=300)
+    composition: str = Field(min_length=10, max_length=2000)
+
+
+class DeckDesignPlan(BaseModel):
+    core_message: str = Field(min_length=1, max_length=600)
+    visual_system: str = Field(min_length=30, max_length=6000)
+    speaking_style: str = Field(min_length=1, max_length=600)
+    slides: list[SlideDirection] = Field(min_length=1, max_length=100)
+
+
+class SlideVisualReview(BaseModel):
+    acceptable: bool
+    issues: list[str] = Field(default_factory=list, max_length=12)
+    repair_instruction: str = Field(default="", max_length=2000)

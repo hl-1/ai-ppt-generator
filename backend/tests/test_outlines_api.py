@@ -399,7 +399,7 @@ async def test_fit_outline_page_rebuilds_chart_content_from_sources(
     outline = await _complete_outline(project["id"])
     monkeypatch.setattr(
         "app.modules.outlines.router.create_outline_generator",
-        lambda: FakeRefitGenerator(),
+        lambda **kwargs: FakeRefitGenerator(),
     )
 
     response = await client.post(

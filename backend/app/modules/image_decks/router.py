@@ -10,6 +10,7 @@ from PIL import Image
 from pptx import Presentation
 from pptx.util import Pt
 
+from app.infrastructure.llm.skill import skill_api_key
 from app.infrastructure.storage.media import load_image, media_key_from_url
 from app.modules.agents.schemas import RunCreate
 from app.modules.agents.service import create_run, dispatch, public_run
@@ -37,7 +38,7 @@ def generation_methods():
             "styles": styles(method),
             "input_modes": INPUT_MODES[method],
             "sample_required": method == "codex-ppt",
-            "configured": bool(api_key()),
+            "configured": bool(api_key()) and bool(skill_api_key()),
         }
         for method in METHODS
     ]
@@ -117,6 +118,8 @@ async def select_version(
     )
     if not page or not version:
         raise HTTPException(404, "页面版本不存在")
+    if version.get("review", {}).get("acceptable") is False:
+        raise HTTPException(409, "该版本未通过图片检查，请调整要求后重新生成")
     page.update(
         url=version["url"],
         selected_version=version["id"],
@@ -124,6 +127,7 @@ async def select_version(
         error=None,
         prompt=version["prompt"],
         speaker_notes=version["speaker_notes"],
+        visible_text=version.get("visible_text", []),
     )
     if str(page_id) == state.get("sample_id"):
         invalidate_sample(state)

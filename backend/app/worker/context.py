@@ -2,6 +2,7 @@ from typing import Any
 
 from app.infrastructure.llm.client import create_chat_model
 from app.infrastructure.llm.factory import create_outline_generator, create_slide_generator
+from app.infrastructure.llm.skill import create_skill_chat_model, skill_model_config
 
 
 async def startup(ctx: dict[str, Any]) -> None:
@@ -10,12 +11,17 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["chat_model"] = model
     ctx["outline_generator"] = create_outline_generator(model)
     ctx["slide_generator"] = create_slide_generator(model)
+    skill_model = create_skill_chat_model()
+    ctx["skill_chat_model"] = skill_model
+    ctx["skill_model_config"] = skill_model_config()
+    ctx["skill_outline_generator"] = create_outline_generator(
+        skill_model, generation_method="codex-ppt"
+    )
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
-    model = ctx.get("chat_model")
-    client = getattr(model, "async_client", None) if model is not None else None
-    if client is not None:
-        close = getattr(client, "close", None)
-        if close is not None:
-            await close()
+    for key in ("chat_model", "skill_chat_model"):
+        model = ctx.get(key)
+        client = getattr(model, "root_async_client", None) if model is not None else None
+        if client is not None:
+            await client.close()

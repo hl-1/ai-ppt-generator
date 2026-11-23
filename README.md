@@ -2,7 +2,8 @@
 
 从主题、长文本或 PDF / Word / Markdown 文档生成大纲，通过异步任务生成和编辑幻灯片，
 导出可编辑的 PPTX，或使用 Baoyu / Codex PPT 生成整页图片并导出 PPTX / PDF。
-两个第三方 Skill 共用独立的 `SKILL_IMAGE_*` 生图配置。后端统一使用 Python，提供 FastAPI API 和 ARQ Worker；
+两个第三方 Skill 共用独立的 `SKILL_LLM_*`（GPT 文本规划）和 `SKILL_IMAGE_*`（整页生图），
+与标准模式的 `LLM_* / IMAGE_*` 分开。后端统一使用 Python，提供 FastAPI API 和 ARQ Worker；
 前端使用 React，流程图渲染使用 Node.js 引擎。
 
 文字或主题输入可直接粘贴公开网页 URL，或附上“提取网页内容并整理成 PPT”的要求。

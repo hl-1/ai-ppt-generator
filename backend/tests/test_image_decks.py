@@ -18,6 +18,7 @@ from app.api.deps import get_queue
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient
+from app.infrastructure.llm.skill import create_skill_chat_model
 from app.main import app
 from app.modules.agents.models import AgentRun
 from app.modules.agents.skills import load_skill
@@ -30,11 +31,13 @@ from app.modules.image_decks.provider import (
     validate_image,
 )
 from app.modules.image_decks.resources import bundle, styles
-from app.modules.image_decks.schemas import VisualSlidePlan
+from app.modules.image_decks.schemas import DeckDesignPlan, SlideVisualReview, VisualSlidePlan
 from app.modules.outlines.inputs import project_input_signature
 from app.modules.outlines.models import ProjectOutline
+from app.modules.outlines.tasks import generate_outline
 from app.modules.projects.models import Project
 from tests.test_agents import BrokenQueue
+from tests.test_outline_workflow import FakeOutlineGenerator
 from tests.test_slide_ai_edit_api import _sign_up
 
 
@@ -64,6 +67,8 @@ async def client(monkeypatch):
         "skill_image_api_key": "skill-test-key",
         "skill_image_base_url": "https://images.example/v1",
         "llm_api_key": "text-test-key",
+        "skill_llm_api_key": "skill-text-test-key",
+        "skill_llm_streaming": False,
         "image_api_key": "ordinary-image-test-key",
         "skill_image_references_enabled": False,
     }.items():
@@ -80,14 +85,36 @@ def planner(monkeypatch):
 
     async def complete(self, schema, **kwargs):
         payload = json.loads(kwargs["user"])
+        if schema is DeckDesignPlan:
+            return design_plan(payload["pages"])
+        if schema is SlideVisualReview:
+            return SlideVisualReview(acceptable=True)
         calls.append(payload)
         return VisualSlidePlan(
             prompt=f"Readable 16:9 slide: {payload['page']['title']}, using the chosen style.",
+            visible_text=[payload["page"]["title"], "提高效率"],
             speaker_notes=f"讲稿：{payload['page']['title']}",
         )
 
     monkeypatch.setattr(StructuredChatClient, "complete", complete)
     return calls
+
+
+def design_plan(pages):
+    return DeckDesignPlan(
+        core_message="说明项目目标与依据",
+        visual_system="统一使用米白背景、工程蓝强调、深灰正文；中文黑体标题大于正文，保留十分之一边距，使用一致的精确线条。",
+        speaking_style="面向技术受众解释依据与结论",
+        slides=[
+            {
+                "page_id": str(page["id"]),
+                "role": "cover" if index == 0 else "content",
+                "key_message": page["title"],
+                "composition": "一个主视觉中心配合短标题与有来源的要点",
+            }
+            for index, page in enumerate(pages)
+        ],
+    )
 
 
 async def project(client, headers, method="codex-ppt"):
@@ -149,7 +176,9 @@ async def launch(client, base, headers, action="all", **kwargs):
 
 
 async def execute(run, provider):
-    await execute_agent_run({"chat_model": object(), "skill_image_provider": provider}, run["id"])
+    await execute_agent_run(
+        {"skill_chat_model": object(), "skill_image_provider": provider}, run["id"]
+    )
 
 
 def test_configuration_isolation_and_pinned_resources(monkeypatch):
@@ -279,6 +308,8 @@ async def test_codex_sample_gate_versions_notes_and_exports(client, planner):
     sample = next(p for p in state["pages"] if p["id"] == state["sample_id"])
     assert sample["position"] == 2
     assert planner[0]["sources"] and planner[0]["style"]
+    assert planner[0]["design_rules"]["docs/outline-style-and-sample.md"]
+    assert planner[0]["design_rules"]["docs/project-assembly-and-reporting.md"]
     assert "bundle" not in state and "model_config" not in state
     approve = {"revision": state["revision"], "version_id": sample["selected_version"]}
     for invalid in [{**approve, "revision": 1}, {**approve, "version_id": "obsolete"}]:
@@ -348,6 +379,8 @@ async def test_partial_failure_retry_preserves_success_and_frozen_inputs(client,
         row = await session.get(AgentRun, uuid.UUID(run["id"]))
         assert row.status == "failed" and row.input["bundle"]["content_hash"]
         assert "api_key" not in row.input["model_config"]
+        assert row.input["text_model_config"]["model"] == "gpt-6.1-sol"
+        assert "api_key" not in row.input["text_model_config"]
     response = await client.post(
         base + f"/agent-runs/{run['id']}/retry",
         headers=headers,
@@ -461,3 +494,154 @@ async def test_fatal_error_cancels_other_page_writers_before_finishing(client, p
     state = await deck(client, base, headers)
     assert images.cancelled and not state.get("active_run_id")
     assert all(p["status"] == "failed" for p in state["pages"])
+
+
+@pytest.mark.parametrize("repairable", [True, False])
+async def test_visual_planning_contract_and_repair_before_image_calls(client, repairable):
+    headers = await _sign_up(client)
+    base = await project(client, headers, "baoyu-slide-deck")
+    run, _ = await launch(client, base, headers)
+    requests = []
+
+    def respond(request):
+        payload = json.loads(request.content)
+        requests.append(payload)
+        assert request.url.path == "/responses"
+        assert request.headers["authorization"] == "Bearer skill-text-test-key"
+        assert payload["model"] == "gpt-6.1-sol"
+        assert payload["reasoning"] == {"effort": "xhigh"}
+        assert payload["text"]["format"] == {"type": "json_object"}
+        system = payload["input"][0]["content"]
+        user = payload["input"][1]["content"]
+        if '"visual_system"' in system and '"slides"' in system:
+            content = design_plan(json.loads(user)["pages"]).model_dump()
+        elif '"acceptable"' in system:
+            assert user[1]["type"] == "input_image"
+            content = {"acceptable": True}
+        elif len(requests) == 2 or not repairable:
+            content = {"deck_title": "unexpected deck output", "pages": []}
+        else:
+            assert '"visible_text"' in system
+            content = {
+                "prompt": "Create a readable 16:9 slide with the exact supplied title and points.",
+                "visible_text": ["项目目标", "提高效率"],
+                "speaker_notes": "解释本页有来源支持的要点。",
+            }
+        return httpx.Response(
+            200,
+            json={
+                "id": "resp_plan_test",
+                "object": "response",
+                "created_at": 0,
+                "status": "completed",
+                "model": "gpt-6.1-sol",
+                "output": [
+                    {
+                        "id": "msg_plan_test",
+                        "type": "message",
+                        "status": "completed",
+                        "role": "assistant",
+                        "content": [
+                            {"type": "output_text", "text": json.dumps(content), "annotations": []}
+                        ],
+                    }
+                ],
+            },
+        )
+
+    images = Images()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as transport:
+        model = create_skill_chat_model(http_async_client=transport)
+        await execute_agent_run(
+            {"skill_chat_model": model, "skill_image_provider": images}, run["id"]
+        )
+
+    state = await deck(client, base, headers)
+    assert any("prompt: missing" in request["input"][0]["content"] for request in requests)
+    assert not state.get("active_run_id")
+    if repairable:
+        assert len(requests) == 12 and len(images.calls) == 5
+        assert state["phase"] == "ready"
+        assert all(p["status"] == "ready" and p["prompt"] for p in state["pages"])
+    else:
+        assert len(requests) >= 3 and len(images.calls) == 0
+        assert all(p["status"] == "failed" and not p["versions"] for p in state["pages"])
+        assert all("整页生图尚未开始" in p["error"] for p in state["pages"])
+
+
+@pytest.mark.parametrize("method", ["native", "baoyu-slide-deck", "codex-ppt"])
+async def test_outline_routes_by_project_method_without_using_the_other_model(client, method):
+    headers = await _sign_up(client)
+    base = await project(client, headers, method)
+    project_id = uuid.UUID(base.rsplit("/", 1)[1])
+    job_id = "outline-independent-model-check"
+    async with async_session_factory() as session:
+        row = await session.get(Project, project_id)
+        row.outline.status = "generating"
+        row.outline.job_id = job_id
+        await session.commit()
+    native, skill = FakeOutlineGenerator(), FakeOutlineGenerator()
+    await generate_outline(
+        {"outline_generator": native, "skill_outline_generator": skill}, str(project_id), job_id
+    )
+    expected = native if method == "native" else skill
+    unused = skill if method == "native" else native
+    assert len(expected.calls) == 1 and not unused.calls
+    assert expected.calls[0].generation_method == method
+    response = await client.get(base + "/outline", headers=headers)
+    assert response.json()["status"] == "draft", response.text
+
+
+async def test_missing_skill_text_key_never_falls_back_to_default_llm(client, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "skill_llm_api_key", "")
+    headers = await _sign_up(client)
+    base = await project(client, headers, "baoyu-slide-deck")
+    state = await deck(client, base, headers)
+    assert not state["configured"] and not state["text_configured"]
+    assert state["image_configured"]
+    response = await client.post(
+        base + "/image-deck/generate", headers=headers, json={"request_key": "missing-text-key"}
+    )
+    assert response.status_code == 422 and "SKILL_LLM_API_KEY" in response.text
+
+
+@pytest.mark.parametrize("repairable", [True, False])
+async def test_visual_review_repairs_once_and_retains_failed_candidates(
+    client, planner, monkeypatch, repairable
+):
+    original = StructuredChatClient.complete
+    reviews = 0
+
+    async def complete(self, schema, **kwargs):
+        nonlocal reviews
+        if schema is SlideVisualReview:
+            payload = json.loads(kwargs["user"])
+            if payload["visible_text"][0] == "验证第 1 页":
+                reviews += 1
+                return SlideVisualReview(
+                    acceptable=repairable and reviews > 1,
+                    issues=["标题被截断"],
+                    repair_instruction="增大标题区域并完整显示标题",
+                )
+        return await original(self, schema, **kwargs)
+
+    monkeypatch.setattr(StructuredChatClient, "complete", complete)
+    headers = await _sign_up(client)
+    base = await project(client, headers, "baoyu-slide-deck")
+    run, _ = await launch(client, base, headers)
+    images = Images()
+    await execute(run, images)
+    state = await deck(client, base, headers)
+    first = state["pages"][0]
+    assert reviews == 2 and len(images.calls) == 6
+    assert len(first["versions"]) == 2
+    assert "增大标题区域" in first["versions"][1]["prompt"]
+    assert not first["versions"][0]["review"]["acceptable"]
+    if repairable:
+        assert first["status"] == "ready" and state["phase"] == "ready"
+    else:
+        assert first["status"] == "failed" and "图片检查未通过" in first["error"]
+        assert state["phase"] == "partial"
+        assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409

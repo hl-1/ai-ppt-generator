@@ -459,6 +459,7 @@ async def test_travel_outline_confirmation_checks_itinerary_scope(monkeypatch, d
         outline=outline,
         sources=[SimpleNamespace(kind="topic")],
         report_brief={"scenario": "travel_plan"},
+        generation_method="native",
         status="draft",
     )
     session = AsyncMock()

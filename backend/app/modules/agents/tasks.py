@@ -16,6 +16,7 @@ from sqlalchemy import select, text
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory, engine
 from app.infrastructure.llm.client import create_chat_model
+from app.infrastructure.llm.skill import SKILL_METHODS, create_skill_chat_model
 from app.modules.agents.adapters import build_tools, edit_proposal
 from app.modules.agents.models import AgentArtifact, AgentMessage, AgentRun, AgentStep
 from app.modules.agents.runtime import (
@@ -107,7 +108,11 @@ async def _execute(worker, run, connection):
         max_model_calls=min(500, 12 + pages * 4),
         max_tool_calls=max(48, pages * 2) if image_deck else 48,
         max_tokens=min(2_000_000, 64_000 * pages),
-        timeout_seconds=get_settings().agent_timeout_seconds,
+        timeout_seconds=(
+            get_settings().skill_deck_timeout_seconds
+            if image_deck
+            else get_settings().agent_timeout_seconds
+        ),
     )
     record_lock = asyncio.Lock()
 
@@ -174,7 +179,15 @@ async def _execute(worker, run, connection):
             "running", {"message": "正在执行任务", "skill": skill.name, "version": skill.version}
         )
         async with asyncio.timeout(max(1, context.timeout_seconds - context.elapsed)):
-            model = worker.get("chat_model") or create_chat_model()
+            if image_deck or run.input.get("generation_method") in SKILL_METHODS:
+                text_config = run.input.get("text_model_config")
+                model = worker.get("skill_chat_model")
+                if model is None or (
+                    text_config and worker.get("skill_model_config", text_config) != text_config
+                ):
+                    model = create_skill_chat_model(text_config)
+            else:
+                model = worker.get("chat_model") or create_chat_model()
             if image_deck:
                 from app.modules.image_decks.tasks import execute_image_deck
 

@@ -23,6 +23,7 @@ from app.infrastructure.llm.errors import (
     LLMUnavailableError,
 )
 from app.infrastructure.llm.factory import create_outline_generator
+from app.infrastructure.llm.skill import SKILL_METHODS
 from app.modules.outlines.errors import outline_failure, travel_service_issue
 from app.modules.outlines.inputs import project_input_signature
 from app.modules.outlines.models import ProjectOutline
@@ -131,7 +132,13 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
             "正在规划大纲结构",
             attempt=attempt,
         )
-        generator: OutlineGenerator = ctx["outline_generator"]
+        generator: OutlineGenerator
+        if payload.generation_method in SKILL_METHODS:
+            generator = ctx.get("skill_outline_generator") or create_outline_generator(
+                ctx.get("skill_chat_model"), generation_method=payload.generation_method
+            )
+        else:
+            generator = ctx["outline_generator"]
         workflow = build_outline_workflow(generator)
         draft = await run_outline_workflow(workflow, payload)
         await _stage_succeeded(
@@ -374,6 +381,7 @@ async def _load_generation_input(
         sections.extend(travel_sections(research))
 
         payload = OutlineGenerationInput(
+            generation_method=project.generation_method,
             presentation_rules=_presentation_rules(project),
             instructions=[
                 item["content"] for item in (getattr(project, "instructions", None) or [])

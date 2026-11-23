@@ -20,15 +20,20 @@ Baoyu 最多 30 页；Codex PPT 沿用项目页数限制。每页均经生图接
 
 原始 `SKILL.md`、文档及脚本是审阅和升级依据，应用不直接执行它们的本机路径、CLI、
 安装命令或子代理要求。图片验收包含 PNG、实际尺寸、16:9 比例和导出回读，文字与视觉效果
-由预览和用户确认检验。当前没有自动 OCR 或视觉审稿，用户上传图片的精确保留也未接入。
+由独立 GPT 检查实际图片，并保留预览和用户确认。图片检查失败最多重生成一次，候选与
+检查记录保留，严重问题未解决时禁止导出。当前没有独立 OCR，用户上传图片的精确保留也未接入。
 
-两个 Skill 共用 `SKILL_IMAGE_*`，与原生配图 `IMAGE_*`、文本 `LLM_*` 各自独立。
+两个 Skill 共用 `SKILL_LLM_*` 和 `SKILL_IMAGE_*`，与标准模式 `LLM_* / IMAGE_*` 各自独立。
+大纲、整套视觉系统、单页上屏文案与讲稿、实际图片审稿使用独立 `gpt-6.1-sol`，
+Responses 协议、`xhigh` 推理；不会拿标准 Worker 的文本模型替代。整套视觉系统与页面
+构图先落库，确认样张后再以样张实际画面校准视觉系统。逐页任务继承同一视觉系统，
+上屏文字采用精简清单，解释留在讲稿。原有成功页面和版本不因适配升级自动替换。
 本地默认供应商可从 `~/.codex/auth.json` 读取用户已有 Key，不复制到项目；生产显式注入
-`SKILL_IMAGE_API_KEY`。运行快照只记录供应商、模型、尺寸、质量、资源版本和哈希，不保存 Key。
+`SKILL_LLM_API_KEY` 和 `SKILL_IMAGE_API_KEY`。运行快照只记录供应商、模型、尺寸、质量、资源版本和哈希，不保存 Key。
 
-默认仅调用 `/images/generations`，通过同一风格资料保持页间风格。验证供应商支持后可设
-`SKILL_IMAGE_REFERENCES_ENABLED=true`，把已确认样张传入 `/images/edits` 作为参考图；
-该能力默认关闭，接口不兼容时明确失败。
+首次样张与 Baoyu 页面使用 `/images/generations`。默认开启
+`SKILL_IMAGE_REFERENCES_ENABLED=true`，Codex PPT 将已确认样张传入 `/images/edits` 作为参考图；
+默认供应商与 `gpt-image-2.5-flare` 已实测。自定义供应商不支持时可关闭；开启后接口不兼容会明确失败。
 
 升级时先固定新提交，在临时目录对比原始资源与工作流，再更新原始目录、manifest 和适配代码。
 涉及适配行为时递增 adapter_version 及应用 Skill 版本，并执行图片工作流与原生流程回归。

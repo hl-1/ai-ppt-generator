@@ -399,7 +399,7 @@ async def fit_outline_page_evidence(
         source_sections.extend(extra)
         sources.update({section.ref: section.text for section in extra})
     try:
-        generator = create_outline_generator()
+        generator = create_outline_generator(generation_method=project.generation_method)
         fitted = await generator.refit_page(current, body.evidence_kind, source_sections)
     except LLMNotConfiguredError as error:
         raise HTTPException(

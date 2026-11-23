@@ -1,5 +1,6 @@
 from arq import cron
 from arq.connections import RedisSettings
+from arq.worker import func
 
 from app.core.config import get_settings
 from app.infrastructure.database import models  # noqa: F401  # Worker 独立启动时注册全部模型
@@ -21,7 +22,13 @@ class WorkerSettings:
         generate_preview,
         generate_slide_images,
         generate_travel_research,
-        execute_agent_run,
+        func(
+            execute_agent_run,
+            timeout=max(
+                get_settings().agent_timeout_seconds, get_settings().skill_deck_timeout_seconds
+            )
+            + 30,
+        ),
     ]
     on_startup = startup
     on_shutdown = shutdown

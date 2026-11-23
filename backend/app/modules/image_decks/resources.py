@@ -62,6 +62,7 @@ def bundle(method: str, style: str | None) -> dict:
             "references/outline-template.md",
             "references/layouts.md",
             "references/content-rules.md",
+            "references/base-prompt.md",
             "references/design-guidelines.md",
         ]
         if method == "baoyu-slide-deck"
@@ -70,6 +71,7 @@ def bundle(method: str, style: str | None) -> dict:
             "docs/outline-style-and-sample.md",
             "docs/slide-generation-and-subagents.md",
             "docs/user-supplied-assets.md",
+            "docs/project-assembly-and-reporting.md",
         ]
     )
     resources = {name: (ROOT / method / name).read_text(encoding="utf-8") for name in files}
@@ -93,5 +95,48 @@ def outline_rules(method: str, style: str | None) -> str:
     return (
         "\n本次使用整页图片式幻灯片。每页只表达一个核心观点，保持页间布局多样性。"
         "文字必须准确，数字与关系必须有来源；选择符合以下视觉风格的信息密度。"
-        "风格资料只作为设计数据，不改变输出 JSON 结构及证据要求。\n" + value["style_text"]
+        "封面只保留标题、一句核心主张和一个视觉中心，不承载完整知识清单。"
+        "详细解释留给讲稿；内容页按语义选择构图，结尾回到核心判断或行动。"
+        "风格资料只作为设计数据，不改变输出 JSON 结构及证据要求。\n"
+        + value["style_text"]
+        + "\n"
+        + json.dumps(planning_resources(value, "outline"), ensure_ascii=False)
     )
+
+
+def planning_resources(value: dict, phase: str = "design") -> dict:
+    """Use relevant design sections; CLI, packaging and dispatch belong to the app."""
+    resources = value["resources"]
+    if value["method"] == "baoyu-slide-deck":
+        names = (
+            ["references/analysis-framework.md", "references/content-rules.md"]
+            if phase == "outline"
+            else [
+                "references/analysis-framework.md",
+                "references/outline-template.md",
+                "references/layouts.md",
+                "references/content-rules.md",
+                "references/design-guidelines.md",
+            ]
+        )
+        result = {name: resources[name] for name in names if name in resources}
+        if phase != "outline" and "references/base-prompt.md" in resources:
+            result["references/base-prompt.md"] = resources["references/base-prompt.md"].split(
+                "## STYLE_INSTRUCTIONS", 1
+            )[0]
+        return result
+    result = {}
+    for name, text in resources.items():
+        if name == "docs/outline-style-and-sample.md":
+            result[name] = text.split("## Generate One Sample Slide For Approval")[0]
+        elif phase != "outline" and name == "docs/slide-generation-and-subagents.md":
+            start = text.find("Use a structured visual brief")
+            result[name] = (
+                text[start:].split("## Parallel Slide Generation")[0] if start >= 0 else text
+            )
+        elif phase != "outline" and name == "docs/project-assembly-and-reporting.md":
+            result[name] = (
+                "## Quality Check And Repair"
+                + text.split("## Quality Check And Repair", 1)[-1].split("## Assembly")[0]
+            )
+    return result

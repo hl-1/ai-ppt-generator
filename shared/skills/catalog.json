@@ -93,7 +93,7 @@
   },
   "baoyu-slide-deck": {
     "description": "按 Baoyu 风格规则生成整页图片式幻灯片。",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "tools": [
       "generate_slide_image"
     ],
@@ -101,7 +101,7 @@
   },
   "codex-ppt": {
     "description": "确认代表样张后生成风格统一的图片式 PPT。",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "tools": [
       "generate_slide_image"
     ],

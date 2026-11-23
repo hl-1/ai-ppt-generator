@@ -98,6 +98,7 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
         await prepare_outline_sources(project)
 
     snapshot = {
+        "generation_method": project.generation_method,
         "presentation_rules": _presentation_rules(project),
         "sources": source_snapshot(project),
         "input_version": project_input_signature(project),
@@ -224,6 +225,7 @@ async def track_domain_run(session, project, skill_name, prepared, request_key):
         skill=skill.model_dump(),
         instruction="",
         input={
+            "generation_method": project.generation_method,
             "presentation_rules": _presentation_rules(project),
             "sources": source_snapshot(project),
             "input_version": project_input_signature(project),

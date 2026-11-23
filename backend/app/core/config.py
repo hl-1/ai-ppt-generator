@@ -64,7 +64,16 @@ class Settings(BaseSettings):
     skill_image_quality: str = "medium"
     skill_image_timeout_seconds: float = 180
     skill_image_concurrency: int = 3
-    skill_image_references_enabled: bool = False
+    skill_image_references_enabled: bool = True
+    # 两个图片 Skill 的文本规划独立使用 GPT，不继承默认 LLM_*。
+    skill_llm_api_key: str = ""
+    skill_llm_base_url: str = "https://codex.wlbclub.com"
+    skill_llm_model: str = "gpt-6.1-sol"
+    skill_llm_reasoning_effort: str = "xhigh"
+    skill_llm_timeout_seconds: float = 300
+    skill_llm_streaming: bool = True
+    skill_llm_concurrency: int = 3
+    skill_deck_timeout_seconds: int = 3600
     # 百炼业务空间 ID：填写后使用专属域名，覆盖 image_base_url
     image_workspace_id: str = ""
     unsplash_access_key: str = ""

@@ -16,11 +16,29 @@
 
 | 配置组 | 用途 | 使用者 |
 | --- | --- | --- |
-| `LLM_*` | 大纲、逐页视觉提示词、讲稿 | 三种生成方式 |
+| `LLM_*` | 标准模式文本规划 | 标准可编辑 |
 | `IMAGE_*` | 原生页面中的配图 | 标准可编辑 |
+| `SKILL_LLM_*` | 大纲、整套设计、逐页提示词、讲稿、图片审稿 | Baoyu 与 Codex PPT 共用 |
 | `SKILL_IMAGE_*` | 完整页面图片 | Baoyu 与 Codex PPT 共用 |
 
+两个 Skill 的文本步骤独立使用 `gpt-6.1-sol`，走 Responses 协议及 `xhigh` 推理，
+不修改或回退到默认 `LLM_*`。先规划全套统一视觉系统与各页构图，再规划单页。
+上屏文案与讲稿分开，封面最多 120 个非空白字符，内容页最多 360 个；超限或结构错误
+自动修复一次。设计资料包含对应 Skill 的内容、布局、风格与讲稿规则。
+全部目标页提示词保存后才调用 `SKILL_IMAGE_*`；规划失败不会发出生图请求。
+生成后将实际图片交给独立 GPT 检查文字、截断、重叠和明显风格问题，失败自动重试一次，
+候选版本和审稿结果均保留。重复失败的页面标记为失败，整份不允许导出。
+已确认样张参与后续整套视觉系统提取与逐页审稿，避免只根据风格名称推测样张效果。
+
 ```dotenv
+SKILL_LLM_API_KEY=
+SKILL_LLM_BASE_URL=https://codex.wlbclub.com
+SKILL_LLM_MODEL=gpt-6.1-sol
+SKILL_LLM_REASONING_EFFORT=xhigh
+SKILL_LLM_TIMEOUT_SECONDS=300
+SKILL_LLM_STREAMING=true
+SKILL_LLM_CONCURRENCY=3
+SKILL_DECK_TIMEOUT_SECONDS=3600
 SKILL_IMAGE_API_KEY=
 SKILL_IMAGE_BASE_URL=https://codex.wlbclub.com/v1
 SKILL_IMAGE_MODEL=gpt-image-2.5-flare
@@ -28,11 +46,13 @@ SKILL_IMAGE_SIZE=2560x1440
 SKILL_IMAGE_QUALITY=medium
 SKILL_IMAGE_TIMEOUT_SECONDS=180
 SKILL_IMAGE_CONCURRENCY=3
-SKILL_IMAGE_REFERENCES_ENABLED=false
+SKILL_IMAGE_REFERENCES_ENABLED=true
 ```
 
-本地开发、默认供应商且未显式填写 Key 时，从 `~/.codex/auth.json` 的 `OPENAI_API_KEY`
-读取，不写入项目文件。自定义供应商和生产环境均需显式注入 `SKILL_IMAGE_API_KEY`。
+本地开发、默认供应商且未显式填写 Key 时，两组配置各自从 `~/.codex/auth.json` 的
+`OPENAI_API_KEY` 读取，不写入项目文件。项目不修改 Codex 的 `config.toml`；模型、接口及
+推理强度在自己的 `SKILL_*` 配置中固定。自定义供应商和生产环境均需显式注入
+`SKILL_LLM_API_KEY`、`SKILL_IMAGE_API_KEY`；二者可以不同。
 不会回退使用 `IMAGE_API_KEY` 或 `LLM_API_KEY`。API 与 Worker 需要相同配置和可访问的凭证。
 更改配置后重启本项目 API / Worker。
 
@@ -40,10 +60,14 @@ SKILL_IMAGE_REFERENCES_ENABLED=false
 output_format=png，读取 `data[].b64_json`。供应商需要支持至少 1280×720 的 16:9 输出。
 应用按实际图片验收，不裁剪页面文字，不用图库补缺。超时或尺寸不合格均可重试。
 
-`SKILL_IMAGE_REFERENCES_ENABLED` 默认关闭。关闭时，两种 Skill 通过相同风格资料约束画面；
-开启后 Codex PPT 还会向 `/images/edits` 发送已确认样张作为参考，需要先验证供应商兼容性。
-当前版本未接入上传图片原样复用和自动 OCR / 视觉审稿，样张确认也不保证每页文字均准确。
-长任务可调整既有 `AGENT_TIMEOUT_SECONDS`，达到预算上限时成功图片保留。
+`SKILL_IMAGE_REFERENCES_ENABLED` 默认开启，已验证默认供应商与 `gpt-image-2.5-flare`。
+Codex PPT 向 `/images/edits` 发送已确认样张作为参考；首次样张与 Baoyu 页面使用
+`/images/generations`。自定义供应商不支持参考图时可关闭，仍保留基于样张的视觉系统提取与审稿。
+既有任务使用自己的参数快照；开启参考图后，重新生成并确认样张，再生成其余页。
+当前版本未接入上传图片原样复用或独立 OCR；GPT 图片审稿也不能保证每个字符均准确。
+同模型与设计流程用于缩小效果差距，不保证与 Codex 逐像素相同。
+图片 Skill 的整份任务时限由 `SKILL_DECK_TIMEOUT_SECONDS` 控制，默认 3600 秒；
+标准模式继续使用 `AGENT_TIMEOUT_SECONDS`。达到预算上限时成功图片保留。
 
 ## 资源、数据和任务
 

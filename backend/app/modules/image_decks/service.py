@@ -8,6 +8,7 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.infrastructure.llm.skill import skill_api_key, skill_model_config
 from app.modules.agents.models import AgentMessage, AgentRun
 from app.modules.agents.service import add_event, conversation, source_snapshot
 from app.modules.agents.skills import load_skill
@@ -31,12 +32,17 @@ def public_deck(project) -> dict:
     state = copy.deepcopy(project.image_deck or {})
     state.pop("bundle", None)
     state.pop("model_config", None)
+    state.pop("text_model_config", None)
+    state.pop("design_plan", None)
     state.setdefault("revision", 0)
     state.setdefault("phase", "draft")
     state.setdefault("pages", [])
     state["method"] = project.generation_method
     state["style"] = project.skill_style
-    state["configured"] = bool(api_key())
+    state["image_configured"] = bool(api_key())
+    state["text_configured"] = bool(skill_api_key())
+    state["configured"] = state["image_configured"] and state["text_configured"]
+    state["text_model"] = (project.image_deck or {}).get("text_model_config", {}).get("model")
     state["model"] = (project.image_deck or {}).get("model_config", model_config())["model"]
     state["stale"] = bool(state.get("signature") and state["signature"] != signature(project))
     return state
@@ -51,6 +57,8 @@ async def create_image_run(session, project, body):
         raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
     if not api_key():
         raise HTTPException(422, "请先配置 SKILL_IMAGE_API_KEY，两个 Skill 共用此配置")
+    if not skill_api_key():
+        raise HTTPException(422, "请先配置独立的 SKILL_LLM_API_KEY，两个 Skill 不使用默认 LLM 配置")
     if body.image_action == "slide" and not body.slide_id:
         raise HTTPException(422, "请选择要重新生成的页面")
     active = await session.scalar(
@@ -112,6 +120,16 @@ async def create_image_run(session, project, body):
             targets = [t for t in targets if t != state.get("sample_id")]
     if not targets:
         raise HTTPException(409, "所有页面均已就绪")
+    # New runs pick up adapter upgrades; existing runs retain their frozen input.
+    current_bundle = bundle(body.skill, project.skill_style)
+    text_config = skill_model_config()
+    if state["bundle"] != current_bundle or state.get("text_model_config") != text_config:
+        state.pop("design_plan", None)
+        state.pop("design_sample_version", None)
+    state["bundle"] = current_bundle
+    state["text_model_config"] = text_config
+    if body.image_action == "sample" or (body.skill == "baoyu-slide-deck" and body.regenerate_all):
+        state["model_config"] = model_config()
     for p in state["pages"]:
         if p["id"] in targets:
             p["status"], p["error"] = "pending", None
@@ -132,6 +150,9 @@ async def create_image_run(session, project, body):
             "signature": current_signature,
             "bundle": state["bundle"],
             "model_config": state["model_config"],
+            "text_model_config": text_config,
+            "design_plan": copy.deepcopy(state.get("design_plan")),
+            "design_sample_version": state.get("design_sample_version"),
             "targets": targets,
             "image_action": body.image_action,
             "slide_id": str(body.slide_id) if body.slide_id else None,
