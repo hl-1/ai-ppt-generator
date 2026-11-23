@@ -5,6 +5,7 @@ import { runIsActive, type AgentRun } from '@/features/agents/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { cn } from '@/lib/utils'
 import { METHOD_NAMES, type ImagePage } from './api'
+import { imageRunProgress } from './runProgress'
 
 export function ImageDeckConversation({
   project,
@@ -146,8 +147,7 @@ export function ImageDeckConversation({
                 const response = runIsActive(run)
                   ? run.cancel_requested
                     ? '正在取消任务…'
-                    : run.progress ||
-                      (run.status === 'queued' ? '已进入生成队列…' : '正在生成页面…')
+                    : imageRunProgress(run)
                   : run.status === 'cancelled'
                     ? '本次生成已取消，已有版本已保留。'
                     : run.error ||

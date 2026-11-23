@@ -17,6 +17,7 @@ from app.infrastructure.storage.media import load_image, media_key_from_url, med
 from app.modules.agents.models import AgentRun
 from app.modules.agents.runtime import BudgetExhausted, RunCancelled, execution_context
 from app.modules.image_decks.planner import (
+    align_sample_style,
     image_prompt,
     plan_deck_design,
     plan_visual_slide,
@@ -80,12 +81,15 @@ async def execute_image_deck(run, worker, model):
         key = media_key_from_url(sample.get("url", ""))
         if key:
             references.append(load_image(key))
-    design_data = snapshot.get("design_plan") or context.state.get("image_design")
+    design_data = context.state.get("image_design") or snapshot.get("design_plan")
     sample_version = sample.get("selected_version") if sample_approved and sample else None
-    if sample_version != snapshot.get("design_sample_version"):
-        design_data = context.state.get("image_design")
+    design_sample_version = context.state.get(
+        "image_design_sample_version", snapshot.get("design_sample_version")
+    )
     if design_data:
         design = DeckDesignPlan.model_validate(design_data)
+        if sample_version != design_sample_version and references:
+            design = await align_sample_style(chat, design, references[0])
     else:
         design = await plan_deck_design(
             chat,
@@ -99,11 +103,10 @@ async def execute_image_deck(run, worker, model):
             },
             images=references or None,
         )
-        context.state["image_design"] = design.model_dump()
-        await _update(
-            run, None, design_plan=design.model_dump(), design_sample_version=sample_version
-        )
-        await context.emit("artifact_ready", {"message": "整套视觉系统与逐页构图已保存"})
+    context.state["image_design"] = design.model_dump()
+    context.state["image_design_sample_version"] = sample_version
+    await _update(run, None, design_plan=design.model_dump(), design_sample_version=sample_version)
+    await context.emit("artifact_ready", {"message": "视觉方案已就绪，正在逐页生成"})
     directions = {item.page_id: item.model_dump() for item in design.slides}
     planning_semaphore = asyncio.Semaphore(max(1, min(8, get_settings().skill_llm_concurrency)))
 
@@ -111,6 +114,7 @@ async def execute_image_deck(run, worker, model):
         if page["id"] not in snapshot["targets"] or page.get("job_run_id") == str(run.id):
             return
         async with planning_semaphore:
+            await _update(run, page["id"], stage="planning")
             source = plans[page["id"]]
             plan = await plan_visual_slide(
                 chat,
@@ -160,8 +164,6 @@ async def execute_image_deck(run, worker, model):
                 "artifact_ready", {"message": f"第 {page['position']} 页提示词已保存"}
             )
 
-    # All prompt jobs must finish and commit before any billable image call.
-    await _run_jobs([prepare_page(page) for page in pages])
     async with httpx.AsyncClient() as client:
         provider = worker.get("skill_image_provider") or SlideImageProvider(
             snapshot["model_config"], client
@@ -170,19 +172,24 @@ async def execute_image_deck(run, worker, model):
         async def run_page(page):
             if page["id"] not in snapshot["targets"]:
                 return
-            async with semaphore:
+            try:
                 current = await _current_page(run, page["id"])
                 if current.get("completed_run_id") == str(run.id):
                     return
-                try:
-                    prompt = current["prompt"]
-                    versions = current.get("versions", [])
-                    for attempt in range(2):
+                # Each page advances as soon as its own prompt is checkpointed.
+                await prepare_page(current)
+                current = await _current_page(run, page["id"])
+                prompt = current["prompt"]
+                versions = current.get("versions", [])
+                for attempt in range(2):
+                    async with semaphore:
                         context.check_budget()
                         if context.usage["tool_calls"] >= context.max_tool_calls:
                             raise BudgetExhausted("任务达到图片调用次数上限")
                         context.usage["tool_calls"] += 1
-                        await _update(run, page["id"], status="generating", error=None)
+                        await _update(
+                            run, page["id"], status="generating", stage="image", error=None
+                        )
                         await context.emit(
                             "tool_started",
                             {
@@ -197,27 +204,32 @@ async def execute_image_deck(run, worker, model):
                             references if snapshot["model_config"].get("references_enabled") else []
                         )
                         data = await provider.generate(prompt, image_refs or None)
-                        width, height = validate_image(data)
-                        key = store_image(
-                            user_id=user_id, project_id=run.project_id, data=data, extension=".png"
-                        )
-                        version = {
-                            "id": uuid.uuid4().hex,
-                            "url": media_url(key),
-                            "prompt": prompt,
-                            "speaker_notes": current["speaker_notes"],
-                            "model": snapshot["model_config"]["model"],
-                            "text_model": snapshot.get("text_model_config", {}).get("model"),
-                            "visible_text": current.get("visible_text", []),
-                            "width": width,
-                            "height": height,
-                            "sha256": hashlib.sha256(data).hexdigest(),
-                        }
-                        versions = [*versions, version]
-                        await _update(run, page["id"], versions=versions)
-                        await context.emit(
-                            "tool_completed", {"message": f"正在检查第 {page['position']} 页图片"}
-                        )
+                    width, height = validate_image(data)
+                    key = store_image(
+                        user_id=user_id, project_id=run.project_id, data=data, extension=".png"
+                    )
+                    version = {
+                        "id": uuid.uuid4().hex,
+                        "url": media_url(key),
+                        "prompt": prompt,
+                        "speaker_notes": current["speaker_notes"],
+                        "model": snapshot["model_config"]["model"],
+                        "text_model": snapshot.get("text_model_config", {}).get("model"),
+                        "visible_text": current.get("visible_text", []),
+                        "width": width,
+                        "height": height,
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "review": {"acceptable": False, "issues": ["图片检查尚未完成"]},
+                    }
+                    versions = [*versions, version]
+                    # Preview immediately; export and approval still require a passing review.
+                    await _update(
+                        run, page["id"], versions=versions, url=version["url"], stage="reviewing"
+                    )
+                    await context.emit(
+                        "tool_completed", {"message": f"正在检查第 {page['position']} 页图片"}
+                    )
+                    async with planning_semaphore:
                         review = await review_visual_slide(
                             chat,
                             data=data,
@@ -226,42 +238,47 @@ async def execute_image_deck(run, worker, model):
                             references=references,
                             design_prompt=prompt,
                         )
-                        version["review"] = review.model_dump()
+                    version["review"] = review.model_dump()
+                    await _update(
+                        run,
+                        page["id"],
+                        url=version["url"],
+                        selected_version=version["id"],
+                        prompt=prompt,
+                        versions=versions,
+                    )
+                    if review.acceptable:
                         await _update(
                             run,
                             page["id"],
-                            url=version["url"],
-                            selected_version=version["id"],
-                            prompt=prompt,
-                            versions=versions,
+                            status="ready",
+                            stage="ready",
+                            completed_run_id=str(run.id),
+                            error=None,
                         )
-                        if review.acceptable:
-                            await _update(
-                                run,
-                                page["id"],
-                                status="ready",
-                                completed_run_id=str(run.id),
-                                error=None,
-                            )
-                            await context.emit(
-                                "artifact_ready",
-                                {"message": f"第 {page['position']} 页已通过图片检查并保存"},
-                            )
-                            break
-                        if attempt:
-                            raise ValueError(
-                                "图片检查未通过："
-                                + "；".join(review.issues or [review.repair_instruction])
-                            )
-                        prompt = (
-                            current["prompt"]
-                            + "\n## Fix these observed problems; keep the exact text and style\n"
-                            + review.repair_instruction
-                            + "\n"
-                            + "；".join(review.issues)
+                        await context.emit(
+                            "artifact_ready",
+                            {"message": f"第 {page['position']} 页已通过图片检查并保存"},
                         )
-                except (ValueError, httpx.HTTPError) as error:
-                    await _update(run, page["id"], status="failed", error=str(error)[:300])
+                        break
+                    if attempt:
+                        raise ValueError(
+                            "图片检查未通过："
+                            + "；".join(review.issues or [review.repair_instruction])
+                        )
+                    prompt = (
+                        current["prompt"]
+                        + "\n## Fix these observed problems; keep the exact text and style\n"
+                        + review.repair_instruction
+                        + "\n"
+                        + "；".join(review.issues)
+                    )
+            except BudgetExhausted:
+                raise
+            except (ValueError, httpx.HTTPError, TimeoutError) as error:
+                await _update(
+                    run, page["id"], status="failed", stage="failed", error=str(error)[:300]
+                )
 
         await _run_jobs([run_page(page) for page in pages])
     async with async_session_factory() as session:

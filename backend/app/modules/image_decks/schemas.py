@@ -48,6 +48,10 @@ class DeckDesignPlan(BaseModel):
     slides: list[SlideDirection] = Field(min_length=1, max_length=100)
 
 
+class SampleVisualStyle(BaseModel):
+    visual_system: str = Field(min_length=30, max_length=6000)
+
+
 class SlideVisualReview(BaseModel):
     acceptable: bool
     issues: list[str] = Field(default_factory=list, max_length=12)

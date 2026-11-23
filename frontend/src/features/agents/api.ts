@@ -21,6 +21,7 @@ export interface AgentRun {
   cancel_requested: boolean
   event_seq: number
   created_at: string
+  updated_at: string
   progress: string
   usage: Record<string, number>
 }

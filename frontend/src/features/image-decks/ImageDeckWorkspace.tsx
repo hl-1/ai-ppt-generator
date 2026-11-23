@@ -11,6 +11,7 @@ import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { ImageDeckHeaderActions, type ImageDeckAction } from './ImageDeckHeaderActions'
 import { ImageDeckConversation } from './ImageDeckConversation'
+import { imageRunProgress } from './runProgress'
 import {
   refreshImageDeck,
   type ImagePage,
@@ -131,10 +132,11 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const sampleReady = sampleNeeded && samplePage?.status === 'ready' && !state?.stale
   const runError =
     !active && runs.data?.[0]?.skill_name === project.generation_method ? runs.data[0].error : null
+  const activeProgress = run ? imageRunProgress(run) : '任务已排队，正在生成…'
   const statusText = starting
     ? '正在启动图片生成…'
     : active
-      ? run?.progress || '任务已排队，正在生成…'
+      ? activeProgress
       : sampleReady
         ? '请检查样张的文字、风格与构图，确认后即可生成其余页面。'
         : sampleNeeded
@@ -304,6 +306,15 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           {page?.id === state?.sample_id && (
             <span className="shrink-0 rounded-md bg-accent/8 px-2 py-1 text-accent">代表样张</span>
           )}
+          {active && page?.stage && page.stage !== 'ready' && page.stage !== 'failed' && (
+            <span className="shrink-0 text-ink-muted">
+              {page.stage === 'planning'
+                ? '正在编排本页'
+                : page.stage === 'image'
+                  ? '正在生成本页'
+                  : '图片已生成，正在检查'}
+            </span>
+          )}
           <span
             className={cn(
               'flex shrink-0 items-center gap-1 text-ink-muted',
@@ -362,7 +373,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
                       {page.status === 'generating' || active || starting
                         ? starting
                           ? '正在启动生成…'
-                          : run?.progress || '正在规划页面并生成图片…'
+                          : activeProgress
                         : page.status === 'failed'
                           ? '本页生成失败，可在左侧重新生成。'
                           : '页面尚未生成'}

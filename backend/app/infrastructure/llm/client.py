@@ -134,7 +134,7 @@ class StructuredChatClient:
             + len(images or []) * 2048
         )
         if context:
-            await context.before_model(reserved)
+            await context.before_model(reserved, message=f"正在{purpose}")
         try:
             response = await chain.ainvoke(inputs)
             raw = response.get("raw") if isinstance(response, dict) else None

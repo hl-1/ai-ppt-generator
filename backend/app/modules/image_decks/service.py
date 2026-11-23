@@ -139,6 +139,7 @@ async def create_image_run(session, project, body):
     for p in state["pages"]:
         if p["id"] in targets:
             p["status"], p["error"] = "pending", None
+            p.pop("stage", None)
     thread = await conversation(session, project)
     skill = load_skill(body.skill)
     run = AgentRun(
@@ -200,6 +201,7 @@ async def finish_image_run(session, project, run, status, error):
     for page in state.get("pages", []):
         if page["id"] in run.input["targets"] and page["status"] in {"generating", "pending"}:
             page["status"], page["error"] = "failed", error or "任务已取消，可重试"
+            page["stage"] = "failed"
     ready = all(p["status"] == "ready" for p in state.get("pages", []))
     sample = next((p for p in state["pages"] if p["id"] == state.get("sample_id")), None)
     if sample and sample["status"] == "ready" and not state.get("sample_approved"):

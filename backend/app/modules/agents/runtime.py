@@ -63,7 +63,9 @@ class ExecutionContext:
         if self.elapsed >= self.timeout_seconds:
             raise BudgetExhausted("任务达到耗时上限")
 
-    async def before_model(self, estimated_tokens: int = 0) -> None:
+    async def before_model(
+        self, estimated_tokens: int = 0, *, message: str = "正在整理内容"
+    ) -> None:
         self.check_budget()
         if self.usage["model_calls"] >= self.max_model_calls:
             raise BudgetExhausted("任务达到模型调用次数上限")
@@ -72,7 +74,7 @@ class ExecutionContext:
         self.usage["model_calls"] += 1
         # Reserve before the remote request. A crash cannot reset consumed budget.
         self.usage["tokens"] += estimated_tokens
-        await self.emit("model_started", {"message": "正在整理内容", "usage": self.usage})
+        await self.emit("model_started", {"message": message, "usage": self.usage})
 
     async def after_model(self, response: Any, reserved: int = 0) -> None:
         usage = getattr(response, "usage_metadata", None) or {}

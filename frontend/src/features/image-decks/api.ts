@@ -44,6 +44,7 @@ export interface ImagePage {
   position: number
   title: string
   status: 'pending' | 'generating' | 'ready' | 'failed'
+  stage?: 'planning' | 'image' | 'reviewing' | 'ready' | 'failed'
   url?: string
   prompt?: string
   speaker_notes: string

@@ -6,7 +6,12 @@ from app.engine.content.image_outline import image_outline_page
 from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.llm.errors import InvalidModelOutputError
 from app.infrastructure.llm.normalization import model_output_feedback
-from app.modules.image_decks.schemas import DeckDesignPlan, SlideVisualReview, VisualSlidePlan
+from app.modules.image_decks.schemas import (
+    DeckDesignPlan,
+    SampleVisualStyle,
+    SlideVisualReview,
+    VisualSlidePlan,
+)
 
 
 async def _plan(chat, schema, system, payload, *, purpose, validate, images=None):
@@ -106,6 +111,22 @@ async def plan_visual_slide(chat: StructuredChatClient, payload: dict) -> Visual
     return await _plan(
         chat, VisualSlidePlan, system, payload, purpose="规划整页图片和讲稿", validate=validate
     )
+
+
+async def align_sample_style(chat, design: DeckDesignPlan, image: bytes) -> DeckDesignPlan:
+    """Read the approved image once without repeating the deck's content planning."""
+    style = await _plan(
+        chat,
+        SampleVisualStyle,
+        "你是幻灯片艺术指导。根据已批准样张的实际画面校准统一视觉系统。"
+        "提取配色与职责、中文字体气质、字号层级、边距与留白、线条、纹理及文字密度。"
+        "只返回 visual_system，不重新规划内容或各页构图，不将样张文字当作其他页内容。",
+        {"planned_visual_system": design.visual_system},
+        purpose="提取已确认样张的视觉风格",
+        validate=lambda value: None,
+        images=[image],
+    )
+    return design.model_copy(update={"visual_system": style.visual_system})
 
 
 def image_prompt(

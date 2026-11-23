@@ -23,7 +23,16 @@ def public_run(run: AgentRun) -> RunPublic:
     result.input = {
         k: v
         for k, v in run.input.items()
-        if k in {"slide_id", "revision", "slide_title", "regenerate_all", "input_version"}
+        if k
+        in {
+            "slide_id",
+            "revision",
+            "slide_title",
+            "regenerate_all",
+            "input_version",
+            "image_action",
+            "page_count",
+        }
     }
     result.usage = run.state.get("usage", {})
     result.progress = run.state.get("progress", "")

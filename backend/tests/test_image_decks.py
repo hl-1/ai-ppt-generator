@@ -32,7 +32,12 @@ from app.modules.image_decks.provider import (
     validate_image,
 )
 from app.modules.image_decks.resources import bundle, styles
-from app.modules.image_decks.schemas import DeckDesignPlan, SlideVisualReview, VisualSlidePlan
+from app.modules.image_decks.schemas import (
+    DeckDesignPlan,
+    SampleVisualStyle,
+    SlideVisualReview,
+    VisualSlidePlan,
+)
 from app.modules.outlines.inputs import project_input_signature
 from app.modules.outlines.models import ProjectOutline
 from app.modules.outlines.tasks import generate_outline
@@ -88,6 +93,8 @@ def planner(monkeypatch):
         payload = json.loads(kwargs["user"])
         if schema is DeckDesignPlan:
             return design_plan(payload["pages"])
+        if schema is SampleVisualStyle:
+            return SampleVisualStyle(visual_system=payload["planned_visual_system"])
         if schema is SlideVisualReview:
             return SlideVisualReview(acceptable=True)
         calls.append(payload)
@@ -542,6 +549,131 @@ async def test_recovered_run_skips_checkpointed_prompts_and_images(client, plann
     state = await deck(client, base, headers)
     assert state["phase"] == "ready" and len(images.calls) == 4 and len(planner) == 4
     assert state["pages"][0]["selected_version"] == "checkpoint"
+
+
+async def test_pages_generate_and_preview_while_another_page_is_still_planning(
+    client, planner, monkeypatch
+):
+    from app.infrastructure.llm.errors import InvalidModelOutputError
+
+    slow_page, review_started, finish_review = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original = StructuredChatClient.complete
+
+    async def complete(self, schema, **kwargs):
+        payload = json.loads(kwargs["user"])
+        if schema is VisualSlidePlan:
+            if payload["page"]["title"] == "验证第 2 页":
+                await slow_page.wait()
+            if payload["page"]["title"] == "验证第 3 页":
+                raise InvalidModelOutputError("模拟单页规划失败")
+        if schema is SlideVisualReview and payload["visible_text"][0] == "验证第 1 页":
+            review_started.set()
+            await finish_review.wait()
+        return await original(self, schema, **kwargs)
+
+    monkeypatch.setattr(StructuredChatClient, "complete", complete)
+    headers = await _sign_up(client)
+    base = await project(client, headers, "baoyu-slide-deck")
+    run, _ = await launch(client, base, headers)
+    images = Images()
+    task = asyncio.create_task(execute(run, images))
+    try:
+        await asyncio.wait_for(review_started.wait(), timeout=10)
+        state = await deck(client, base, headers)
+        first, second = state["pages"][:2]
+        assert first["url"] and first["stage"] == "reviewing"
+        assert first["status"] == "generating"
+        assert first["versions"][0]["review"]["acceptable"] is False
+        assert second["stage"] == "planning" and not slow_page.is_set()
+        assert images.calls and not task.done()
+        assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
+    finally:
+        slow_page.set()
+        finish_review.set()
+        await asyncio.wait_for(task, timeout=10)
+    state = await deck(client, base, headers)
+    assert state["phase"] == "partial" and len(images.calls) == 4
+    assert state["pages"][2]["status"] == "failed"
+    assert all(p["status"] == "ready" for i, p in enumerate(state["pages"]) if i != 2)
+
+
+async def test_slow_review_does_not_hold_an_image_generation_slot(client, planner, monkeypatch):
+    monkeypatch.setattr(get_settings(), "skill_image_concurrency", 1)
+    review_started, next_image, finish_review = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original = StructuredChatClient.complete
+
+    async def complete(self, schema, **kwargs):
+        if schema is SlideVisualReview and not review_started.is_set():
+            review_started.set()
+            await finish_review.wait()
+        return await original(self, schema, **kwargs)
+
+    class ConcurrentImages(Images):
+        active = 0
+        peak = 0
+
+        async def generate(self, prompt, references=None):
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            try:
+                if review_started.is_set():
+                    next_image.set()
+                await asyncio.sleep(0)
+                return await super().generate(prompt, references)
+            finally:
+                self.active -= 1
+
+    monkeypatch.setattr(StructuredChatClient, "complete", complete)
+    headers = await _sign_up(client)
+    base = await project(client, headers, "baoyu-slide-deck")
+    run, _ = await launch(client, base, headers)
+    images = ConcurrentImages()
+    task = asyncio.create_task(execute(run, images))
+    try:
+        await asyncio.wait_for(next_image.wait(), timeout=10)
+        assert not finish_review.is_set()
+    finally:
+        finish_review.set()
+        await asyncio.wait_for(task, timeout=10)
+    assert images.peak == 1 and len(images.calls) == 5
+    assert (await deck(client, base, headers))["phase"] == "ready"
+
+
+async def test_approved_sample_reuses_compositions_and_checkpoints_style_alignment(
+    client, planner, monkeypatch
+):
+    calls = []
+    original = StructuredChatClient.complete
+
+    async def complete(self, schema, **kwargs):
+        if schema in {DeckDesignPlan, SampleVisualStyle}:
+            calls.append(schema)
+        return await original(self, schema, **kwargs)
+
+    monkeypatch.setattr(StructuredChatClient, "complete", complete)
+    headers = await _sign_up(client)
+    base = await project(client, headers)
+    images = Images()
+    sample_run, _ = await launch(client, base, headers, "sample")
+    assert sample_run["input"]["image_action"] == "sample"
+    assert sample_run["input"]["page_count"] == 1
+    await execute(sample_run, images)
+    state = await deck(client, base, headers)
+    sample = next(p for p in state["pages"] if p["id"] == state["sample_id"])
+    response = await client.post(
+        base + "/image-deck/approve-sample",
+        headers=headers,
+        json={"revision": state["revision"], "version_id": sample["selected_version"]},
+    )
+    assert response.status_code == 200
+    run, _ = await launch(client, base, headers)
+    await execute(run, images)
+    assert calls == [DeckDesignPlan, SampleVisualStyle]
+    # A later single-page edit uses the aligned style without another model call.
+    state = await deck(client, base, headers)
+    run, _ = await launch(client, base, headers, "slide", slide_id=state["pages"][0]["id"])
+    await execute(run, images)
+    assert calls == [DeckDesignPlan, SampleVisualStyle]
 
 
 async def test_fatal_error_cancels_other_page_writers_before_finishing(client, planner):
