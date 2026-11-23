@@ -279,7 +279,7 @@ async def test_partial_research_exposes_service_and_substage(client, queue, monk
     partial, message, issues = await _research_outcome(uuid.UUID(project["id"]))
     assert partial and "1 条来源" in message
     assert issues[0].service == "firecrawl"
-    assert "额度不足" in issues[0].message
+    assert "频率或并发限制" in issues[0].message
     assert "检索官网" in issues[1].message
 
 

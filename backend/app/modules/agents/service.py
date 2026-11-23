@@ -71,12 +71,25 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
             or old.input.get("slide_id") != (str(body.slide_id) if body.slide_id else None)
             or old.input.get("revision") != body.revision
             or old.input.get("regenerate_all") != body.regenerate_all
+            or old.input.get("image_action", "all") != body.image_action
         ):
             raise HTTPException(409, "请求标识已用于其他内容")
         return old
+    if body.skill in {"baoyu-slide-deck", "codex-ppt"}:
+        from app.modules.image_decks.service import create_image_run
+
+        return await create_image_run(session, project, body)
+    if project.generation_method != "native" and body.skill in {
+        "slide-writing",
+        "slide-editing",
+        "deck-review",
+        "visual-assets",
+    }:
+        raise HTTPException(409, "图片式项目请使用图片工作台生成、修改和导出")
     from app.modules.outlines.inputs import project_input_signature
 
     snapshot = {
+        "presentation_rules": _presentation_rules(project),
         "sources": source_snapshot(project),
         "input_version": project_input_signature(project),
         "outline_revision": project.outline.revision if project.outline else None,
@@ -207,6 +220,7 @@ async def track_domain_run(session, project, skill_name, prepared, request_key):
         skill=skill.model_dump(),
         instruction="",
         input={
+            "presentation_rules": _presentation_rules(project),
             "sources": source_snapshot(project),
             "input_version": project_input_signature(project),
             "title": project.title,
@@ -231,3 +245,9 @@ async def track_domain_run(session, project, skill_name, prepared, request_key):
     await add_event(session, run, "queued", {"message": "任务已保存，等待执行"})
     await session.commit()
     return run
+
+
+def _presentation_rules(project):
+    from app.modules.image_decks.resources import outline_rules
+
+    return outline_rules(project.generation_method, project.skill_style)

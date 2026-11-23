@@ -25,6 +25,10 @@ def _core_payload(project: Project) -> dict:
     }
     from app.engine.content.outline import ReportBrief
 
+    if getattr(project, "generation_method", "native") != "native":
+        payload["generation_method"] = project.generation_method
+        payload["skill_style"] = project.skill_style
+
     if getattr(project, "instructions", None):
         payload["instructions"] = project.instructions
 

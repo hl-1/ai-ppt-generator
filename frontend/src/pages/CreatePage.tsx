@@ -31,11 +31,37 @@ import { ACCEPTED_UPLOAD, type ReportScenario, type Tone } from '@/features/proj
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { EMPTY_TRAVEL, TravelForm, type TravelConditions } from '@/features/travel/TravelForm'
+import { GenerationPicker } from '@/features/image-decks/GenerationPicker'
+import {
+  METHOD_NAMES,
+  type GenerationMethod,
+  useGenerationMethods,
+} from '@/features/image-decks/api'
 
-const MODES: Array<{ mode: DraftMode; label: string; icon: typeof Type; hint: string }> = [
-  { mode: 'topic', label: '从主题生成', icon: Sparkles, hint: '主题、重点与具体要求' },
-  { mode: 'text', label: '粘贴文字', icon: ClipboardType, hint: '已有内容，自动提炼成要点' },
-  { mode: 'document', label: '上传文档', icon: FileUp, hint: '基于真实材料生成汇报' },
+const MODES: Array<{
+  mode: DraftMode
+  label: string
+  icon: typeof Type
+  hint: string
+}> = [
+  {
+    mode: 'topic',
+    label: '从主题生成',
+    icon: Sparkles,
+    hint: '主题、重点与具体要求',
+  },
+  {
+    mode: 'text',
+    label: '粘贴文字',
+    icon: ClipboardType,
+    hint: '已有内容，自动提炼成要点',
+  },
+  {
+    mode: 'document',
+    label: '上传文档',
+    icon: FileUp,
+    hint: '基于真实材料生成汇报',
+  },
 ]
 
 const PLACEHOLDER: Record<DraftMode, string> = {
@@ -76,9 +102,31 @@ export default function CreatePage() {
   const [step, setStep] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID)
+  const [generationMethod, setGenerationMethod] = useState<GenerationMethod>('native')
+  const [skillStyles, setSkillStyles] = useState<Record<string, string>>({
+    'baoyu-slide-deck': 'blueprint',
+    'codex-ppt': '清爽专业风',
+  })
+  const skillStyle = generationMethod === 'native' ? null : skillStyles[generationMethod]
+  const generationOptions = useGenerationMethods()
+  const selectedMethod = generationOptions.data?.find((item) => item.id === generationMethod)
+  const inputModes: DraftMode[] =
+    generationMethod === 'native'
+      ? ['topic', 'text', 'document']
+      : (selectedMethod?.input_modes ?? ['text', 'document'])
+  const availableModes = MODES.filter((item) => inputModes.includes(item.mode))
+  const skillStyleName =
+    generationOptions.data
+      ?.find((item) => item.id === generationMethod)
+      ?.styles.find((item) => item.id === skillStyle)?.name ?? skillStyle
   const create = useCreateDraft()
 
   const ready =
+    inputModes.includes(mode) &&
+    (generationMethod === 'native' ||
+      !!generationOptions.data
+        ?.find((item) => item.id === generationMethod)
+        ?.styles.some((item) => item.id === skillStyle)) &&
     (mode === 'document' ? files.length > 0 : content.trim().length > 0) &&
     (scenario !== 'travel_plan' ||
       (travelConditions.confirmed && !!travelConditions.destination?.trim()))
@@ -118,6 +166,8 @@ export default function CreatePage() {
         tone,
         pageCount: travelPlanning ? Math.max(pageCount, travelMinimum) : pageCount,
         themeId,
+        generationMethod,
+        skillStyle,
         layoutMode,
         contentDensity,
         reportBrief: {
@@ -142,30 +192,38 @@ export default function CreatePage() {
           label="页数"
           disabled={busy}
           value={pageCount}
-          options={PAGE_COUNT_OPTIONS}
+          options={
+            generationMethod === 'baoyu-slide-deck'
+              ? PAGE_COUNT_OPTIONS.filter((item) => Number(item.value) <= 30)
+              : PAGE_COUNT_OPTIONS
+          }
           onChange={(next) => setPageCount(Number(next))}
         />
-        <PillSelect
-          label="排版"
-          disabled={busy}
-          value={layoutMode}
-          options={[
-            { value: 'flex', label: '灵活排版' },
-            { value: 'fixed', label: '固定版式' },
-          ]}
-          onChange={(next) => setLayoutMode(next as 'fixed' | 'flex')}
-        />
-        <PillSelect
-          label="文字量"
-          disabled={busy}
-          value={contentDensity}
-          options={[
-            { value: 'concise', label: '简洁' },
-            { value: 'medium', label: '中等' },
-            { value: 'detailed', label: '详细' },
-          ]}
-          onChange={(next) => setContentDensity(next as typeof contentDensity)}
-        />
+        {generationMethod === 'native' && (
+          <>
+            <PillSelect
+              label="排版"
+              disabled={busy}
+              value={layoutMode}
+              options={[
+                { value: 'flex', label: '灵活排版' },
+                { value: 'fixed', label: '固定版式' },
+              ]}
+              onChange={(next) => setLayoutMode(next as 'fixed' | 'flex')}
+            />
+            <PillSelect
+              label="文字量"
+              disabled={busy}
+              value={contentDensity}
+              options={[
+                { value: 'concise', label: '简洁' },
+                { value: 'medium', label: '中等' },
+                { value: 'detailed', label: '详细' },
+              ]}
+              onChange={(next) => setContentDensity(next as typeof contentDensity)}
+            />
+          </>
+        )}
         <PillSelect
           label="语气"
           disabled={busy}
@@ -249,34 +307,48 @@ export default function CreatePage() {
                   开始一份好演示。
                 </h2>
                 <p className="mt-3 text-[15px] leading-6 text-ink-muted">
-                  告诉我主题，或上传你的材料。
+                  {generationMethod === 'native'
+                    ? '告诉我主题，或上传你的材料。'
+                    : '粘贴内容，或上传你的材料。'}
                   <br />
                   我们一起整理大纲，再把它变成 PPT。
                 </p>
               </div>
               <AssistantMessage>
-                <p>想做一份什么样的 PPT？可以试试：</p>
-                <div className="mt-3 space-y-2">
-                  {[
-                    'AI 时代计算机专业的发展趋势',
-                    '一份有说服力的产品发布方案',
-                    '清晰呈现成果的季度工作总结',
-                  ].map((example) => (
-                    <button
-                      key={example}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setMode('topic')
-                        setContent(example)
-                      }}
-                      className="flex w-full items-center gap-3 rounded-lg border border-line px-3 py-3 text-left text-sm leading-5 transition-colors hover:border-line-strong hover:bg-surface-soft"
-                    >
-                      <span className="min-w-0 flex-1">{example}</span>
-                      <ArrowRight className="size-3.5 shrink-0 text-ink-muted" />
-                    </button>
-                  ))}
-                </div>
+                {generationMethod === 'native' ? (
+                  <>
+                    <p>想做一份什么样的 PPT？可以试试：</p>
+                    <div className="mt-3 space-y-2">
+                      {[
+                        'AI 时代计算机专业的发展趋势',
+                        '一份有说服力的产品发布方案',
+                        '清晰呈现成果的季度工作总结',
+                      ].map((example) => (
+                        <button
+                          key={example}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setMode('topic')
+                            setContent(example)
+                          }}
+                          className="flex w-full items-center gap-3 rounded-lg border border-line px-3 py-3 text-left text-sm leading-5 transition-colors hover:border-line-strong hover:bg-surface-soft"
+                        >
+                          <span className="min-w-0 flex-1">{example}</span>
+                          <ArrowRight className="size-3.5 shrink-0 text-ink-muted" />
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p>把文章、报告、笔记或已有大纲交给我。</p>
+                    <p className="mt-2 text-sm text-ink-muted">
+                      我会先整理每页重点，再按所选风格生成图片页面。也可以上传 PDF、Word 或 Markdown
+                      文档。
+                    </p>
+                  </>
+                )}
               </AssistantMessage>
               {busy && (
                 <p role="status" className="mt-6 flex items-center gap-2 text-sm text-ink-soft">
@@ -309,19 +381,49 @@ export default function CreatePage() {
               )}
             </div>
             <div className="conversation-composer">
-              <div className="mb-2 flex items-center justify-between text-[12px] text-ink-muted">
-                <span>
-                  {pageCount} 页 · {getTheme(themeId).name}
-                </span>
-                <span>16:9</span>
-              </div>
               <div className="composer-box">
-                <div
-                  role="group"
-                  aria-label="输入方式"
-                  className="mb-3 flex gap-1 border-b border-line pb-2"
-                >
-                  {MODES.map(({ mode: value, label, icon: Icon }) => (
+                <div className="mb-3 border-b border-line pb-3">
+                  <GenerationPicker
+                    method={generationMethod}
+                    style={skillStyle}
+                    disabled={busy}
+                    onChange={(method, style) => {
+                      setGenerationMethod(method)
+                      if (method === generationMethod && style) {
+                        setSkillStyles((current) => ({ ...current, [method]: style }))
+                      }
+                      const allowed: DraftMode[] =
+                        method === 'native'
+                          ? ['topic', 'text', 'document']
+                          : (generationOptions.data?.find((item) => item.id === method)
+                              ?.input_modes ?? ['text', 'document'])
+                      if (!allowed.includes(mode)) setMode(allowed[0])
+                      if (method === 'baoyu-slide-deck' && pageCount > 30) setPageCount(30)
+                    }}
+                  />
+                  {generationMethod === 'native' && (
+                    <label className="mt-2.5 flex items-center gap-2.5">
+                      <span className="shrink-0 text-[11px] font-medium text-ink-muted">
+                        页面风格
+                      </span>
+                      <select
+                        aria-label="页面风格"
+                        value={themeId}
+                        disabled={busy}
+                        onChange={(event) => setThemeId(event.target.value)}
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-xs"
+                      >
+                        {themeList.map((theme) => (
+                          <option key={theme.id} value={theme.id}>
+                            {theme.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+                <div role="group" aria-label="输入方式" className="mb-2 flex gap-1">
+                  {availableModes.map(({ mode: value, label, icon: Icon }) => (
                     <button
                       key={value}
                       type="button"
@@ -367,15 +469,20 @@ export default function CreatePage() {
                   />
                 )}
                 <div className="mt-3 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setSettingsOpen(true)}
-                    className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-ink-soft hover:bg-surface-soft"
-                  >
-                    <SlidersHorizontal className="size-3.5" />
-                    生成设置
-                  </button>
+                  <div className="flex min-w-0 items-center gap-1 text-xs text-ink-muted">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setSettingsOpen(true)}
+                      className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-ink-soft hover:bg-surface-soft"
+                    >
+                      <SlidersHorizontal className="size-3.5" />
+                      设置
+                    </button>
+                    <span className="truncate">
+                      {pageCount} 页 <span className="mx-1 text-line-strong">·</span> 16:9
+                    </span>
+                  </div>
                   <button
                     type="button"
                     aria-label="生成大纲"
@@ -413,20 +520,39 @@ export default function CreatePage() {
           <span className="text-ink-muted">先确认大纲，再生成页面</span>
           <span className="workspace-header-meta ml-auto hidden items-center gap-1.5 text-ink-muted sm:flex">
             <Palette className="size-3.5" />
-            {getTheme(themeId).name}
+            {generationMethod === 'native'
+              ? getTheme(themeId).name
+              : METHOD_NAMES[generationMethod]}
           </span>
         </div>
         <div className="scrollbar-slim flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-5 py-8 sm:px-8">
           <div className="mx-auto w-full max-w-5xl">
             <div className="mb-3 flex items-center justify-between text-[13px] text-ink-muted">
-              <span>主题风格示意</span>
+              <span>
+                {generationMethod === 'native'
+                  ? '主题风格示意'
+                  : `${METHOD_NAMES[generationMethod]} · ${skillStyleName}`}
+              </span>
               <span>16:9</span>
             </div>
             <div className="overflow-hidden rounded-md border border-black/5 bg-white shadow-slide">
-              <ThemeCover
-                theme={getTheme(themeId)}
-                title={content.trim().split('\n')[0]?.slice(0, 60) || '让想法，跃然纸上'}
-              />
+              {generationMethod === 'native' ? (
+                <ThemeCover
+                  theme={getTheme(themeId)}
+                  title={content.trim().split('\n')[0]?.slice(0, 60) || '让想法，跃然纸上'}
+                />
+              ) : (
+                <div className="grid aspect-video place-items-center bg-slate-50 p-8 text-center">
+                  <div>
+                    <Sparkles className="mx-auto mb-4 size-8 text-accent" />
+                    <p className="text-2xl font-semibold">{skillStyleName}</p>
+                    <p className="mt-3 text-sm text-ink-muted">
+                      确认大纲后生成实际页面
+                      {generationMethod === 'codex-ppt' ? '样张' : '图片'}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="mt-7 text-center">
               <p className="text-[15px] font-medium text-ink-soft">
@@ -438,42 +564,46 @@ export default function CreatePage() {
             </div>
           </div>
         </div>
-        <div className="shrink-0 border-t border-line bg-surface-soft px-5 pt-4 pb-3">
-          <div className="mb-3 flex items-center justify-between text-[13px]">
-            <span className="font-medium text-ink-soft">选择一个起点</span>
-            <span className="text-ink-muted">生成前还可以调整主题</span>
-          </div>
-          <div className="scrollbar-slim flex gap-3 overflow-x-auto pb-2">
-            {themeList.map((theme) => (
-              <button
-                key={theme.id}
-                type="button"
-                disabled={busy}
-                aria-pressed={themeId === theme.id}
-                onClick={() => setThemeId(theme.id)}
-                className="w-32 shrink-0 text-left"
-              >
-                <div
-                  className={cn(
-                    'overflow-hidden rounded-md border transition-colors',
-                    themeId === theme.id
-                      ? 'border-accent ring-1 ring-accent'
-                      : 'border-line hover:border-line-strong',
-                  )}
+        {generationMethod === 'native' && (
+          <div className="shrink-0 border-t border-line bg-surface-soft px-5 pt-4 pb-3">
+            <div className="mb-3 flex items-center justify-between text-[13px]">
+              <span className="font-medium text-ink-soft">选择一个起点</span>
+              <span className="text-ink-muted">生成前还可以调整主题</span>
+            </div>
+            <div className="scrollbar-slim flex gap-3 overflow-x-auto pb-2">
+              {themeList.map((theme) => (
+                <button
+                  key={theme.id}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={themeId === theme.id}
+                  onClick={() => setThemeId(theme.id)}
+                  className="w-32 shrink-0 text-left"
                 >
-                  <ThemeCover theme={theme} title="让想法，跃然纸上" />
-                </div>
-                <span className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-soft">
-                  {theme.name}
-                  {themeId === theme.id && <Check className="size-3 text-accent" />}
-                </span>
-              </button>
-            ))}
+                  <div
+                    className={cn(
+                      'overflow-hidden rounded-md border transition-colors',
+                      themeId === theme.id
+                        ? 'border-accent ring-1 ring-accent'
+                        : 'border-line hover:border-line-strong',
+                    )}
+                  >
+                    <ThemeCover theme={theme} title="让想法，跃然纸上" />
+                  </div>
+                  <span className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-soft">
+                    {theme.name}
+                    {themeId === theme.id && <Check className="size-3 text-accent" />}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
         <footer className="flex h-9 shrink-0 items-center justify-between border-t border-line px-5 text-[12px] text-ink-muted">
           <span>{pageCount} 页 · 16:9</span>
-          <span>支持导出可编辑的 PPTX</span>
+          <span>
+            {generationMethod === 'native' ? '支持导出可编辑的 PPTX' : '支持导出图片式 PPTX 和 PDF'}
+          </span>
         </footer>
       </WorkspaceLayout>
       {settingsOpen && (

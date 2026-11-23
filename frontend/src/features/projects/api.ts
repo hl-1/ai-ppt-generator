@@ -9,6 +9,7 @@ import type {
   ProjectUpdate,
 } from '@/features/projects/types'
 import type { ThemeOverrides } from '@/render/themeOverrides'
+import type { GenerationMethod } from '@/features/image-decks/api'
 
 const listKey = ['projects'] as const
 const detailKey = (id: string) => ['projects', id] as const
@@ -31,7 +32,10 @@ export function useUpdateProject(id: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (body: ProjectUpdate) =>
-      request<ProjectDetail>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+      request<ProjectDetail>(`/projects/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
     onSuccess: (project) => {
       queryClient.setQueryData(detailKey(id), project)
       void queryClient.invalidateQueries({ queryKey: listKey })
@@ -68,6 +72,8 @@ export function useDeleteProject() {
 export type DraftMode = 'topic' | 'text' | 'document'
 
 export interface DraftInput {
+  generationMethod?: GenerationMethod
+  skillStyle?: string | null
   mode: DraftMode
   /** topic / text 模式的正文；document 模式忽略 */
   content: string
@@ -100,6 +106,8 @@ export function useCreateDraft() {
         method: 'POST',
         body: JSON.stringify({
           title: input.title,
+          generation_method: input.generationMethod ?? 'native',
+          skill_style: input.skillStyle,
           travel_conditions: input.travelConditions,
           audience: input.audience,
           tone: input.tone,
@@ -131,9 +139,13 @@ export function useCreateDraft() {
         }
 
         input.onStep?.('正在生成大纲…')
-        await request(`/projects/${project.id}/outline/generate`, { method: 'POST' })
+        await request(`/projects/${project.id}/outline/generate`, {
+          method: 'POST',
+        })
       } catch (error) {
-        await request<void>(`/projects/${project.id}`, { method: 'DELETE' }).catch(() => {})
+        await request<void>(`/projects/${project.id}`, {
+          method: 'DELETE',
+        }).catch(() => {})
         throw error
       }
 

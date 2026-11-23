@@ -92,6 +92,10 @@ async def cancel_run(run_id: uuid.UUID, project: OwnedProject, session: SessionD
                     details={"status": "cancelled"},
                 )
             )
+            if row.skill_name in {"baoyu-slide-deck", "codex-ppt"}:
+                from app.modules.image_decks.service import finish_image_run
+
+                await finish_image_run(session, project, row, "cancelled", None)
         prepared = row.state.get("prepared", {})
         if (
             prepared.get("kind") == "outline"
@@ -134,7 +138,21 @@ async def retry_run(
         raise HTTPException(409, "任务仍在执行")
     slide_id = row.input.get("slide_id")
     revision = row.input.get("revision")
-    if slide_id:
+    image_run = row.skill_name in {"baoyu-slide-deck", "codex-ppt"}
+    regenerate_all = row.input.get("regenerate_all", False)
+    if image_run:
+        existing = await session.scalar(
+            select(AgentRun).where(
+                AgentRun.project_id == project.id, AgentRun.request_key == body.request_key
+            )
+        )
+        revision = (
+            existing.input.get("revision")
+            if existing
+            else (project.image_deck or {}).get("revision", 0)
+        )
+        regenerate_all = False
+    if slide_id and row.skill_name not in {"baoyu-slide-deck", "codex-ppt"}:
         slide = await session.get(Slide, uuid.UUID(slide_id))
         revision = slide.revision if slide else revision
     new = await create_run(
@@ -146,7 +164,8 @@ async def retry_run(
             request_key=body.request_key,
             slide_id=slide_id,
             revision=revision,
-            regenerate_all=row.input.get("regenerate_all", False),
+            regenerate_all=regenerate_all,
+            image_action=row.input.get("image_action", "all"),
         ),
     )
     await dispatch(new, queue)

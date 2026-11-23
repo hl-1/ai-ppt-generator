@@ -1213,6 +1213,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/design/generation-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Generation Methods */
+        get: operations["generation_methods_api_v1_design_generation_methods_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/image-deck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Image Deck */
+        get: operations["get_image_deck_api_v1_projects__project_id__image_deck_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/image-deck/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate */
+        post: operations["generate_api_v1_projects__project_id__image_deck_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/image-deck/approve-sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Sample */
+        post: operations["approve_sample_api_v1_projects__project_id__image_deck_approve_sample_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/image-deck/pages/{page_id}/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Select Version */
+        post: operations["select_version_api_v1_projects__project_id__image_deck_pages__page_id__version_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/image-deck/pages/{page_id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Notes */
+        patch: operations["update_notes_api_v1_projects__project_id__image_deck_pages__page_id__notes_patch"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/image-deck/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export */
+        get: operations["export_api_v1_projects__project_id__image_deck_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1362,6 +1481,13 @@ export interface components {
              * @default 暂未发布或未取得对应日期空气质量预报
              */
             note: string;
+        };
+        /** ApproveRequest */
+        ApproveRequest: {
+            /** Revision */
+            revision: number;
+            /** Version Id */
+            version_id: string;
         };
         /** BlockCreateRequest */
         BlockCreateRequest: {
@@ -2474,6 +2600,34 @@ export interface components {
              */
             emoji: components["schemas"]["FontFamily"];
         };
+        /** GenerateRequest */
+        GenerateRequest: {
+            /** Request Key */
+            request_key: string;
+            /**
+             * Action
+             * @default all
+             * @enum {string}
+             */
+            action: "sample" | "all" | "slide";
+            /** Slide Id */
+            slide_id?: string | null;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
+            /**
+             * Regenerate All
+             * @default false
+             */
+            regenerate_all: boolean;
+        };
         /**
          * Glow
          * @description 光晕：同心椭圆逐层加深，越靠中心越浓，用实色台阶逼近径向渐变。
@@ -2944,6 +3098,13 @@ export interface components {
              */
             created_at: string;
         };
+        /** NotesRequest */
+        NotesRequest: {
+            /** Revision */
+            revision: number;
+            /** Speaker Notes */
+            speaker_notes: string;
+        };
         /** OutlineExecution */
         OutlineExecution: {
             /** Job Id */
@@ -3258,6 +3419,14 @@ export interface components {
         };
         /** ProjectCreate */
         ProjectCreate: {
+            /**
+             * Generation Method
+             * @default native
+             * @enum {string}
+             */
+            generation_method: "native" | "baoyu-slide-deck" | "codex-ppt";
+            /** Skill Style */
+            skill_style?: string | null;
             travel_conditions?: components["schemas"]["TravelConditions-Input"] | null;
             report_brief?: components["schemas"]["ReportBrief"];
             /** Title */
@@ -3295,6 +3464,14 @@ export interface components {
         };
         /** ProjectDetail */
         ProjectDetail: {
+            /**
+             * Generation Method
+             * @default native
+             * @enum {string}
+             */
+            generation_method: "native" | "baoyu-slide-deck" | "codex-ppt";
+            /** Skill Style */
+            skill_style?: string | null;
             report_brief?: components["schemas"]["ReportBrief"];
             /**
              * Id
@@ -3351,6 +3528,14 @@ export interface components {
         };
         /** ProjectPublic */
         ProjectPublic: {
+            /**
+             * Generation Method
+             * @default native
+             * @enum {string}
+             */
+            generation_method: "native" | "baoyu-slide-deck" | "codex-ppt";
+            /** Skill Style */
+            skill_style?: string | null;
             report_brief?: components["schemas"]["ReportBrief"];
             /**
              * Id
@@ -3413,6 +3598,10 @@ export interface components {
         };
         /** ProjectUpdate */
         ProjectUpdate: {
+            /** Generation Method */
+            generation_method?: ("native" | "baoyu-slide-deck" | "codex-ppt") | null;
+            /** Skill Style */
+            skill_style?: string | null;
             travel_conditions?: components["schemas"]["TravelConditions-Input"] | null;
             report_brief?: components["schemas"]["ReportBrief"];
             /** Title */
@@ -3569,7 +3758,7 @@ export interface components {
              * Skill
              * @enum {string}
              */
-            skill: "outline-planning" | "slide-writing" | "slide-editing" | "flowchart-generation" | "deck-review" | "material-research" | "visual-assets" | "travel-planning";
+            skill: "outline-planning" | "slide-writing" | "slide-editing" | "flowchart-generation" | "deck-review" | "material-research" | "visual-assets" | "travel-planning" | "baoyu-slide-deck" | "codex-ppt";
             /**
              * Instruction
              * @default
@@ -3581,6 +3770,12 @@ export interface components {
             slide_id?: string | null;
             /** Revision */
             revision?: number | null;
+            /**
+             * Image Action
+             * @default all
+             * @enum {string}
+             */
+            image_action: "sample" | "all" | "slide";
             /**
              * Regenerate All
              * @default false
@@ -3639,6 +3834,13 @@ export interface components {
              * @default
              */
             progress: string;
+        };
+        /** SelectVersionRequest */
+        SelectVersionRequest: {
+            /** Revision */
+            revision: number;
+            /** Version Id */
+            version_id: string;
         };
         /** ServiceStatus */
         ServiceStatus: {
@@ -7701,6 +7903,232 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SlidePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generation_methods_api_v1_design_generation_methods_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    get_image_deck_api_v1_projects__project_id__image_deck_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_api_v1_projects__project_id__image_deck_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_sample_api_v1_projects__project_id__image_deck_approve_sample_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    select_version_api_v1_projects__project_id__image_deck_pages__page_id__version_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelectVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_notes_api_v1_projects__project_id__image_deck_pages__page_id__notes_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_api_v1_projects__project_id__image_deck_export_get: {
+        parameters: {
+            query?: {
+                format?: "pptx" | "pdf";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

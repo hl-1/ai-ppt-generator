@@ -13,6 +13,8 @@ SkillName = Literal[
     "material-research",
     "visual-assets",
     "travel-planning",
+    "baoyu-slide-deck",
+    "codex-ppt",
 ]
 
 
@@ -21,7 +23,8 @@ class RunCreate(BaseModel):
     instruction: str = Field(default="", max_length=2000)
     request_key: str = Field(min_length=1, max_length=100)
     slide_id: uuid.UUID | None = None
-    revision: int | None = Field(default=None, ge=1)
+    revision: int | None = Field(default=None, ge=0)
+    image_action: Literal["sample", "all", "slide"] = "all"
     regenerate_all: bool = False
 
 

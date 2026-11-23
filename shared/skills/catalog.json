@@ -2,7 +2,9 @@
   "slide-editing": {
     "description": "根据用户要求修改当前页面并返回可校验的提案。",
     "version": "1.1.0",
-    "requires": ["flowchart-generation"],
+    "requires": [
+      "flowchart-generation"
+    ],
     "tools": [
       "replace_text",
       "replace_bullets",
@@ -34,7 +36,9 @@
   "slide-writing": {
     "description": "根据已确认大纲生成可编辑页面。",
     "version": "1.1.0",
-    "requires": ["flowchart-generation"],
+    "requires": [
+      "flowchart-generation"
+    ],
     "tools": [
       "generate_deck",
       "validate_slide"
@@ -44,7 +48,12 @@
   "flowchart-generation": {
     "description": "将材料中的流程关系转成可编辑流程图，并校验拓扑、来源和布局。",
     "version": "1.0.0",
-    "tools": ["search_project_sources", "parse_flowchart", "generate_flowchart", "validate_flowchart"],
+    "tools": [
+      "search_project_sources",
+      "parse_flowchart",
+      "generate_flowchart",
+      "validate_flowchart"
+    ],
     "output": "FlowchartResult"
   },
   "deck-review": {
@@ -81,5 +90,21 @@
       "research_travel"
     ],
     "output": "TravelResearchPublic"
+  },
+  "baoyu-slide-deck": {
+    "description": "按 Baoyu 风格规则生成整页图片式幻灯片。",
+    "version": "1.0.0",
+    "tools": [
+      "generate_slide_image"
+    ],
+    "output": "ImageDeckResult"
+  },
+  "codex-ppt": {
+    "description": "确认代表样张后生成风格统一的图片式 PPT。",
+    "version": "1.0.0",
+    "tools": [
+      "generate_slide_image"
+    ],
+    "output": "ImageDeckResult"
   }
 }

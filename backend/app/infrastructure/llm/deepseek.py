@@ -227,6 +227,7 @@ class DeepSeekOutlineGenerator:
                 model_draft = await self._chat.complete(
                     _ModelOutlineDraft,
                     system=skill_instructions("outline-planning")
+                    + payload.presentation_rules
                     + self._system_prompt(payload)
                     + correction,
                     user=self._user_prompt(payload),

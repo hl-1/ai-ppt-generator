@@ -27,6 +27,8 @@ events_router = APIRouter(prefix=_PREFIX, tags=["deck"])
 
 
 def _ensure_confirmed(project: Project) -> None:
+    if project.generation_method != "native":
+        raise HTTPException(409, "图片式项目请使用图片工作台")
     if project.outline is None or project.outline.status != "confirmed":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

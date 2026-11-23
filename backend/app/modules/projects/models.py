@@ -28,6 +28,9 @@ class Project(Base):
     tone: Mapped[str] = mapped_column(String(32), nullable=False)
     page_count: Mapped[int] = mapped_column(Integer, nullable=False)
     theme_id: Mapped[str] = mapped_column(String(50), nullable=False)
+    generation_method: Mapped[str] = mapped_column(String(32), nullable=False, default="native")
+    skill_style: Mapped[str | None] = mapped_column(String(100))
+    image_deck: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     # 相对 theme_id 预设的局部覆盖；空对象表示纯预设
     theme_overrides: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     # fixed=槽位布局；flex=布局树（新项目默认）

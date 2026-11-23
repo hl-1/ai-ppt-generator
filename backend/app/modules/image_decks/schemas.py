@@ -1,0 +1,33 @@
+import uuid
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class GenerateRequest(BaseModel):
+    request_key: str = Field(min_length=1, max_length=100)
+    action: Literal["sample", "all", "slide"] = "all"
+    slide_id: uuid.UUID | None = None
+    revision: int = Field(default=0, ge=0)
+    instruction: str = Field(default="", max_length=2000)
+    regenerate_all: bool = False
+
+
+class ApproveRequest(BaseModel):
+    revision: int = Field(ge=1)
+    version_id: str
+
+
+class SelectVersionRequest(BaseModel):
+    revision: int = Field(ge=1)
+    version_id: str
+
+
+class NotesRequest(BaseModel):
+    revision: int = Field(ge=1)
+    speaker_notes: str = Field(max_length=20000)
+
+
+class VisualSlidePlan(BaseModel):
+    prompt: str = Field(min_length=20, max_length=16000)
+    speaker_notes: str = Field(default="", max_length=12000)

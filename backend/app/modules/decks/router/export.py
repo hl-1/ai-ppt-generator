@@ -39,6 +39,10 @@ async def get_deck_quality(project: OwnedProject, session: SessionDep) -> Export
 @router.get("/export")
 async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingResponse:
     """同步导出项目 PPTX：检查 → 渲染 → 回读验证 → 返回文件流。"""
+    if project.generation_method != "native":
+        from app.modules.image_decks.router import export_images
+
+        return export_images(project, "pptx")
     slides = await load_slides(session, project.id)
     if not slides or any(slide.status != "ready" for slide in slides):
         raise HTTPException(

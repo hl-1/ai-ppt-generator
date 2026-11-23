@@ -176,7 +176,7 @@ function OutlineEditor({
   const refit = useRefitOutlinePage(project.id)
   const updateProject = useUpdateProject(project.id)
   const regenerate = useGenerateOutline(project.id)
-  const launch = useConfirmAndGenerate(project.id)
+  const launch = useConfirmAndGenerate(project.id, project.generation_method)
   const [refitPageId, setRefitPageId] = useState<string | null>(null)
   const [refitError, setRefitError] = useState<Record<string, string>>({})
 
@@ -362,7 +362,11 @@ function OutlineEditor({
             ) : (
               <Sparkles className="size-4" />
             )}
-            {launch.isPending ? '启动中…' : '生成 PPT'}
+            {launch.isPending
+              ? '启动中…'
+              : project.generation_method === 'native'
+                ? '生成 PPT'
+                : '确认大纲'}
           </Button>
         </>
       }
@@ -411,7 +415,10 @@ function OutlineEditor({
                   rows={2}
                   aria-label="整套核心判断"
                   onChange={(event) =>
-                    setBlueprint({ ...blueprint, core_message: event.target.value })
+                    setBlueprint({
+                      ...blueprint,
+                      core_message: event.target.value,
+                    })
                   }
                   className="mt-1 w-full rounded-lg border border-line bg-surface p-2 text-[15px] text-ink"
                 />
@@ -424,7 +431,10 @@ function OutlineEditor({
                   maxLength={300}
                   aria-label="整套决策诉求"
                   onChange={(event) =>
-                    setBlueprint({ ...blueprint, decision_request: event.target.value })
+                    setBlueprint({
+                      ...blueprint,
+                      decision_request: event.target.value,
+                    })
                   }
                   className="mt-1 w-full rounded-lg border border-line bg-surface p-2 text-[15px] text-ink"
                 />
@@ -483,36 +493,50 @@ function OutlineEditor({
         </div>
 
         <aside className="outline-theme-list">
-          <div>
-            <h3 className="text-[15px] font-semibold tracking-tight">外观</h3>
-            <p className="mt-1 text-sm text-ink-muted">
-              决定成品的字体、配色与气质；切换后点「生成 PPT」时生效
-            </p>
-          </div>
-          {themeList.map((theme) => (
-            <button
-              key={theme.id}
-              type="button"
-              aria-pressed={theme.id === themeId}
-              onClick={() => setThemeId(theme.id)}
-              className={cn(
-                'group overflow-hidden rounded-2xl border bg-surface text-left transition-all',
-                theme.id === themeId
-                  ? 'border-accent shadow-card ring-1 ring-accent'
-                  : 'border-line hover:border-line-strong hover:shadow-card',
-              )}
-            >
-              <ThemeCover theme={theme} title={project.title} />
-              <div className="flex items-center gap-2 px-3 py-2.5">
-                <span className="flex-1 truncate text-[15px] font-medium">{theme.name}</span>
-                {theme.id === themeId && <Check className="size-3.5 shrink-0 text-accent" />}
+          {project.generation_method !== 'native' ? (
+            <div className="space-y-3 rounded-2xl border border-line bg-surface p-4 text-sm">
+              <h3 className="font-semibold">图片式页面风格</h3>
+              <p>{project.skill_style}</p>
+              <p className="leading-6 text-ink-muted">
+                {project.generation_method === 'codex-ppt'
+                  ? '确认大纲后，先生成并确认一页代表样张，再生成整份。'
+                  : '确认大纲后，按所选风格生成完整页面图片。'}
+              </p>
+            </div>
+          ) : (
+            <>
+              <div>
+                <h3 className="text-[15px] font-semibold tracking-tight">外观</h3>
+                <p className="mt-1 text-sm text-ink-muted">
+                  决定成品的字体、配色与气质；切换后点「生成 PPT」时生效
+                </p>
               </div>
-            </button>
-          ))}
-          {project.report_brief?.scenario !== 'travel_plan' && (
-            <p className="mt-1 text-sm leading-relaxed text-ink-muted">
-              配图会自动匹配；素材不可用时会退化为纯文字版式，不会留下空位。
-            </p>
+              {themeList.map((theme) => (
+                <button
+                  key={theme.id}
+                  type="button"
+                  aria-pressed={theme.id === themeId}
+                  onClick={() => setThemeId(theme.id)}
+                  className={cn(
+                    'group overflow-hidden rounded-2xl border bg-surface text-left transition-all',
+                    theme.id === themeId
+                      ? 'border-accent shadow-card ring-1 ring-accent'
+                      : 'border-line hover:border-line-strong hover:shadow-card',
+                  )}
+                >
+                  <ThemeCover theme={theme} title={project.title} />
+                  <div className="flex items-center gap-2 px-3 py-2.5">
+                    <span className="flex-1 truncate text-[15px] font-medium">{theme.name}</span>
+                    {theme.id === themeId && <Check className="size-3.5 shrink-0 text-accent" />}
+                  </div>
+                </button>
+              ))}
+              {project.report_brief?.scenario !== 'travel_plan' && (
+                <p className="mt-1 text-sm leading-relaxed text-ink-muted">
+                  配图会自动匹配；素材不可用时会退化为纯文字版式，不会留下空位。
+                </p>
+              )}
+            </>
           )}
         </aside>
       </div>

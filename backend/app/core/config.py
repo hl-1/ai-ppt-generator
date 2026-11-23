@@ -56,6 +56,15 @@ class Settings(BaseSettings):
     image_api_key: str = ""
     image_base_url: str = "https://api.openai.com/v1"
     image_model: str = "gpt-image-1"
+    # 整页图片式 PPT 共用此组配置，独立于原有配图 IMAGE_* 和文本 LLM_*。
+    skill_image_api_key: str = ""
+    skill_image_base_url: str = "https://codex.wlbclub.com/v1"
+    skill_image_model: str = "gpt-image-2.5-flare"
+    skill_image_size: str = "2560x1440"
+    skill_image_quality: str = "medium"
+    skill_image_timeout_seconds: float = 180
+    skill_image_concurrency: int = 3
+    skill_image_references_enabled: bool = False
     # 百炼业务空间 ID：填写后使用专属域名，覆盖 image_base_url
     image_workspace_id: str = ""
     unsplash_access_key: str = ""

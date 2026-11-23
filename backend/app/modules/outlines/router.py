@@ -447,6 +447,8 @@ async def confirm_outline(
     session: SessionDep,
 ) -> ProjectOutline:
     outline = _outline_or_404(project)
+    if project.generation_method == "baoyu-slide-deck" and len(outline.pages) > 30:
+        raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
     _ensure_draft(outline)
     _ensure_revision(outline, body.revision)
     if not outline_input_matches(project, outline.input_signature):
@@ -485,6 +487,9 @@ async def unconfirm_outline(
     project: OwnedProject,
     session: SessionDep,
 ) -> ProjectOutline:
+    await session.refresh(project, with_for_update=True)
+    if project.status == "generating":
+        raise HTTPException(409, "项目正在生成，请等待完成或取消")
     outline = _outline_or_404(project)
     if outline.status != "confirmed":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="大纲尚未确认")

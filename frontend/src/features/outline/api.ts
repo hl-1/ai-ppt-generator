@@ -1,10 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, request } from '@/api/client'
-import type {
-  Outline,
-  OutlineGenerateAccepted,
-  OutlineUpdate,
-} from '@/features/outline/types'
+import type { Outline, OutlineGenerateAccepted, OutlineUpdate } from '@/features/outline/types'
 
 export const outlineKey = (projectId: string) => ['projects', projectId, 'outline'] as const
 const projectKey = (projectId: string) => ['projects', projectId] as const
@@ -22,7 +18,7 @@ export function useOutline(projectId: string) {
       }
     },
     retry: false,
-    refetchInterval: (query) => query.state.data?.status === 'generating' ? 2500 : false,
+    refetchInterval: (query) => (query.state.data?.status === 'generating' ? 2500 : false),
   })
 }
 
@@ -40,7 +36,10 @@ export function useGenerateOutline(projectId: string) {
 export function useCancelOutline(projectId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: () => request<Outline>(`/projects/${projectId}/outline/cancel`, { method: 'POST' }),
+    mutationFn: () =>
+      request<Outline>(`/projects/${projectId}/outline/cancel`, {
+        method: 'POST',
+      }),
     onSuccess: (outline) => queryClient.setQueryData(outlineKey(projectId), outline),
     onSettled: () => queryClient.invalidateQueries({ queryKey: outlineKey(projectId) }),
   })
@@ -89,7 +88,7 @@ export function useRefitOutlinePage(projectId: string) {
   })
 }
 
-function useRevisionMutation(projectId: string, action: 'confirm') {
+function useRevisionMutation(projectId: string, action: 'confirm' | 'unconfirm') {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (revision: number) =>
@@ -107,4 +106,8 @@ function useRevisionMutation(projectId: string, action: 'confirm') {
 
 export function useConfirmOutline(projectId: string) {
   return useRevisionMutation(projectId, 'confirm')
+}
+
+export function useUnconfirmOutline(projectId: string) {
+  return useRevisionMutation(projectId, 'unconfirm')
 }

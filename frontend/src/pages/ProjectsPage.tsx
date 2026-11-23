@@ -10,6 +10,7 @@ import { relativeTime } from '@/lib/datetime'
 import { errorMessage } from '@/lib/errors'
 import { ThemeCover } from '@/render/ThemeCover'
 import { resolveTheme, type ThemeOverrides } from '@/render/themeOverrides'
+import { METHOD_NAMES } from '@/features/image-decks/api'
 
 export default function ProjectsPage() {
   const navigate = useNavigate()
@@ -33,7 +34,9 @@ export default function ProjectsPage() {
         <div className="mx-auto max-w-6xl px-6 py-8">
           <div className="mb-8">
             <h1 className="text-2xl font-semibold tracking-tight">我的 PPT</h1>
-            <p className="mt-1.5 text-sm text-ink-muted">固定 16:9 画幅，导出为原生可编辑 PPTX</p>
+            <p className="mt-1.5 text-sm text-ink-muted">
+              16:9 演示文稿，支持原生可编辑和图片式 PPT
+            </p>
           </div>
 
           {projects.isPending && <CardSkeletonGrid />}
@@ -88,10 +91,23 @@ function ProjectCard({
         className="block overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-card"
       >
         <div className="border-b border-line">
-          <ThemeCover theme={theme} title={project.title} />
+          {project.generation_method === 'native' ? (
+            <ThemeCover theme={theme} title={project.title} />
+          ) : (
+            <div className="flex aspect-video flex-col justify-center bg-surface-soft px-6 text-center">
+              <p className="text-xs text-accent">{METHOD_NAMES[project.generation_method]}</p>
+              <p className="mt-3 line-clamp-2 text-lg font-semibold">{project.title}</p>
+              <p className="mt-2 text-xs text-ink-muted">{project.skill_style} · 图片式页面</p>
+            </div>
+          )}
         </div>
         <div className="flex flex-col gap-2.5 px-4 py-3.5">
           <p className="truncate pr-8 text-[15px] font-semibold tracking-tight">{project.title}</p>
+          {project.generation_method !== 'native' && (
+            <p className="text-xs text-ink-muted">
+              {METHOD_NAMES[project.generation_method]} · {project.skill_style}
+            </p>
+          )}
           <div className="flex items-center gap-2 text-xs text-ink-muted">
             <StatusPill status={project.status} />
             <span>{project.page_count} 页</span>
@@ -163,7 +179,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
       </span>
       <h2 className="text-xl font-semibold tracking-tight">还没有 PPT</h2>
       <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-ink-muted">
-        给一个主题，或者把已有的文字、文档交给它，先看大纲，再生成可编辑的 16:9 页面。
+        给一个主题，或者把已有的文字、文档交给它，先看大纲，再按所选方式生成 16:9 页面。
       </p>
       <Button size="lg" onClick={onCreate} className="mt-7">
         <Plus className="size-4" />

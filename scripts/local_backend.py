@@ -44,13 +44,15 @@ def main():
 
         uvicorn.run("app.main:app", host="127.0.0.1", port=39800)
     elif mode == "worker":
-        from app.worker.settings import WorkerSettings
         from arq.worker import run_worker
+
+        from app.worker.settings import WorkerSettings
 
         run_worker(WorkerSettings)
     elif mode == "migrate":
-        from alembic import command
         from alembic.config import Config
+
+        from alembic import command
 
         command.upgrade(Config("alembic.ini"), "head")
     elif mode == "exec":
@@ -71,8 +73,9 @@ def main():
         async def check_idle():
             queue = await get_arq_pool()
             if mode == "check-infra":
-                from app.infrastructure.database.session import engine
                 from sqlalchemy import text
+
+                from app.infrastructure.database.session import engine
 
                 async with engine.connect() as connection:
                     await connection.execute(text("SELECT 1"))

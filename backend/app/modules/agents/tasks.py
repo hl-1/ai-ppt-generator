@@ -96,13 +96,16 @@ async def _execute(worker, run, connection):
     skill = Skill.model_validate(run.skill)
     state = copy.deepcopy(run.state)
     state["task_instruction"] = run.instruction
+    if "presentation_rules" in run.input:
+        state["presentation_rules"] = run.input["presentation_rules"]
     state.setdefault("sources", run.input["sources"])
-    pages = run.input.get("page_count", 1) if run.skill_name == "slide-writing" else 1
+    image_deck = run.skill_name in {"baoyu-slide-deck", "codex-ppt"}
+    pages = run.input.get("page_count", 1) if run.skill_name == "slide-writing" or image_deck else 1
     context = ExecutionContext(
         skill=skill,
         state=state,
         max_model_calls=min(500, 12 + pages * 4),
-        max_tool_calls=48,
+        max_tool_calls=max(48, pages * 2) if image_deck else 48,
         max_tokens=min(2_000_000, 64_000 * pages),
         timeout_seconds=get_settings().agent_timeout_seconds,
     )
@@ -172,7 +175,11 @@ async def _execute(worker, run, connection):
         )
         async with asyncio.timeout(max(1, context.timeout_seconds - context.elapsed)):
             model = worker.get("chat_model") or create_chat_model()
-            if skill.name == "slide-editing":
+            if image_deck:
+                from app.modules.image_decks.tasks import execute_image_deck
+
+                result = await execute_image_deck(run, worker, model)
+            elif skill.name == "slide-editing":
                 result = await edit_proposal(run, model)
             else:
                 tools = build_tools(run, worker)
@@ -309,6 +316,10 @@ async def _finish(run_id, context, status, result=None, error=None):
             return
         if row.cancel_requested:
             status, result, error = "cancelled", None, None
+        if project and row.skill_name in {"baoyu-slide-deck", "codex-ppt"}:
+            from app.modules.image_decks.service import finish_image_run
+
+            await finish_image_run(session, project, row, status, error)
         if status in {"failed", "cancelled", "budget_exhausted"} and project:
             prepared = context.state.get("prepared", {})
             if (

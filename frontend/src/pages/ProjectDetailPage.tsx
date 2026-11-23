@@ -7,6 +7,7 @@ import { EditorWorkspace } from '@/features/deck/EditorWorkspace'
 import { useOutline } from '@/features/outline/api'
 import { OutlineWorkspace } from '@/features/outline/OutlineWorkspace'
 import { useProject } from '@/features/projects/api'
+import { ImageDeckWorkspace } from '@/features/image-decks/ImageDeckWorkspace'
 
 /**
  * 一个 PPT 只有两个阶段：确认大纲，或在画布上编辑。
@@ -44,7 +45,11 @@ export default function ProjectDetailPage() {
   }
 
   return outline.data?.status === 'confirmed' ? (
-    <EditorWorkspace key={projectId} project={project.data} />
+    project.data.generation_method !== 'native' ? (
+      <ImageDeckWorkspace key={projectId} project={project.data} />
+    ) : (
+      <EditorWorkspace key={projectId} project={project.data} />
+    )
   ) : (
     <WorkspaceLayout
       key={projectId}

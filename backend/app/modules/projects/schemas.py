@@ -27,9 +27,12 @@ MAX_DECK_PAGE_COUNT = 80
 
 
 LayoutMode = Literal["fixed", "flex"]
+GenerationMethod = Literal["native", "baoyu-slide-deck", "codex-ppt"]
 
 
 class ProjectCreate(BaseModel):
+    generation_method: GenerationMethod = "native"
+    skill_style: str | None = Field(default=None, max_length=100)
     travel_conditions: TravelConditions | None = None
     report_brief: ReportBrief = Field(default_factory=ReportBrief)
     title: str = Field(min_length=1, max_length=200)
@@ -42,6 +45,8 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
+    generation_method: GenerationMethod | None = None
+    skill_style: str | None = Field(default=None, max_length=100)
     travel_conditions: TravelConditions | None = None
     report_brief: ReportBrief = Field(default_factory=ReportBrief)
     title: str | None = Field(default=None, min_length=1, max_length=200)
@@ -75,6 +80,8 @@ class SourcePublic(BaseModel):
 
 
 class ProjectPublic(BaseModel):
+    generation_method: GenerationMethod = "native"
+    skill_style: str | None = None
     report_brief: ReportBrief = Field(default_factory=ReportBrief)
     model_config = ConfigDict(from_attributes=True)
 

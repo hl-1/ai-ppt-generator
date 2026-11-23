@@ -374,6 +374,7 @@ async def _load_generation_input(
         sections.extend(travel_sections(research))
 
         payload = OutlineGenerationInput(
+            presentation_rules=_presentation_rules(project),
             instructions=[
                 item["content"] for item in (getattr(project, "instructions", None) or [])
             ],
@@ -697,3 +698,13 @@ def _error_code(error: Exception, stage: OutlineStage) -> OutlineErrorCode:
     if stage == "plan_structure":
         return "model_unavailable"
     return "unknown"
+
+
+def _presentation_rules(project) -> str:
+    from app.modules.agents.runtime import execution_context
+    from app.modules.image_decks.resources import outline_rules
+
+    context = execution_context.get()
+    if context and "presentation_rules" in context.state:
+        return context.state["presentation_rules"]
+    return outline_rules(getattr(project, "generation_method", "native"), project.skill_style)

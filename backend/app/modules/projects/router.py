@@ -50,6 +50,8 @@ def _ensure_known_theme(theme_id: str | None) -> None:
 
 
 def _ensure_outline_unlocked(project: Project) -> None:
+    if project.status == "generating":
+        raise HTTPException(409, "项目正在生成，请等待完成或取消")
     # 已确认大纲对应一组确定的输入与参数；允许它们静默变化会让确认失去意义。
     if project.outline is not None and project.outline.status == "confirmed":
         raise HTTPException(
@@ -85,6 +87,17 @@ async def create_project(
     body: ProjectCreate, session: SessionDep, current_user: CurrentUser
 ) -> Project:
     _ensure_known_theme(body.theme_id)
+    from app.modules.image_decks.resources import selected_style
+
+    if body.generation_method != "native":
+        try:
+            body.skill_style = selected_style(body.generation_method, body.skill_style)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        if body.generation_method == "baoyu-slide-deck" and body.page_count > 30:
+            raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
+    else:
+        body.skill_style = None
 
     project = Project(user_id=current_user.id, **body.model_dump(mode="json"))
     session.add(project)
@@ -117,6 +130,26 @@ async def update_project(
 
     previous_theme = resolve_project_theme(project)
     data = body.model_dump(exclude_unset=True, mode="json")
+    method = data.get("generation_method", project.generation_method)
+    if method is None:
+        raise HTTPException(422, "生成方式不能为空")
+    if method != "native":
+        from app.modules.image_decks.resources import selected_style
+
+        try:
+            data["skill_style"] = selected_style(
+                method,
+                data.get(
+                    "skill_style",
+                    project.skill_style if method == project.generation_method else None,
+                ),
+            )
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        if method == "baoyu-slide-deck" and (body.page_count or project.page_count) > 30:
+            raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
+    else:
+        data["skill_style"] = None
     limit = max(MAX_PAGE_COUNT, project.page_count if is_travel(project) else 0)
     if body.page_count is not None and body.page_count > limit:
         raise HTTPException(422, f"页数不能超过 {limit} 页")
@@ -146,6 +179,8 @@ async def update_project_theme(
     body: ProjectThemeUpdate, project: OwnedProject, session: SessionDep
 ) -> Project:
     """更新主题预设或细粒度覆盖；大纲确认后仍可用。"""
+    if project.generation_method != "native":
+        raise HTTPException(409, "图片式页面通过修改风格要求重新生成")
     previous_theme = resolve_project_theme(project)
     fields = body.model_fields_set
     if not fields:

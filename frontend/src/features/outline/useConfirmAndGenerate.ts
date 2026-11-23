@@ -19,7 +19,7 @@ interface LaunchInput {
  * 合成一个动作而不是让用户依次点四个按钮，是因为这四步对用户是同一个意图；
  * 拆开只会让中间态（已确认但没生成）暴露出来，而那个状态没人想停留。
  */
-export function useConfirmAndGenerate(projectId: string) {
+export function useConfirmAndGenerate(projectId: string, generationMethod = 'native') {
   const updateOutline = useUpdateOutline(projectId)
   const updateProject = useUpdateProject(projectId)
   const confirm = useConfirmOutline(projectId)
@@ -30,14 +30,18 @@ export function useConfirmAndGenerate(projectId: string) {
       let current = revision
 
       if (pages) {
-        const saved = await updateOutline.mutateAsync({ revision, pages, blueprint })
+        const saved = await updateOutline.mutateAsync({
+          revision,
+          pages,
+          blueprint,
+        })
         current = saved.revision
       }
       // 主题不参与大纲输入指纹，可以在确认前安全落库
       if (themeId) await updateProject.mutateAsync({ theme_id: themeId })
 
       const confirmed = await confirm.mutateAsync(current)
-      await generate.mutateAsync({ regenerateAll: false })
+      if (generationMethod === 'native') await generate.mutateAsync({ regenerateAll: false })
       return confirmed
     },
   })

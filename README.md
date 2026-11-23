@@ -1,7 +1,8 @@
 # AI PPT Generator
 
 从主题、长文本或 PDF / Word / Markdown 文档生成大纲，通过异步任务生成和编辑幻灯片，
-导出可编辑的 PPTX。后端统一使用 Python，提供 FastAPI API 和 ARQ Worker；
+导出可编辑的 PPTX，或使用 Baoyu / Codex PPT 生成整页图片并导出 PPTX / PDF。
+两个第三方 Skill 共用独立的 `SKILL_IMAGE_*` 生图配置。后端统一使用 Python，提供 FastAPI API 和 ARQ Worker；
 前端使用 React，流程图渲染使用 Node.js 引擎。
 
 ## 项目结构
@@ -22,7 +23,7 @@ ai-ppt-generator/
 ```
 
 后端应用按 `api / core / infrastructure / modules / engine / worker` 组织，
-业务模块包括任务执行、认证、项目、大纲、幻灯片、媒体和旅行。八类技能由
+业务模块包括任务执行、认证、项目、大纲、幻灯片、媒体和旅行。技能由
 `shared/skills/` 注册，支持有预算的工具循环、持久化任务、取消、恢复和编辑提案。
 实现与回退方式见 [Skill 与任务架构](docs/skill-agent-refactor.md)。目录职责见
 [架构说明](docs/architecture.md)。
@@ -75,6 +76,7 @@ docker compose --env-file deploy/.env.production -f deploy/docker-compose.prod.y
 
 - [架构与依赖](docs/architecture.md)
 - [Skill、任务恢复与迁移回退](docs/skill-agent-refactor.md)
+- [Baoyu / Codex PPT 图片式生成与配置](docs/image-deck-skills.md)
 - [安装、开发、调试和测试](docs/development.md)
 - [配置位置与读取顺序](docs/configuration.md)
 - [当前生产部署](docs/deployment.md)

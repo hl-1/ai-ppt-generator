@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/hl-1/hlSkills",
+  "commit": "08fe78e917d385466cff34b820b1f5c1d07573ed",
+  "skills": {
+    "baoyu-slide-deck": {
+      "upstream_version": "1.117.4"
+    },
+    "codex-ppt": {
+      "upstream_version": null
+    }
+  },
+  "adapter_version": "1.0.0"
+}
