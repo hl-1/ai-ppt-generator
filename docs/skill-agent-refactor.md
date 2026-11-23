@@ -5,20 +5,23 @@
 
 ## 技能与执行
 
-`shared/skills/catalog.json` 注册八类技能，子目录中的 `SKILL.md` 提供工作说明。
+`shared/skills/catalog.json` 注册十二类技能，子目录中的 `SKILL.md` 提供工作说明。
 每类技能声明版本、允许工具、依赖技能和输出类型。任务创建时保存完整技能及依赖内容和 SHA256，运行和恢复使用保存的版本。
 修改技能文件只影响新任务，需要重启进程清除技能缓存。
 
 | 技能 | 执行入口 | 结果 |
 | --- | --- | --- |
 | outline-planning | 来源检索、现有大纲 Graph、结构检查 | 等待确认的大纲草稿 |
-| slide-writing | 已确认大纲、并行页面 Graph、原有图片队列 | 已验收页面或逐页失败说明 |
+| slide-writing | 已确认大纲；默认进入多角色工作流 | 已审核候选统一发布或逐页失败说明 |
 | slide-editing | 有预算的模型与工具循环、候选副本、领域校验 | 可逐块应用的差异提案 |
 | flowchart-generation | 来源解析、结构化图生成、拓扑与布局检查 | 可编辑节点、连线、布局和来源引用 |
-| deck-review | 原有整稿质量检查 | 逐页问题与导出条件 |
+| deck-review | 原有整稿质量检查；协作模式增加模型审核 | 逐页问题与导出条件 |
 | material-research | 项目来源快照、可选 Firecrawl | 带引用或 URL 的检索结果 |
 | visual-assets | 大纲配图计划、图库检索 | 计划与候选图片，用户选择后应用 |
 | travel-planning | 原有旅行查询及规划引擎 | 版本化旅行资料及待核实项 |
+| baoyu-slide-deck / codex-ppt | 独立内容、视觉计划、生图及审核角色 | 图片式页面、版本与讲稿 |
+| slide-content | 内容角色，输出无几何布局的草稿 | PageContentDraft 或图片文案 |
+| slide-design | 设计角色，消费明确内容版本 | 布局、素材或图片候选 |
 
 通用入口允许模型在本次技能的工具白名单内选择步骤，默认最多四轮；流程图任务最多六轮，页面编辑最多八轮，容纳检索、解析、生成、两类校验和参数修复。旧大纲、正文、旅行入口直接执行其确定的领域工具，保留原有行为和 SSE。
 页面编辑的工具循环从生成器中抽出，所有工具返回结构化成功/错误结果，参数错误可以修复，工具异常会恢复候选副本。
@@ -45,7 +48,7 @@
 候选在用户应用前不写入页面；应用与恢复复用服务端提案、版本、块锁及最终版面检查。
 `DiagramPatch` 仅传内容，Mermaid 和最终布局由服务端重算。导出使用原生节点和连接线，可在 PowerPoint 中继续编辑。
 
-流程图专项回归 146 项通过；后续执行预算与快照调整也已通过相关回归。
+以下为此前流程图专项的历史验证，不代表本次多智能体真实模型验收：专项回归 146 项通过；后续执行预算与快照调整也已通过相关回归。
 真实模型已完成独立任务、页面提案、应用与导出，样例保留 5 个原生节点和 5 条原生连线。
 验收记录位于 `.local/reports/flowchart-smoke.json`，导出样例为 `.local/reports/flowchart-smoke.pptx`，
 界面截图为 `.local/reports/flowchart-ui-verified.jpg`。临时账号、项目、上传对象与任务缓存已清理。
@@ -55,9 +58,19 @@
 达到预算上限不会绕过领域校验；可用提案会带 `budget_exhausted` 状态保存。
 事件和步骤只保存动作摘要，不保存模型内部思考；恢复检查点保留执行所需的工具消息、候选副本和已消费预算。
 
+## 多角色生成工作流
+
+`MULTI_AGENT_ENABLED=true` 时，新原生正文和图片式生成使用 `multi-v1`，五类角色配置位于 `shared/agents/`。
+子任务通过版本产物交接，根任务等待时退出 Worker；任务级租约、共享预算和 outbox 负责恢复。
+原生候选通过独立审核和最多两轮定向修复后，一次事务发布；图片式保留逐页流水线及一次局部修复。
+`deck-review` 当前为 1.1.0，注册表有 12 类 Skill、28 个去重能力名称。
+完整行为、API、迁移与验证见 [多智能体实现说明](multi-agent-architecture-preview.md)。
+
+以下恢复机制描述保留的 single-v1 执行器；multi-v1 不持有贯穿模型请求的项目 advisory lock。
+
 ## 持久化与恢复
 
-新增六张表：`agent_conversations`、`agent_messages`、`agent_runs`、`agent_steps`、`agent_artifacts`、`agent_events`。
+原任务层包含六张表：`agent_conversations`、`agent_messages`、`agent_runs`、`agent_steps`、`agent_artifacts`、`agent_events`。多角色执行另外增加依赖、派发 outbox、调用账本和决定四张表。
 补充要求放在 `projects.instructions` 和对话消息中，不作为普通来源文本。指令也参与大纲输入指纹。
 历史中已有的“补充要求”来源不自动删除或重分类，避免改变既有材料的含义。
 
@@ -80,6 +93,8 @@ Worker 启动和每 30 秒扫描超过 30 秒没有更新的 queued/running 任�
 
 ## API
 
+下表为兼容接口。协作模式另外提供 children、artifacts、decisions，任务列表默认只返回根任务；multi 重试补做失败节点。
+
 所有接口位于 `/api/v1/projects/{project_id}` 下并验证项目所有权：
 
 | 方法 | 路径 | 用途 |
@@ -88,7 +103,7 @@ Worker 启动和每 30 秒扫描超过 30 秒没有更新的 queued/running 任�
 | GET | `/agent-runs/{run_id}` | 状态、结果、用量与进度摘要 |
 | GET | `/agent-runs/{run_id}/events` | 按序号重放 SSE |
 | POST | `/agent-runs/{run_id}/cancel` | 请求取消 |
-| POST | `/agent-runs/{run_id}/retry` | 使用当前输入创建新任务 |
+| POST | `/agent-runs/{run_id}/retry` | single 创建新任务；multi 补做失败阶段 |
 | GET | `/conversation/messages` | 最近 200 条服务端消息 |
 | GET / POST | `/instructions` | 独立补充要求 |
 | POST | `/proposals/{proposal_id}/apply` | 应用或恢复所选块 |
@@ -112,7 +127,7 @@ ARQ 0.28 的内部键适配集中在 `infrastructure/redis/namespace.py`，依�
 
 ## 验证与回退
 
-迁移 `a7b8c9d0e1f2` 在原 head `9e0f1a2b3c4d` 后追加表和字段。
+原任务层迁移 `a7b8c9d0e1f2` 在 `9e0f1a2b3c4d` 后追加表和字段；当前多角色迁移 `e1f2a3b4c5d6` 在 `d0e1f2a3b4c5` 后追加，不改写旧迁移。
 应用业务库前先使用 `pg_dump -Fc` 备份，并在现有 PostgreSQL 创建独立测试库验证完整迁移。
 备份位于 `.local/backups/`，不作为日常清理对象。
 
@@ -126,7 +141,9 @@ ARQ 0.28 的内部键适配集中在 `infrastructure/redis/namespace.py`，依�
 回退前等待活动 Agent 任务完成或取消。保留新增表和指令列以便再次启用；日常回退不执行 destructive downgrade。
 生产若原来使用未加前缀的 Redis 键，部署时保持 `REDIS_PREFIX=`，API 和 Worker 必须使用一致配置；更换前缀前须排空队列并规划数据迁移。
 
-本次验收记录在 `.local/reports/agent-smoke.json`。默认灵活布局已通过真实模型大纲、正文、配图、局部修改和 PPTX 导出。
+当前多智能体改造的验证、真实供应商额度限制与运行结果见 [多智能体验证记录](multi-agent-validation.md)。
+
+以下为此前 single-v1 重构的历史验收：记录在 `.local/reports/agent-smoke.json`。当时默认灵活布局通过真实模型大纲、正文、配图、局部修改和 PPTX 导出。
 专项回归 158 项通过；后端 Ruff、前端 Lint 和构建通过。浏览器验证提交后刷新恢复提案、应用后刷新保留已应用状态。
 既有固定布局仍可能遇到配图槽位或时间线证据检查失败；失败保留草稿并阻止不合法导出。
 完整旧回归为 977 通过、14 失败、3 跳过。其中 12 项非浏览器失败在改造前版本复现，

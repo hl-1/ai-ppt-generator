@@ -81,7 +81,8 @@ Codex PPT 向 `/images/edits` 发送已确认样张作为参考；首次样张�
 [ADAPTER.md](../shared/third-party-skills/ADAPTER.md)。升级方法也在该文件中。
 
 新增迁移 `b8c9d0e1f2a3` 为项目添加 generation_method、skill_style、image_deck，
-旧项目默认 native。图片任务复用既有 AgentRun、队列恢复、取消、预算和项目锁。
+旧项目默认 native。新图片任务默认采用 multi-v1 的角色任务、租约、根预算和 outbox；历史任务保留原执行协议。
+新增执行层迁移为 `e1f2a3b4c5d6`。角色拆分、逐页流水线与不确定付费请求处理见 [多智能体架构](multi-agent-architecture-preview.md)。
 image_deck 保存资源快照、模型参数、逐页结果、审批、版本与乐观锁 revision，不保存凭证。
 提示词和图片放入既有项目 Storage。原生 PPTX 验收保持原路径，图片式导出有独立检查。
 

@@ -18,7 +18,7 @@
 
 后端统一由 Python 实现：FastAPI 提供 API，ARQ 执行异步任务，Alembic 管理数据库迁移，
 python-pptx 导出可编辑演示文稿。React 前端与 Node.js 流程图引擎是应用的配套组件。
-`modules/agents` 加载 `shared/skills` 的技能规范，统一工具循环与任务持久化，
+`modules/agents` 加载 `shared/agents` 的五类角色与 `shared/skills` 的十二类技能，统一工具权限、任务 DAG 和产物持久化，
 并调用既有领域 Graph、质量检查和导出流程。详细机制见 [skill-agent-refactor.md](skill-agent-refactor.md)。
 
 ```text
@@ -53,7 +53,8 @@ backend/app/
 幻灯片路由继续按编辑、分页、布局、图片和导出拆分到 `decks/router/`。
 ARQ 的函数名保持 `generate_outline`、`generate_deck`、`generate_preview`、
 `generate_slide_images`、`generate_travel_research`，已有任务按这些名字注册。
-启用任务层后，新请求由 `execute_agent_run` 包装领域流程，`reconcile_agent_runs` 定时补发未完成任务。
+新原生正文和图片式生成默认通过 `execute_multi_agent_run` 执行多角色 DAG；根任务等待时退出 Worker，子任务以租约、预算与不可变产物交接。
+旧任务及独立技能通过 `execute_agent_run` 执行，`reconcile_agent_runs` 同时协调两种协议。详细说明见 [多智能体架构](multi-agent-architecture-preview.md)。
 
 ## 依赖约定
 

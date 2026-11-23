@@ -97,7 +97,11 @@ docker compose --env-file deploy/.env.production -f deploy/docker-compose.prod.y
 - [架构与依赖](docs/architecture.md)
 - [Skill、任务恢复与迁移回退](docs/skill-agent-refactor.md)
 - [Baoyu / Codex PPT 图片式生成与配置](docs/image-deck-skills.md)
+- [多智能体架构、运行与回退](docs/multi-agent-architecture-preview.md)
+- [多智能体验证记录](docs/multi-agent-validation.md)
 - [安装、开发、调试和测试](docs/development.md)
 - [配置位置与读取顺序](docs/configuration.md)
 - [当前生产部署](docs/deployment.md)
 - [历史功能说明与实施记录](docs/archive/README-before-restructure.md)
+
+原生正文和图片式生成默认使用五类角色协作：总控、资料、内容、设计、审核。`MULTI_AGENT_ENABLED=false` 可切回新任务的单 Agent 默认路由；已有任务按保存的执行协议恢复。任务中心和图片工作台可查看角色进度、审核与修复记录。
