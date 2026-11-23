@@ -32,6 +32,7 @@ GenerationMethod = Literal["native", "baoyu-slide-deck", "codex-ppt"]
 
 
 class ProjectCreate(BaseModel):
+    discuss_before_outline: bool = False
     generation_method: GenerationMethod = "native"
     skill_style: str | None = Field(default=None, max_length=100)
     travel_conditions: TravelConditions | None = None

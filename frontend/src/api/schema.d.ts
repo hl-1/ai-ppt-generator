@@ -412,6 +412,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/outline/proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Proposal */
+        get: operations["get_proposal_api_v1_projects__project_id__outline_proposal_get"];
+        put?: never;
+        /** Propose */
+        post: operations["propose_api_v1_projects__project_id__outline_proposal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/outline/proposal/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Proposal */
+        post: operations["cancel_proposal_api_v1_projects__project_id__outline_proposal_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/outline/proposal/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Proposal */
+        post: operations["confirm_proposal_api_v1_projects__project_id__outline_proposal_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/deck": {
         parameters: {
             query?: never;
@@ -3425,6 +3477,11 @@ export interface components {
         /** ProjectCreate */
         ProjectCreate: {
             /**
+             * Discuss Before Outline
+             * @default false
+             */
+            discuss_before_outline: boolean;
+            /**
              * Generation Method
              * @default native
              * @enum {string}
@@ -3658,6 +3715,61 @@ export interface components {
              * @enum {string}
              */
             side: "before" | "after";
+        };
+        /** ProposalConfirm */
+        ProposalConfirm: {
+            /** Revision */
+            revision: number;
+        };
+        /** ProposalPage */
+        ProposalPage: {
+            /** Title */
+            title: string;
+            /** Purpose */
+            purpose: string;
+        };
+        /** ProposalPublic */
+        ProposalPublic: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "generating" | "draft" | "confirmed" | "failed" | "cancelled";
+            /** Revision */
+            revision: number;
+            /** Job Id */
+            job_id: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Approach
+             * @default
+             */
+            approach: string;
+            /** Pages */
+            pages?: components["schemas"]["ProposalPage"][];
+            /** Error */
+            error?: string | null;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /** ProposalRequest */
+        ProposalRequest: {
+            /** Request Key */
+            request_key: string;
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
+            /** Revision */
+            revision?: number | null;
         };
         /**
          * Rect
@@ -6242,6 +6354,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proposal_api_v1_projects__project_id__outline_proposal_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalPublic"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_api_v1_projects__project_id__outline_proposal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_proposal_api_v1_projects__project_id__outline_proposal_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_proposal_api_v1_projects__project_id__outline_proposal_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutlineGenerateAccepted"];
                 };
             };
             /** @description Validation Error */

@@ -136,6 +136,11 @@ async def generate_outline(
 ) -> OutlineGenerateAccepted:
     await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
     await session.refresh(project, ["outline"])
+    if project.page_count_mode == "auto" and project.outline is None and project.outline_proposal:
+        from app.modules.outlines.proposal import approved_proposal
+
+        if not approved_proposal(project):
+            raise HTTPException(409, "请先在对话中确认制作方案，再生成大纲")
     if is_travel(project):
         conditions = TravelConditions.model_validate(project.travel_conditions or {})
         if not conditions.confirmed or not conditions.destination:
@@ -153,7 +158,10 @@ async def generate_outline(
     if project.outline is not None and project.outline.status == "generating":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="大纲正在生成")
 
-    await prepare_outline_sources(project)
+    from app.modules.outlines.proposal import approved_proposal
+
+    if not approved_proposal(project):
+        await prepare_outline_sources(project)
     job_id = f"outline-{project.id}-{uuid.uuid4().hex}"
     outline = project.outline
     if outline is None:

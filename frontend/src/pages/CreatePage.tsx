@@ -1,12 +1,10 @@
 import {
-  ArrowRight,
   ArrowUp,
   Check,
   ClipboardType,
   FileUp,
   Loader2,
   Monitor,
-  Palette,
   SlidersHorizontal,
   Sparkles,
   Type,
@@ -17,7 +15,6 @@ import { useNavigate } from 'react-router'
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
 import {
-  AssistantMessage,
   ConversationHeader,
   PreviewToggle,
   WorkspaceLayout,
@@ -33,7 +30,6 @@ import { cn } from '@/lib/utils'
 import { EMPTY_TRAVEL, TravelForm, type TravelConditions } from '@/features/travel/TravelForm'
 import { GenerationPicker } from '@/features/image-decks/GenerationPicker'
 import {
-  METHOD_NAMES,
   type GenerationMethod,
   useGenerationMethods,
 } from '@/features/image-decks/api'
@@ -42,33 +38,23 @@ const MODES: Array<{
   mode: DraftMode
   label: string
   icon: typeof Type
-  hint: string
 }> = [
   {
     mode: 'topic',
     label: '从主题生成',
     icon: Sparkles,
-    hint: '主题、重点与具体要求',
   },
   {
     mode: 'text',
     label: '粘贴文字',
     icon: ClipboardType,
-    hint: '已有内容，自动提炼成要点',
   },
   {
     mode: 'document',
     label: '上传文档',
     icon: FileUp,
-    hint: '基于真实材料生成汇报',
   },
 ]
-
-const PLACEHOLDER: Record<DraftMode, string> = {
-  topic: '例如：AI 时代计算机专业的发展趋势',
-  text: '把已有的文字粘进来，会自动提炼成每页要点',
-  document: '',
-}
 
 const TITLE_MAX = 60
 
@@ -202,7 +188,7 @@ export default function CreatePage() {
             {
               value: 'auto',
               label: 'AI 自动规划',
-              description: '按内容推荐页数和大纲，由你确认后生成',
+              description: '先在对话中建议页数与结构，确认后生成大纲',
             },
             ...(generationMethod === 'baoyu-slide-deck'
               ? PAGE_COUNT_OPTIONS.filter((item) => Number(item.value) <= 30)
@@ -248,7 +234,7 @@ export default function CreatePage() {
       </div>
       {pageCountMode === 'auto' && (
         <p className="-mt-2 mb-5 text-sm leading-6 text-ink-muted">
-          AI 会根据内容、受众和目标推荐页数与逐页大纲。你可以调整方案，确认后再生成 PPT。
+          AI 会先在对话中建议页数与结构。你可以继续提出要求，确认方案后再生成大纲。
         </p>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
@@ -314,67 +300,14 @@ export default function CreatePage() {
       <WorkspaceLayout
         chat={
           <>
-            <ConversationHeader title="新建对话" />
+            <ConversationHeader
+              title="新建对话"
+              stage={busy && pageCountMode === 'fixed' ? 1 : 0}
+              busy={busy}
+              error={create.isError}
+              detail={busy ? step ?? (pageCountMode === 'auto' ? '正在准备讨论方案…' : '正在准备大纲…') : undefined}
+            />
             <div className="conversation-scroll">
-              <div className="pt-5 pb-7">
-                <span className="mb-5 grid size-11 place-items-center rounded-xl border border-line bg-surface-soft">
-                  <Sparkles className="size-5 text-accent" />
-                </span>
-                <h2 className="text-[28px] leading-snug font-semibold tracking-tight">
-                  从一个想法，
-                  <br />
-                  开始一份好演示。
-                </h2>
-                <p className="mt-3 text-[15px] leading-6 text-ink-muted">
-                  {generationMethod === 'native'
-                    ? '告诉我主题，或上传你的材料。'
-                    : '粘贴内容，或上传你的材料。'}
-                  <br />
-                  我们一起整理大纲，再把它变成 PPT。
-                </p>
-              </div>
-              <AssistantMessage>
-                {generationMethod === 'native' ? (
-                  <>
-                    <p>想做一份什么样的 PPT？可以试试：</p>
-                    <div className="mt-3 space-y-2">
-                      {[
-                        'AI 时代计算机专业的发展趋势',
-                        '一份有说服力的产品发布方案',
-                        '清晰呈现成果的季度工作总结',
-                      ].map((example) => (
-                        <button
-                          key={example}
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            setMode('topic')
-                            setContent(example)
-                          }}
-                          className="flex w-full items-center gap-3 rounded-lg border border-line px-3 py-3 text-left text-sm leading-5 transition-colors hover:border-line-strong hover:bg-surface-soft"
-                        >
-                          <span className="min-w-0 flex-1">{example}</span>
-                          <ArrowRight className="size-3.5 shrink-0 text-ink-muted" />
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <p>把文章、报告、笔记或已有大纲交给我。</p>
-                    <p className="mt-2 text-sm text-ink-muted">
-                      我会先整理每页重点，再按所选风格生成图片页面。也可以上传 PDF、Word 或 Markdown
-                      文档。
-                    </p>
-                  </>
-                )}
-              </AssistantMessage>
-              {busy && (
-                <p role="status" className="mt-6 flex items-center gap-2 text-sm text-ink-soft">
-                  <Loader2 className="size-3.5 animate-spin" />
-                  {step ?? '正在准备…'}
-                </p>
-              )}
               {create.isError && (
                 <p
                   role="alert"
@@ -472,7 +405,6 @@ export default function CreatePage() {
                     disabled={busy}
                     rows={mode === 'text' ? 5 : 3}
                     maxLength={mode === 'text' ? 20000 : 500}
-                    placeholder={PLACEHOLDER[mode]}
                     onChange={(event) => setContent(event.target.value)}
                     onKeyDown={(event) => {
                       if (
@@ -505,8 +437,8 @@ export default function CreatePage() {
                   </div>
                   <button
                     type="button"
-                    aria-label="生成大纲"
-                    title="生成大纲"
+                    aria-label={pageCountMode === 'auto' ? '讨论制作方案' : '生成大纲'}
+                    title={pageCountMode === 'auto' ? '先讨论制作方案' : '生成大纲'}
                     disabled={!ready || busy}
                     onClick={submit}
                     className="grid size-8 shrink-0 place-items-center rounded-full bg-ink text-white transition-opacity disabled:opacity-30"
@@ -519,9 +451,6 @@ export default function CreatePage() {
                   </button>
                 </div>
               </div>
-              <p className="mt-2 text-right text-[12px] text-ink-muted">
-                Enter 发送 · Shift + Enter 换行
-              </p>
             </div>
           </>
         }
@@ -529,30 +458,11 @@ export default function CreatePage() {
         <header className="workspace-panel-header">
           <Monitor className="size-4.5 text-accent" />
           <h2 className="flex-1 text-base font-semibold">演示文稿预览</h2>
-          <span className="flex items-center gap-1.5 text-[13px] text-ink-muted">
-            <span className="size-1.5 rounded-full bg-line-strong" />
-            等待生成
-          </span>
           <PreviewToggle placement="preview" />
         </header>
-        <div className="flex h-11 shrink-0 items-center gap-6 border-b border-line bg-white px-5 text-sm">
-          <span className="flex h-full items-center border-b-2 border-ink font-medium">预览</span>
-          <span className="text-ink-muted">先确认大纲，再生成页面</span>
-          <span className="workspace-header-meta ml-auto hidden items-center gap-1.5 text-ink-muted sm:flex">
-            <Palette className="size-3.5" />
-            {generationMethod === 'native'
-              ? getTheme(themeId).name
-              : METHOD_NAMES[generationMethod]}
-          </span>
-        </div>
         <div className="scrollbar-slim flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-5 py-8 sm:px-8">
           <div className="mx-auto w-full max-w-5xl">
-            <div className="mb-3 flex items-center justify-between text-[13px] text-ink-muted">
-              <span>
-                {generationMethod === 'native'
-                  ? '主题风格示意'
-                  : `${METHOD_NAMES[generationMethod]} · ${skillStyleName}`}
-              </span>
+            <div className="mb-3 flex justify-end text-[13px] text-ink-muted">
               <span>16:9</span>
             </div>
             <div className="overflow-hidden rounded-md border border-black/5 bg-white shadow-slide">
@@ -574,22 +484,10 @@ export default function CreatePage() {
                 </div>
               )}
             </div>
-            <div className="mt-7 text-center">
-              <p className="text-[15px] font-medium text-ink-soft">
-                你的下一份精彩演示，从这里开始
-              </p>
-              <p className="mt-2 text-sm leading-6 text-ink-muted">
-                在左侧描述需求。生成后，可以在这里逐页预览和编辑。
-              </p>
-            </div>
           </div>
         </div>
         {generationMethod === 'native' && (
           <div className="shrink-0 border-t border-line bg-surface-soft px-5 pt-4 pb-3">
-            <div className="mb-3 flex items-center justify-between text-[13px]">
-              <span className="font-medium text-ink-soft">选择一个起点</span>
-              <span className="text-ink-muted">生成前还可以调整主题</span>
-            </div>
             <div className="scrollbar-slim flex gap-3 overflow-x-auto pb-2">
               {themeList.map((theme) => (
                 <button
@@ -620,7 +518,7 @@ export default function CreatePage() {
           </div>
         )}
         <footer className="flex h-9 shrink-0 items-center justify-between border-t border-line px-5 text-[12px] text-ink-muted">
-          <span>{pageCount} 页 · 16:9</span>
+          <span>{pageCountMode === 'auto' ? 'AI 自动规划页数' : `${pageCount} 页`} · 16:9</span>
           <span>
             {generationMethod === 'native' ? '支持导出可编辑的 PPTX' : '支持导出图片式 PPTX 和 PDF'}
           </span>

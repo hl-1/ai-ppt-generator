@@ -7,6 +7,7 @@ from app.modules.decks.design import router as design_router
 from app.modules.decks.router import router as decks_router
 from app.modules.image_decks.router import router as image_decks_router
 from app.modules.media.router import router as media_router
+from app.modules.outlines.proposal import router as proposal_router
 from app.modules.outlines.router import router as outlines_router
 from app.modules.projects.router import router as projects_router
 from app.modules.travel.router import router as travel_router
@@ -17,6 +18,7 @@ api_router.include_router(auth_router)
 api_router.include_router(design_router)
 api_router.include_router(projects_router)
 api_router.include_router(outlines_router)
+api_router.include_router(proposal_router)
 api_router.include_router(decks_router)
 api_router.include_router(media_router)
 api_router.include_router(travel_router)

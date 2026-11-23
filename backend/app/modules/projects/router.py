@@ -99,7 +99,14 @@ async def create_project(
     else:
         body.skill_style = None
 
-    project = Project(user_id=current_user.id, **body.model_dump(mode="json"))
+    data = body.model_dump(mode="json", exclude={"discuss_before_outline"})
+    project = Project(
+        user_id=current_user.id,
+        outline_proposal={"required": True}
+        if body.discuss_before_outline and body.page_count_mode == "auto"
+        else {},
+        **data,
+    )
     session.add(project)
     await session.commit()
     await session.refresh(project)

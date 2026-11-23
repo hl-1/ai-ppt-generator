@@ -89,13 +89,24 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
     from app.modules.outlines.inputs import project_input_signature
 
     if body.skill == "outline-planning":
+        if (
+            project.page_count_mode == "auto"
+            and project.outline is None
+            and project.outline_proposal
+        ):
+            from app.modules.outlines.proposal import approved_proposal
+
+            if not approved_proposal(project):
+                raise HTTPException(409, "请先在对话中确认制作方案，再生成大纲")
         if project.outline and project.outline.status in {"generating", "confirmed"}:
             raise HTTPException(409, "请等待当前大纲完成或先取消确认")
         if not any(source.char_count for source in project.sources):
             raise HTTPException(422, "请先添加输入材料")
+        from app.modules.outlines.proposal import approved_proposal
         from app.modules.projects.sources import prepare_outline_sources
 
-        await prepare_outline_sources(project)
+        if not approved_proposal(project):
+            await prepare_outline_sources(project)
 
     snapshot = {
         "generation_method": project.generation_method,

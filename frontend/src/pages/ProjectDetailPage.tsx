@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import { WorkspaceLayout } from '@/components/WorkspaceLayout'
@@ -6,17 +6,20 @@ import { OutlineConversation } from '@/components/ProjectConversation'
 import { EditorWorkspace } from '@/features/deck/EditorWorkspace'
 import { useOutline } from '@/features/outline/api'
 import { OutlineWorkspace } from '@/features/outline/OutlineWorkspace'
+import { ProposalConversation } from '@/features/outline/ProposalConversation'
+import { INITIAL_REVIEW_STATUS, type OutlineReviewHandle } from '@/features/outline/review'
 import { useProject } from '@/features/projects/api'
 import { ImageDeckWorkspace } from '@/features/image-decks/ImageDeckWorkspace'
 
 /**
- * 一个 PPT 只有两个阶段：确认大纲，或在画布上编辑。
+ * 先讨论制作方案，再确认详细大纲，最后进入编辑工作台。
  * 阶段以大纲状态为准而不是项目状态：页面开始生成后项目状态会变，
  * 但用户该待的地方始终是编辑工作台。
  */
 export default function ProjectDetailPage() {
   const { projectId = '' } = useParams()
-  const [editorBusy, setEditorBusy] = useState(false)
+  const reviewRef = useRef<OutlineReviewHandle>(null)
+  const [reviewStatus, setReviewStatus] = useState(INITIAL_REVIEW_STATUS)
   const project = useProject(projectId)
   const outline = useOutline(projectId)
 
@@ -44,6 +47,24 @@ export default function ProjectDetailPage() {
     )
   }
 
+  if (outline.isError) {
+    return (
+      <div className="grid h-full place-items-center">
+        <button
+          type="button"
+          onClick={() => void outline.refetch()}
+          className="text-sm text-accent"
+        >
+          大纲读取失败，点击重试
+        </button>
+      </div>
+    )
+  }
+
+  if (!outline.data && project.data.page_count_mode === 'auto') {
+    return <ProposalConversation key={projectId} project={project.data} />
+  }
+
   return outline.data?.status === 'confirmed' ? (
     project.data.generation_method !== 'native' ? (
       <ImageDeckWorkspace key={projectId} project={project.data} />
@@ -57,11 +78,19 @@ export default function ProjectDetailPage() {
         <OutlineConversation
           project={project.data}
           outline={outline.data}
-          editorBusy={editorBusy}
+          reviewStatus={reviewStatus}
+          onConfirm={async () => {
+            if (!reviewRef.current) throw new Error('方案尚未就绪，请稍后再确认')
+            await reviewRef.current.confirm()
+          }}
         />
       }
     >
-      <OutlineWorkspace project={project.data} onBusyChange={setEditorBusy} />
+      <OutlineWorkspace
+        project={project.data}
+        reviewRef={reviewRef}
+        onReviewStatusChange={setReviewStatus}
+      />
     </WorkspaceLayout>
   )
 }

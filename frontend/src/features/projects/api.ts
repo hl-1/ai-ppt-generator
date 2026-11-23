@@ -92,10 +92,8 @@ export interface DraftInput {
 }
 
 /**
- * 创作单屏的唯一提交动作：建项目 → attach 素材 → 起大纲任务。
- *
- * 三步任何一步失败都把项目删掉：用户只按了一次"生成大纲"，
- * 半成品草稿留在列表里既解释不清也无法自愈（界面上已不提供补素材入口）。
+ * 自动页数保存素材后进入对话讨论；固定页数直接启动大纲任务。
+ * 素材读取失败时清理本次创建的空项目。
  */
 export function useCreateDraft() {
   const queryClient = useQueryClient()
@@ -114,6 +112,7 @@ export function useCreateDraft() {
           tone: input.tone,
           page_count: input.pageCount,
           page_count_mode: input.pageCountMode ?? 'fixed',
+          discuss_before_outline: input.pageCountMode === 'auto',
           theme_id: input.themeId,
           layout_mode: input.layoutMode ?? 'flex',
           content_density: input.contentDensity ?? 'medium',
@@ -140,10 +139,12 @@ export function useCreateDraft() {
           })
         }
 
-        input.onStep?.('正在生成大纲…')
-        await request(`/projects/${project.id}/outline/generate`, {
-          method: 'POST',
-        })
+        if (input.pageCountMode === 'auto') {
+          input.onStep?.('正在准备讨论方案…')
+        } else {
+          input.onStep?.('正在生成大纲…')
+          await request(`/projects/${project.id}/outline/generate`, { method: 'POST' })
+        }
       } catch (error) {
         await request<void>(`/projects/${project.id}`, {
           method: 'DELETE',

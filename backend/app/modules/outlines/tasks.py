@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import time
 import uuid
@@ -380,19 +381,30 @@ async def _load_generation_input(
             raise ValueError("旅行资料已失效，请刷新后重新生成")
         sections.extend(travel_sections(research))
 
+        from app.modules.outlines.proposal import approved_proposal
+
+        proposal = approved_proposal(project)
+        instructions = [item["content"] for item in (project.instructions or [])]
+        if proposal:
+            instructions.append(
+                "用户已确认以下制作方案。严格保持页数、主题顺序和各页职责，扩展为详细大纲："
+                + json.dumps(
+                    {key: proposal[key] for key in ("reason", "approach", "pages")},
+                    ensure_ascii=False,
+                )
+            )
+
         payload = OutlineGenerationInput(
             generation_method=project.generation_method,
             presentation_rules=_presentation_rules(project),
-            instructions=[
-                item["content"] for item in (getattr(project, "instructions", None) or [])
-            ],
+            instructions=instructions,
             travel_context=travel,
             report_brief=getattr(project, "report_brief", None) or {},
             title=project.title,
             audience=project.audience,
             tone=project.tone,
             page_count=project.page_count,
-            page_count_mode=project.page_count_mode,
+            page_count_mode="fixed" if proposal else project.page_count_mode,
             content_density=normalize_density(getattr(project, "content_density", None)),
             topic_mode=any(source.kind == "topic" for source in project.sources),
             topic_request="\n\n".join(

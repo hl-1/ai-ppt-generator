@@ -9,6 +9,7 @@ from app.modules.agents.tasks import execute_agent_run, reconcile_agent_runs
 from app.modules.decks.preview_tasks import generate_preview
 from app.modules.decks.tasks import generate_deck
 from app.modules.media.tasks import generate_slide_images
+from app.modules.outlines.proposal import generate_outline_proposal
 from app.modules.outlines.tasks import generate_outline
 from app.modules.travel.research import generate_travel_research
 from app.worker.context import shutdown, startup
@@ -18,6 +19,7 @@ from app.worker.retry import MAX_TRIES
 class WorkerSettings:
     functions = [
         generate_outline,
+        func(generate_outline_proposal, timeout=100, max_tries=1),
         generate_deck,
         generate_preview,
         generate_slide_images,

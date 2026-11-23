@@ -1,5 +1,5 @@
 import { Check, GripVertical, Loader2, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { WorkbenchHeader } from '@/components/WorkbenchHeader'
 import { Button } from '@/components/ui/Button'
 import {
@@ -11,6 +11,7 @@ import {
 } from '@/features/outline/api'
 import { outlineRequestErrorMessage } from '@/features/outline/errors'
 import { OutlineExecutionView } from '@/features/outline/OutlineExecutionView'
+import { INITIAL_REVIEW_STATUS, type OutlineReviewHandle, type OutlineReviewStatus } from '@/features/outline/review'
 import type { Outline, OutlinePage } from '@/features/outline/types'
 import { useConfirmAndGenerate } from '@/features/outline/useConfirmAndGenerate'
 import { useOutlineProgress } from '@/features/outline/useOutlineProgress'
@@ -78,19 +79,19 @@ const REFIT_VISUAL_TYPES = new Set<VisualType>(['auto', 'line', 'pie', 'bar', 'c
 
 export function OutlineWorkspace({
   project,
-  onBusyChange,
+  reviewRef,
+  onReviewStatusChange,
 }: {
   project: ProjectDetail
-  onBusyChange?: (busy: boolean) => void
+  reviewRef?: Ref<OutlineReviewHandle>
+  onReviewStatusChange?: (status: OutlineReviewStatus) => void
 }) {
   const outlineQuery = useOutline(project.id)
   const generate = useGenerateOutline(project.id)
   const cancel = useCancelOutline(project.id)
   const outline = outlineQuery.data ?? null
   const progress = useOutlineProgress(project.id, outline?.status === 'generating', outline?.job_id)
-  const [reviewedJobId, setReviewedJobId] = useState<string | null>(() =>
-    sessionStorage.getItem(`outline-reviewed:${project.id}`),
-  )
+  const [executionJobId, setExecutionJobId] = useState<string | null>(null)
   const snapshot = outline?.execution ?? null
   const streamed = progress.event?.execution
   const execution =
@@ -109,49 +110,48 @@ export function OutlineWorkspace({
     )
   }
 
-  if (
-    !outline ||
-    ['generating', 'failed', 'cancelled'].includes(outline.status) ||
-    (outline.execution && reviewedJobId !== outline.job_id)
-  ) {
-    return (
-      <Shell title={project.title} plain>
-        <OutlineExecutionView
-          project={project}
-          outline={outline}
-          execution={execution}
-          connectionError={progress.connectionError}
-          queryError={outlineQuery.error}
-          refreshing={outlineQuery.isFetching}
-          onRefresh={() => void outlineQuery.refetch()}
-          onRetry={() => {
-            cancel.reset()
-            generate.mutate()
-          }}
-          retryPending={generate.isPending}
-          requestError={cancel.error ?? generate.error}
-          onCancel={() => {
-            generate.reset()
-            cancel.mutate()
-          }}
-          cancelPending={cancel.isPending}
-          onContinue={() => {
-            setReviewedJobId(outline?.job_id ?? null)
-            if (outline?.job_id)
-              sessionStorage.setItem(`outline-reviewed:${project.id}`, outline.job_id)
-          }}
-        />
-      </Shell>
-    )
-  }
-
+  const reviewing = outline?.status === 'draft'
+  const showExecution = !reviewing || executionJobId === (outline.job_id ?? outline.id)
   return (
-    <OutlineEditor
-      project={project}
-      outline={outline}
-      onBusyChange={onBusyChange}
-      onReviewExecution={() => setReviewedJobId(null)}
-    />
+    <>
+      {reviewing && (
+        <div className={showExecution ? 'hidden' : 'contents'}>
+          <OutlineEditor
+            key={outline.job_id ?? outline.id}
+            project={project}
+            outline={outline}
+            reviewRef={reviewRef}
+            onReviewStatusChange={onReviewStatusChange}
+            onReviewExecution={() => setExecutionJobId(outline.job_id ?? outline.id)}
+          />
+        </div>
+      )}
+      {showExecution && (
+        <Shell title={project.title} plain>
+          <OutlineExecutionView
+            project={project}
+            outline={outline}
+            execution={execution}
+            connectionError={progress.connectionError}
+            queryError={outlineQuery.error}
+            refreshing={outlineQuery.isFetching}
+            onRefresh={() => void outlineQuery.refetch()}
+            onRetry={() => {
+              cancel.reset()
+              generate.mutate()
+            }}
+            retryPending={generate.isPending}
+            requestError={cancel.error ?? generate.error}
+            onCancel={() => {
+              generate.reset()
+              cancel.mutate()
+            }}
+            cancelPending={cancel.isPending}
+            onContinue={() => setExecutionJobId(null)}
+          />
+        </Shell>
+      )}
+    </>
   )
 }
 
@@ -159,12 +159,14 @@ function OutlineEditor({
   project,
   outline,
   onReviewExecution,
-  onBusyChange,
+  reviewRef,
+  onReviewStatusChange,
 }: {
   project: ProjectDetail
   outline: Outline
   onReviewExecution: () => void
-  onBusyChange?: (busy: boolean) => void
+  reviewRef?: Ref<OutlineReviewHandle>
+  onReviewStatusChange?: (status: OutlineReviewStatus) => void
 }) {
   const [pages, setPages] = useState<OutlinePage[]>(outline.pages)
   const [blueprint, setBlueprint] = useState(outline.blueprint)
@@ -178,6 +180,8 @@ function OutlineEditor({
   const updateProject = useUpdateProject(project.id)
   const regenerate = useGenerateOutline(project.id)
   const launch = useConfirmAndGenerate(project.id, project.generation_method)
+  const [starting, setStarting] = useState(false)
+  const startingRef = useRef(false)
   const [refitPageId, setRefitPageId] = useState<string | null>(null)
   const [refitError, setRefitError] = useState<Record<string, string>>({})
 
@@ -205,7 +209,7 @@ function OutlineEditor({
     dirty,
     draftingPoint,
     // 页数不一致时仍保存：先对齐 page_count，避免增删页后改动卡在「待保存」
-    enabled: dirty && !incomplete && !draftingPoint && !launch.isPending && !refit.isPending,
+    enabled: dirty && !incomplete && !draftingPoint && !starting && !refit.isPending,
     saving: persisting,
     save: async ({ revision, pages: nextPages }) => {
       try {
@@ -222,10 +226,25 @@ function OutlineEditor({
     },
   })
 
+  const blockedReason = starting
+    ? '正在确认方案并启动生成…'
+    : regenerate.isPending
+      ? '正在重新规划方案…'
+      : persisting
+        ? '正在保存大纲改动…'
+        : incomplete || draftingPoint
+          ? '请先在右侧补全每页标题、目标和至少两条要点'
+          : dirty
+            ? '右侧大纲有改动，保存后可确认方案'
+            : null
+
   useEffect(() => {
-    onBusyChange?.(dirty || persisting || launch.isPending)
-    return () => onBusyChange?.(false)
-  }, [dirty, persisting, launch.isPending, onBusyChange])
+    onReviewStatusChange?.({ busy: blockedReason !== null, confirming: starting, blockedReason })
+  }, [blockedReason, starting, onReviewStatusChange])
+
+  useEffect(() => () => {
+    onReviewStatusChange?.(INITIAL_REVIEW_STATUS)
+  }, [onReviewStatusChange])
 
   const drag = useDragSort((from, to) => setPages((current) => moveItem(current, from, to)))
 
@@ -301,18 +320,30 @@ function OutlineEditor({
   }
 
   const startGeneration = async () => {
-    if (incomplete || draftingPoint || launch.isPending) return
-    // 页数被用户改过时先对齐目标，再走确认+生成
-    if (!countValid) {
-      await updateProject.mutateAsync({ page_count: pages.length })
+    if (startingRef.current) return
+    if (incomplete || draftingPoint || persisting || regenerate.isPending) {
+      throw new Error(blockedReason ?? '请等待方案准备完成后再确认')
     }
-    // 确认成功后大纲状态变为 confirmed，页面自身会切到编辑工作台，无需跳转
-    launch.mutate({
-      revision: outline.revision,
-      ...(dirty ? { pages: normalizePages(pages), blueprint } : {}),
-      ...(themeId === project.theme_id ? {} : { themeId }),
-    })
+    startingRef.current = true
+    setStarting(true)
+    try {
+      // 页数被用户改过时先对齐目标，再走确认+生成
+      if (!countValid) {
+        await updateProject.mutateAsync({ page_count: pages.length })
+      }
+      // 对话和右侧按钮共用此入口，保留本地选择的主题与最新大纲。
+      await launch.mutateAsync({
+        revision: outline.revision,
+        ...(dirty ? { pages: normalizePages(pages), blueprint } : {}),
+        ...(themeId === project.theme_id ? {} : { themeId }),
+      })
+    } finally {
+      startingRef.current = false
+      setStarting(false)
+    }
   }
+
+  useImperativeHandle(reviewRef, () => ({ confirm: startGeneration }))
 
   const actionError = launch.error ?? save.error ?? updateProject.error ?? regenerate.error
   const actionErrorMessage = regenerate.error
@@ -342,7 +373,7 @@ function OutlineEditor({
             size="sm"
             aria-label="重新生成"
             title="重新生成大纲"
-            disabled={regenerate.isPending || launch.isPending}
+            disabled={regenerate.isPending || starting || persisting}
             onClick={() => {
               launch.reset()
               save.reset()
@@ -355,15 +386,15 @@ function OutlineEditor({
           </Button>
           <Button
             size="sm"
-            disabled={incomplete || draftingPoint || launch.isPending || persisting}
-            onClick={() => void startGeneration()}
+            disabled={incomplete || draftingPoint || starting || persisting || regenerate.isPending}
+            onClick={() => void startGeneration().catch(() => { /* actionError 显示具体原因 */ })}
           >
-            {launch.isPending ? (
+            {starting ? (
               <Loader2 className="size-4 animate-spin" />
             ) : (
               <Sparkles className="size-4" />
             )}
-            {launch.isPending
+            {starting
               ? '启动中…'
               : project.generation_method === 'codex-ppt'
                 ? project.page_count_mode === 'auto' ? '确认方案并生成样张' : '生成代表样张'
