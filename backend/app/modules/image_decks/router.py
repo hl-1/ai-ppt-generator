@@ -23,6 +23,7 @@ from app.modules.image_decks.citations import (
 from app.modules.image_decks.provider import api_key, validate_image
 from app.modules.image_decks.resources import INPUT_MODES, METHODS, styles
 from app.modules.image_decks.schemas import (
+    ApplyImageEditRequest,
     ApproveRequest,
     GenerateRequest,
     NotesRequest,
@@ -132,6 +133,8 @@ async def generate(
             revision=body.revision,
             instruction=body.instruction,
             regenerate_all=body.regenerate_all,
+            selection=body.selection,
+            edit_targets=body.edit_targets,
         ),
     )
     await dispatch(run, queue)
@@ -148,6 +151,24 @@ async def editable_state(project, session, revision):
         raise HTTPException(409, "大纲或风格已变化，请重新生成")
     state["revision"] += 1
     return state
+
+
+@router.post("/projects/{project_id}/image-deck/pages/{page_id}/apply-edit")
+async def apply_image_edit(
+    page_id: uuid.UUID, body: ApplyImageEditRequest, project: OwnedProject, session: SessionDep
+):
+    from app.modules.image_decks.edit_apply import apply_edit
+
+    return await apply_edit(project, session, page_id, body)
+
+
+@router.post("/projects/{project_id}/image-deck/apply-edits")
+async def apply_image_edits(
+    body: ApplyImageEditRequest, project: OwnedProject, session: SessionDep
+):
+    from app.modules.image_decks.edit_apply import apply_edit
+
+    return await apply_edit(project, session, None, body)
 
 
 @router.post("/projects/{project_id}/image-deck/approve-sample")

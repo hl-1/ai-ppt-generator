@@ -1453,6 +1453,210 @@ async def completed_image_deck(client):
     return headers, base, done
 
 
+@pytest.mark.parametrize(
+    "mode", ["clean", "legacy_chain", "sample_erased", "replaced", "checksum", "text", "signature"]
+)
+async def test_cleaned_images_continue_through_review_without_new_images(client, monkeypatch, mode):
+    from app.modules.agents.tasks import execute_agent_run
+    from tests.test_image_deck_local_repair import local_only
+    from tests.test_local_citation_repair import citation_png
+
+    async def with_citations(self, prompt, references=None):
+        self.calls.append((prompt, references))
+        return citation_png()
+
+    monkeypatch.setattr(Images, "generate", with_citations)
+    headers, base, _ = await completed_image_deck(client)
+    project_id = uuid.UUID(base.split("/")[-1])
+    async with async_session_factory() as session:
+        project = await session.get(Project, project_id)
+        state = copy.deepcopy(project.image_deck)
+        artifacts = (
+            await session.scalars(
+                select(AgentArtifact)
+                .join(AgentRun, AgentRun.id == AgentArtifact.run_id)
+                .where(AgentRun.project_id == project_id, AgentArtifact.kind == "image")
+            )
+        ).all()
+        for artifact in artifacts:
+            data = copy.deepcopy(artifact.data)
+            original = data["payload"]
+            original["prompt"] += " Footer: [S1:3]"
+            original["visible_text"].append("[S1:3]")
+            data["content_hash"] = fingerprint(original)
+            artifact.data = data
+            for page in state["pages"]:
+                for version in page["versions"]:
+                    if version["id"] == original["id"]:
+                        version.update(
+                            prompt=original["prompt"],
+                            visible_text=original["visible_text"],
+                            review={"acceptable": False, "issues": ["图片检查尚未完成"]},
+                        )
+        for page in state["pages"]:
+            page.update(status="failed", stage="failed", error="已取消")
+        state.update(sample_approved=False, workflow_review={"status": "cancelled"})
+        state.pop("approved_sample_version", None)
+        project.image_deck = state
+        await session.commit()
+    # Exercise real local repair and persistence, with all model calls forbidden.
+    for attempt in range(2 if mode == "legacy_chain" else 1):
+        before = (await client.get(base + "/image-deck", headers=headers)).json()
+        with monkeypatch.context() as local:
+            local_only(local)
+            response = await client.post(
+                base + "/image-deck/generate",
+                headers=headers,
+                json={
+                    "request_key": f"cleanup-{attempt}",
+                    "action": "repair",
+                    "revision": before["revision"],
+                },
+            )
+            assert response.status_code == 202, response.text
+            await execute_agent_run({}, response.json()["id"])
+        if mode == "legacy_chain" and attempt == 0:
+            async with async_session_factory() as session:
+                project = await session.get(Project, project_id)
+                state = copy.deepcopy(project.image_deck)
+                for page in state["pages"]:
+                    page["versions"][-1]["repair"]["method"] = "local-citation-removal-v1"
+                project.image_deck = state
+                await session.commit()
+    if mode in {"sample_erased", "replaced"}:
+        from tests.test_image_deck_chat_edit import apply, local_edit_only, model
+        from tests.test_image_decks import launch
+        from tests.test_local_citation_repair import BOX
+
+        before = (await client.get(base + "/image-deck", headers=headers)).json()
+        sample = next(
+            p
+            for p in before["pages"]
+            if (p["id"] == before["sample_id"]) == (mode == "sample_erased")
+        )
+        async with async_session_factory() as session:
+            project = await session.get(Project, project_id)
+            state = copy.deepcopy(project.image_deck)
+            if mode == "sample_erased":
+                next(p for p in state["pages"] if p["id"] == sample["id"])["versions"][-1][
+                    "repair"
+                ]["method"] = "local-citation-removal-v1"
+            project.image_deck = state
+            await session.commit()
+        with monkeypatch.context() as local:
+            local_edit_only(local)
+            run, _ = await launch(
+                client,
+                base,
+                headers,
+                "edit",
+                slide_id=sample["id"],
+                instruction="删除所选内容",
+                selection={
+                    "x": BOX[0] / 1280,
+                    "y": BOX[1] / 720,
+                    "width": (BOX[2] - BOX[0]) / 1280,
+                    "height": (BOX[3] - BOX[1]) / 720,
+                },
+            )
+            await execute_agent_run(
+                {
+                    "skill_chat_model": model(
+                        selection=True, replacement="新文字" if mode == "replaced" else None
+                    )
+                },
+                run["id"],
+            )
+            saved = await apply(client, base, headers, run)
+            assert saved.status_code == 200, saved.text
+        # Existing single-page edit receipts predate the batch originals mapping.
+        async with async_session_factory() as session:
+            job = await session.get(AgentRun, uuid.UUID(run["id"]))
+            legacy_input = copy.deepcopy(job.input)
+            legacy_input.pop("originals", None)
+            job.input = legacy_input
+            await session.commit()
+    if mode not in {"clean", "sample_erased", "replaced"}:
+        async with async_session_factory() as session:
+            project = await session.get(Project, project_id)
+            state = copy.deepcopy(project.image_deck)
+            affected = next(p for p in state["pages"] if p["id"] != state["sample_id"])
+            if mode == "checksum":
+                affected["versions"][-1]["sha256"] = "0" * 64
+            elif mode == "text":
+                affected["versions"][-1]["visible_text"] = ["unverified changed content"]
+            elif mode == "signature":
+                job = await session.get(
+                    AgentRun, uuid.UUID(affected["local_repair_result"]["run_id"])
+                )
+                job.input = {**job.input, "signature": "different-inputs"}
+            elif mode == "legacy_chain":
+                for page in state["pages"]:
+                    page.update(
+                        status="failed",
+                        stage="failed",
+                        error="编号已清除，原页面仍需完成图片或来源审核",
+                    )
+            project.image_deck = state
+            await session.commit()
+    before = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert all(p["status"] == "awaiting_review" and p["error"] is None for p in before["pages"])
+    expected = 0 if mode == "signature" else 3 if mode in {"checksum", "text", "replaced"} else 4
+    assert before["resume_page_count"] == expected
+    assert before["review_page_count"] == (
+        0 if mode == "signature" else 4 if mode in {"checksum", "text"} else 5
+    )
+    assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
+    if mode in {"checksum", "text", "signature"}:
+        return
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "review-cleaned",
+            "action": "review" if mode in {"sample_erased", "replaced"} else "all",
+            "revision": before["revision"],
+            "sample_version_id": before["sample_candidate_version_id"],
+        },
+    )
+    assert response.status_code == 202, response.text
+    review_only = mode in {"sample_erased", "replaced"}
+    assert response.json()["input"]["reuse_page_count"] == (5 if review_only else 4)
+    images = Images()
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": Model(), "skill_image_provider": images}
+    )
+    assert done.status == "completed", done.error
+    assert images.calls == []
+    async with async_session_factory() as session:
+        events = (
+            await session.scalars(
+                select(AgentEvent)
+                .join(AgentRun, AgentRun.id == AgentEvent.run_id)
+                .where(AgentRun.root_run_id == done.id, AgentEvent.kind == "tool_completed")
+            )
+        ).all()
+        reviews = [e.data for e in events if e.data.get("tool") == "review_saved_slide"]
+        assert len(reviews) == (5 if review_only else 0)
+    after = (await client.get(base + "/image-deck", headers=headers)).json()
+    for old, page in zip(before["pages"], after["pages"], strict=True):
+        assert page["status"] == "ready"
+        assert page["url"] == old["url"]
+        assert page["selected_version"] == old["selected_version"]
+        assert len(page["versions"]) == len(old["versions"])
+        assert page["versions"][-1]["review"]["acceptable"] is True
+    if review_only:
+        assert after["sample_approved"] is False
+        sample = next(p for p in after["pages"] if p["id"] == after["sample_id"])
+        response = await client.post(
+            base + "/image-deck/approve-sample",
+            headers=headers,
+            json={"revision": after["revision"], "version_id": sample["selected_version"]},
+        )
+        assert response.status_code == 200, response.text
+    assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 200
+
+
 @pytest.mark.parametrize("mode", ["accepted", "source_error", "visual_error", "missing"])
 async def test_review_action_preserves_images_even_when_review_fails(client, monkeypatch, mode):
     headers, base, _ = await completed_image_deck(client)

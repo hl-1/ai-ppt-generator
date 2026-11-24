@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.modules.image_decks.schemas import ImageEditScope, ImageSelection
+
 SkillName = Literal[
     "outline-planning",
     "slide-writing",
@@ -18,14 +20,15 @@ SkillName = Literal[
 ]
 
 
-class RunCreate(BaseModel):
+class RunCreate(ImageEditScope):
     skill: SkillName
     execution_mode: Literal["single", "multi"] | None = None
     instruction: str = Field(default="", max_length=2000)
     request_key: str = Field(min_length=1, max_length=100)
     slide_id: uuid.UUID | None = None
     revision: int | None = Field(default=None, ge=0)
-    image_action: Literal["sample", "all", "slide", "review"] = "all"
+    image_action: Literal["sample", "all", "slide", "repair", "edit", "review"] = "all"
+    selection: ImageSelection | None = None
     sample_planning: Literal["standard", "combined"] = "standard"
     sample_version_id: str | None = Field(default=None, min_length=1, max_length=64)
     regenerate_all: bool = False

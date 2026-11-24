@@ -110,13 +110,14 @@ async def _execute(worker, run, connection):
         state["presentation_rules"] = run.input["presentation_rules"]
     state.setdefault("sources", run.input["sources"])
     image_deck = run.skill_name in {"baoyu-slide-deck", "codex-ppt"}
+    local_repair = image_deck and run.input.get("image_action") == "repair"
     pages = run.input.get("page_count", 1) if run.skill_name == "slide-writing" or image_deck else 1
     context = ExecutionContext(
         skill=skill,
         state=state,
-        max_model_calls=min(500, 12 + pages * 4),
+        max_model_calls=0 if local_repair else min(500, 12 + pages * 4),
         max_tool_calls=max(48, pages * 2) if image_deck else 48,
-        max_tokens=min(2_000_000, 64_000 * pages),
+        max_tokens=0 if local_repair else min(2_000_000, 64_000 * pages),
         timeout_seconds=(
             get_settings().skill_deck_timeout_seconds
             if image_deck
@@ -188,7 +189,9 @@ async def _execute(worker, run, connection):
             "running", {"message": "正在执行任务", "skill": skill.name, "version": skill.version}
         )
         async with asyncio.timeout(max(1, context.timeout_seconds - context.elapsed)):
-            if image_deck or run.input.get("generation_method") in SKILL_METHODS:
+            if local_repair:
+                model = None  # Local pixel repair never constructs a model client.
+            elif image_deck or run.input.get("generation_method") in SKILL_METHODS:
                 text_config = run.input.get("text_model_config")
                 model = worker.get("skill_chat_model")
                 if model is None or (
@@ -395,6 +398,12 @@ async def _finish(run_id, context, status, result=None, error=None):
             "cancelled": "任务已取消",
             "budget_exhausted": "任务达到预算上限，已保存可用结果",
         }.get(status, "任务执行失败")
+        if status == "completed" and row.input.get("image_action") == "repair" and result:
+            message = f"已本地修复 {result['repaired']} 页，未调用大模型"
+            if result["manual"]:
+                message += f"；{len(result['manual'])} 页需人工处理，原图已保留"
+        if status == "completed" and row.input.get("image_action") == "edit" and result:
+            message = result.get("message") or "设计 Agent 已生成局部修改预览，请检查后保存为新版本"
         session.add(
             AgentMessage(
                 conversation_id=row.conversation_id,

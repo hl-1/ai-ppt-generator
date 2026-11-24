@@ -95,17 +95,23 @@
   },
   "baoyu-slide-deck": {
     "description": "按 Baoyu 风格规则生成整页图片式幻灯片。",
-    "version": "1.1.0",
+    "version": "1.3.0",
     "tools": [
-      "generate_slide_image"
+      "generate_slide_image",
+      "repair_internal_citations",
+      "inspect_slide_text",
+      "edit_slide_regions"
     ],
     "output": "ImageDeckResult"
   },
   "codex-ppt": {
     "description": "确认代表样张后生成风格统一的图片式 PPT。",
-    "version": "1.1.0",
+    "version": "1.3.0",
     "tools": [
-      "generate_slide_image"
+      "generate_slide_image",
+      "repair_internal_citations",
+      "inspect_slide_text",
+      "edit_slide_regions"
     ],
     "output": "ImageDeckResult"
   },
@@ -120,14 +126,16 @@
   },
   "slide-design": {
     "description": "根据冻结内容生成布局和图片候选。",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "tools": [
       "draft_page_design",
       "plan_deck_design",
       "plan_sample_slide",
       "plan_visual_slide",
       "generate_slide_image",
-      "validate_slide"
+      "validate_slide",
+      "inspect_slide_text",
+      "edit_slide_regions"
     ],
     "output": "PageDesignDraft@1"
   }

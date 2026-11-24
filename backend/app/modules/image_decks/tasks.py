@@ -62,6 +62,14 @@ async def _update(run, page_id, **changes):
 
 
 async def execute_image_deck(run, worker, model):
+    if run.input.get("image_action") == "edit":
+        from app.modules.image_decks.edit_jobs import execute_image_edit
+
+        return await execute_image_edit(run, model)
+    if run.input.get("image_action") == "repair":
+        from app.modules.image_decks.repair_jobs import execute_batch_repair
+
+        return await execute_batch_repair(run)
     context = execution_context.get()
     snapshot = run.input
     async with async_session_factory() as session:

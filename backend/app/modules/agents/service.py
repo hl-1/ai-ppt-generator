@@ -34,6 +34,8 @@ def public_run(run: AgentRun) -> RunPublic:
             "regenerate_all",
             "input_version",
             "image_action",
+            "selection",
+            "edit_targets",
             "sample_planning",
             "sample_version_id",
             "page_count",
@@ -94,6 +96,10 @@ def source_snapshot(project: Project) -> list[dict]:
 async def create_run(session: AsyncSession, project: Project, body: RunCreate) -> AgentRun:
     if not get_settings().agent_runs_enabled:
         raise HTTPException(503, "任务服务尚未启用")
+    if body.edit_targets and (
+        body.image_action != "edit" or body.skill not in {"codex-ppt", "baoyu-slide-deck"}
+    ):
+        raise HTTPException(422, "批量选区仅用于图片页面的局部编辑")
     if body.execution_mode == "multi" and body.skill not in {
         "slide-writing",
         "baoyu-slide-deck",
@@ -116,7 +122,15 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
             or old.input.get("image_action", "all") != body.image_action
             or old.input.get("sample_planning", "standard") != body.sample_planning
             or old.input.get("sample_version_id") != body.sample_version_id
-            or (body.execution_mode is not None and old.execution_mode != body.execution_mode)
+            or old.input.get("selection")
+            != (body.selection.model_dump() if body.selection else None)
+            or old.input.get("edit_targets", [])
+            != [target.model_dump(mode="json") for target in body.edit_targets]
+            or (
+                body.image_action not in {"repair", "edit"}
+                and body.execution_mode is not None
+                and old.execution_mode != body.execution_mode
+            )
         ):
             raise HTTPException(409, "请求标识已用于其他内容")
         return old

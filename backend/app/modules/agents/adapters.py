@@ -151,6 +151,14 @@ async def prepare_domain(run: AgentRun, kind: str):
 
 
 def build_tools(run: AgentRun, worker: dict):
+    if run.input.get("image_action") == "edit":
+        from app.modules.image_decks.edit_tools import build_image_edit_tools
+
+        return build_image_edit_tools(run)
+    if run.input.get("image_action") == "repair":
+        from app.modules.image_decks.repair_tools import build_local_repair_tool
+
+        return [build_local_repair_tool(run)]
     context = execution_context.get()
     from app.modules.agents.flowchart_tools import build_flowchart_tools
 

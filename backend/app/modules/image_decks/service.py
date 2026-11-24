@@ -76,6 +76,7 @@ def normalize_repaired_pages(state):
 
 def public_deck(project) -> dict:
     from app.core.config import get_settings
+    from app.infrastructure.ocr import available
 
     state = copy.deepcopy(project.image_deck or {})
     state.pop("bundle", None)
@@ -87,6 +88,7 @@ def public_deck(project) -> dict:
     state.setdefault("pages", [])
     normalize_repaired_pages(state)
     state["repair_page_ids"] = invalidate_internal_ref_images(state)
+    state["local_repair_available"] = available()
     state["method"] = project.generation_method
     state["style"] = project.skill_style
     state["image_configured"] = bool(api_key())
@@ -121,6 +123,14 @@ async def create_image_run(session, project, body):
         raise HTTPException(422, "任务与项目生成方式不一致")
     if not project.outline or project.outline.status != "confirmed" or not project.outline.pages:
         raise HTTPException(409, "请先确认大纲")
+    if body.image_action == "repair":
+        from app.modules.image_decks.repair_jobs import create_repair_run
+
+        return await create_repair_run(session, project, body)
+    if body.image_action == "edit":
+        from app.modules.image_decks.edit_jobs import create_edit_run
+
+        return await create_edit_run(session, project, body)
     if body.skill == "baoyu-slide-deck" and len(project.outline.pages) > 30:
         raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
     if body.image_action != "review" and not api_key():
@@ -359,6 +369,13 @@ async def finish_image_run(session, project, run, status, error):
     if state.get("active_run_id") != str(run.id):
         return
     state.pop("active_run_id", None)
+    if run.input.get("image_action") == "edit":
+        # Preview runs never change page pixels, statuses, approvals or review gates.
+        state["phase"] = run.input.get("previous_phase", "partial")
+        state["revision"] += 1
+        project.image_deck = state
+        project.status = run.input.get("previous_project_status", "outline_ready")
+        return
     for page in state.get("pages", []):
         if page["id"] in run.input["targets"] and page["status"] in {"generating", "pending"}:
             if run.input.get("image_action") == "review" and page.get("url"):
@@ -367,6 +384,8 @@ async def finish_image_run(session, project, run, status, error):
                 page["status"], page["error"] = "failed", error or "任务已取消，可重试"
                 page["stage"] = "failed"
     ready = all(p["status"] == "ready" for p in state.get("pages", []))
+    if run.input.get("image_action") in {"repair", "edit"}:
+        ready = ready and state.get("workflow_review", {}).get("status") in {None, "completed"}
     sample = next((p for p in state["pages"] if p["id"] == state.get("sample_id")), None)
     if sample and sample["status"] == "ready" and not state.get("sample_approved"):
         state["phase"] = "sample_ready"

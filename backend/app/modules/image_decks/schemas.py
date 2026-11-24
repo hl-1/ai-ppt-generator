@@ -1,18 +1,63 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
-class GenerateRequest(BaseModel):
+class ImageSelection(BaseModel):
+    x: float = Field(ge=0, lt=1)
+    y: float = Field(ge=0, lt=1)
+    width: float = Field(gt=0, le=1)
+    height: float = Field(gt=0, le=1)
+
+    @model_validator(mode="after")
+    def fits(self):
+        if self.x + self.width > 1.000001 or self.y + self.height > 1.000001:
+            raise ValueError("选区超出图片边界")
+        if self.width * self.height > 0.15:
+            raise ValueError("选区过大，请分成较小区域修改")
+        return self
+
+
+class ImageEditTarget(BaseModel):
+    page_id: uuid.UUID
+    version_id: str = Field(min_length=1, max_length=64)
+    selections: list[ImageSelection] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def area(self):
+        if sum(rect.width * rect.height for rect in self.selections) > 0.15:
+            raise ValueError("本页选区总面积过大，请分批修改")
+        return self
+
+
+class ImageEditScope(BaseModel):
+    edit_targets: list[ImageEditTarget] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def unique_targets(self):
+        if len({target.page_id for target in self.edit_targets}) != len(self.edit_targets):
+            raise ValueError("同一页的选区请合并提交")
+        if sum(len(target.selections) for target in self.edit_targets) > 60:
+            raise ValueError("一次最多提交 60 个选区")
+        return self
+
+
+class GenerateRequest(ImageEditScope):
     request_key: str = Field(min_length=1, max_length=100)
-    action: Literal["sample", "all", "slide", "review"] = "all"
+    action: Literal["sample", "all", "slide", "repair", "edit", "review"] = "all"
     slide_id: uuid.UUID | None = None
     revision: int = Field(default=0, ge=0)
     instruction: str = Field(default="", max_length=2000)
     regenerate_all: bool = False
     sample_planning: Literal["standard", "combined"] = "standard"
     sample_version_id: str | None = Field(default=None, min_length=1, max_length=64)
+    selection: ImageSelection | None = None
+
+
+class ApplyImageEditRequest(BaseModel):
+    revision: int = Field(ge=1)
+    run_id: uuid.UUID
 
 
 class ApproveRequest(BaseModel):
