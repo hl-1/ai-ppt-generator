@@ -12,7 +12,11 @@ from sqlalchemy.orm import aliased
 from app.infrastructure.storage.media import load_image, media_key_from_url
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.models import AgentArtifact, AgentCall, AgentRun
-from app.modules.image_decks.citations import image_has_internal_refs, without_internal_refs
+from app.modules.image_decks.citations import (
+    image_has_internal_refs,
+    repaired_visible_text,
+    without_internal_refs,
+)
 
 
 @lru_cache(maxsize=256)
@@ -95,11 +99,9 @@ def _repair_lineage(page, version, repairs, allow_edits=False):
             return None
         latest_job = latest_job or job
         original = original_for(job)
-        expected_text = [
-            clean
-            for text in original.get("visible_text", [])
-            if (clean := without_internal_refs(text))
-        ]
+        expected_text = repaired_visible_text(
+            original.get("visible_text", []), repair.get("removed_texts", [])
+        )
         if chat_edit and allow_edits:
             from app.modules.image_decks.edit_apply import edited_visible_text
 
@@ -120,6 +122,28 @@ def _repair_lineage(page, version, repairs, allow_edits=False):
     except (ValueError, OSError):
         return None
     return {"original": current, "versions": seen | {current["id"]}, "run_id": str(latest_job.id)}
+
+
+def _legacy_review_copy(page, version):
+    """Derive old cleaned copy from verified original pixels and recorded erase boxes."""
+    from app.infrastructure.ocr import recognize_slide
+    from app.modules.image_decks.local_repair import erased_line_texts
+
+    repair = version.get("repair", {})
+    if repair.get("method") != "local-citation-removal-v2" or "removed_texts" in repair:
+        return version["visible_text"]
+    original = next(
+        (v for v in page["versions"] if v["id"] == repair.get("original_version")), None
+    )
+    if not original:
+        return version["visible_text"]
+    data = load_image(media_key_from_url(original["url"]) or "")
+    if hashlib.sha256(data).hexdigest() != original.get("sha256"):
+        raise ValueError("清理前图片校验不一致，不能调整复核文案")
+    removed = erased_line_texts(
+        recognize_slide(data), (original["width"], original["height"]), repair.get("regions", [])
+    )
+    return repaired_visible_text(version["visible_text"], removed)
 
 
 async def saved_candidates(session, project, state, targets, sample_version, *, review_only=False):
@@ -203,6 +227,10 @@ async def saved_candidates(session, project, state, targets, sample_version, *, 
         # The immutable artifact binds the actual rendered text; notes may have been edited.
         restored = copy.deepcopy(version if lineage else original)
         restored["speaker_notes"] = page.get("speaker_notes", restored["speaker_notes"])
+        if review_only and lineage:
+            restored["review_visible_text"] = await asyncio.to_thread(
+                _legacy_review_copy, page, version
+            )
         result[page["id"]] = {"version": restored, "artifact_id": str(artifact.id)}
         if lineage:
             result[page["id"]]["repair_run_id"] = lineage["run_id"]

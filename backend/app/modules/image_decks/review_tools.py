@@ -61,6 +61,7 @@ def build_saved_review_tool(run, root, chat, image, design):
             raise ValueError("待复核图片校验失败，原图已保留")
         # Reassess current claims from primary sources, without old review flags or gap lists.
         candidate = {key: image[key] for key in ("visible_text", "speaker_notes") if key in image}
+        candidate["visible_text"] = image.get("review_visible_text", image["visible_text"])
         sources = {s["ref"]: s for s in root.input.get("sources", [])}
         for source in image.get("source_entries", []):
             sources[source["ref"]] = {**source, **sources.get(source["ref"], {})}
@@ -77,7 +78,10 @@ def build_saved_review_tool(run, root, chat, image, design):
         }
         # Visual review sees the actual pixels and current copy, not prior audit instructions.
         review = await image_workflow.review_image(
-            chat, {**root.input, "sample_key": None}, {**image, "prompt": ""}, design
+            chat,
+            {**root.input, "sample_key": None},
+            {**image, "prompt": "", "visible_text": candidate["visible_text"]},
+            design,
         )
         visual_reasons = review.get("issues") or ["图片可读性检查未通过"]
         visual_issues = [

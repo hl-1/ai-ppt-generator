@@ -11,7 +11,7 @@ from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.storage.media import load_image, media_key_from_url, media_url, store_image
 from app.modules.agents.models import AgentRun
 from app.modules.agents.runtime import RunCancelled, execution_context
-from app.modules.image_decks.citations import without_internal_refs
+from app.modules.image_decks.citations import repaired_visible_text, without_internal_refs
 from app.modules.image_decks.local_repair import repair_image
 from app.modules.image_decks.service import signature
 from app.modules.projects.models import Project
@@ -69,11 +69,9 @@ async def _repair_page(run, page_id, original):
             "id": uuid.uuid4().hex,
             "sha256": hashlib.sha256(result["data"]).hexdigest(),
             "prompt": without_internal_refs(original.get("prompt", "")),
-            "visible_text": [
-                clean
-                for text in original.get("visible_text", [])
-                if (clean := without_internal_refs(text))
-            ],
+            "visible_text": repaired_visible_text(
+                original.get("visible_text", []), result.get("removed_texts", [])
+            ),
             "speaker_notes": without_internal_refs(page.get("speaker_notes", "")),
             "model": "本地像素修复（无大模型）",
             "text_model": None,
@@ -82,6 +80,7 @@ async def _repair_page(run, page_id, original):
                 "original_version": original["id"],
                 "regions": result["regions"],
                 "outside_pixels_unchanged": True,
+                "removed_texts": result.get("removed_texts", []),
             },
         }
         await _save_repair(run, page_id, original, version, result["data"])

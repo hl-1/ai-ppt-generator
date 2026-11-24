@@ -85,3 +85,22 @@ def visible_copy(texts: list[str]) -> list[str]:
     if not result:
         raise ValueError("去除内部来源编号后没有有效上屏文案")
     return result
+
+
+def repaired_visible_text(texts: list[str], removed_texts: list[str]) -> list[str]:
+    """Remove only copy that was verified to be erased along with a whole OCR line."""
+
+    def normalized(text):
+        return re.sub(r"[\W_]+", "", without_internal_refs(text))
+
+    removed = {normalized(text) for text in removed_texts} - {""}
+    result = []
+    for text in texts:
+        lines = [
+            clean
+            for line in text.splitlines()
+            if (clean := without_internal_refs(line)) and normalized(clean) not in removed
+        ]
+        if lines:
+            result.append("\n".join(lines))
+    return result

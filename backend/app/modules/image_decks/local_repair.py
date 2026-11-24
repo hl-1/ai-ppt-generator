@@ -122,6 +122,26 @@ def citation_regions(lines: list[dict], size: tuple[int, int]) -> list[tuple[int
     return regions
 
 
+def erased_line_texts(lines, size, regions):
+    """Record fully erased OCR lines so later reviews use the actual remaining copy."""
+    width, height = size
+    removed = []
+    for line in lines:
+        text = "".join(c["text"] for c in line.get("characters", [])) or line["text"]
+        if repair_spans(text, line["box"]) != [(0, len(text))]:
+            continue
+        left, top, right, bottom = line["box"]
+        if any(
+            x0 <= left * width
+            and y0 <= top * height
+            and x1 >= right * width
+            and y1 >= bottom * height
+            for x0, y0, x1, y1 in regions
+        ):
+            removed.append(text)
+    return removed
+
+
 def _infer_background(pixels: list[tuple[int, ...]]) -> tuple[int, ...]:
     error = "选区周围是复杂背景，请缩小选区或指定背景色后预览"
     if not pixels:
@@ -241,7 +261,8 @@ def repair_image(data: bytes, *, recognizer=None, allow_noop=False) -> dict:
     recognizer = recognizer or recognize
     with Image.open(BytesIO(data)) as image:
         size = image.size
-    regions = citation_regions(recognizer(data), size)
+    lines = recognizer(data)
+    regions = citation_regions(lines, size)
     if not regions and allow_noop and not remaining_artifacts(recognizer(data)):
         return {"data": data, "regions": [], "width": size[0], "height": size[1], "unchanged": True}
     if not regions:
@@ -249,4 +270,10 @@ def repair_image(data: bytes, *, recognizer=None, allow_noop=False) -> dict:
     repaired = erase_regions(data, regions)
     if remaining_artifacts(recognizer(repaired)):
         raise ValueError("复查仍发现内部编号或空来源标签，请框选修复，原图已保留")
-    return {"data": repaired, "regions": regions, "width": size[0], "height": size[1]}
+    return {
+        "data": repaired,
+        "regions": regions,
+        "width": size[0],
+        "height": size[1],
+        "removed_texts": erased_line_texts(lines, size, regions),
+    }
