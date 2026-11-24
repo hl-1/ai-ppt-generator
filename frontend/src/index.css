@@ -302,44 +302,51 @@
 .activity-heading {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 30px;
-  padding-block: 3px;
+  gap: 8px;
+  min-height: 34px;
+  padding-block: 5px;
 }
 .activity-heading:hover { color: var(--color-ink-soft); }
 .agent-activity summary::-webkit-details-marker,
 .edit-preview-disclosure summary::-webkit-details-marker { display: none; }
 .activity-body {
-  max-height: 320px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  margin-top: 5px;
-  padding: 1px 6px 3px 1px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-line) transparent;
+  margin-top: 6px;
+  padding: 2px 0 4px;
 }
 .activity-line {
   display: flex;
-  align-items: flex-start;
-  gap: 7px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  padding: 5px 0;
+  min-height: 34px;
+  padding: 6px 0;
   font-size: 12px;
   line-height: 20px;
 }
+.activity-line:has(> .break-words) { align-items: flex-start; }
+.activity-inline-status {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 20px;
+}
+.activity-action { flex-shrink: 0; white-space: nowrap; }
+.activity-row-chevron { width: 14px; height: 14px; flex-shrink: 0; }
 .activity-type {
   flex-shrink: 0;
+  min-width: 44px;
   border-radius: 4px;
   padding: 0 5px;
   font-size: 10px;
   line-height: 19px;
+  text-align: center;
 }
 .activity-type-agent { background: #edf5f3; color: #3e766c; }
 .activity-type-skill { background: #f2eff8; color: #7a6597; }
 .activity-type-tool { background: var(--color-surface-soft); color: var(--color-ink-muted); }
 .activity-detail {
-  margin: 3px 0 7px 6px;
-  padding: 3px 0 3px 15px;
+  margin: 0 0 8px 7px;
+  padding: 6px 0 6px 16px;
   border-left: 1px solid var(--color-line);
   font-size: 12px;
   line-height: 1.7;
