@@ -20,7 +20,7 @@ async function readAll<T>(path: string): Promise<T[]> {
   }
 }
 
-export function AgentRunDetails({ projectId, run }: { projectId: string; run: AgentRun }) {
+export function AgentRunDetails({ projectId, run, compact = false }: { projectId: string; run: AgentRun; compact?: boolean }) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -40,13 +40,13 @@ export function AgentRunDetails({ projectId, run }: { projectId: string; run: Ag
     finally { setPending(false) }
   }
   return <div className="mt-2 space-y-2 text-sm">
-    <p className="text-ink-muted">多智能体协作{run.repair_round > 0 ? ` · 第 ${run.repair_round} 轮修复` : ''}</p>
-    <div className="flex flex-wrap gap-x-3 gap-y-1">{Object.entries(run.role_progress ?? {}).filter(([, progress]) => progress.total > 0).map(([role, progress]) => <span key={role}>{roles[role] ?? role} {progress.completed}/{progress.total}{progress.failed ? `（${progress.failed} 失败）` : ''}{progress.blocked ? `（${progress.blocked} 未执行）` : ''}</span>)}</div>
+    {!compact && <><p className="text-ink-muted">多智能体协作{run.repair_round > 0 ? ` · 第 ${run.repair_round} 轮修复` : ''}</p>
+    <div className="flex flex-wrap gap-x-3 gap-y-1">{Object.entries(run.role_progress ?? {}).filter(([, progress]) => progress.total > 0).map(([role, progress]) => <span key={role}>{roles[role] ?? role} {progress.completed}/{progress.total}{progress.failed ? `（${progress.failed} 失败）` : ''}{progress.blocked ? `（${progress.blocked} 未执行）` : ''}</span>)}</div></>}
     <details open={open || run.status === 'waiting_user'} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-accent">查看协作进度与审核记录</summary>
+      <summary className="cursor-pointer text-accent">{compact ? '审核记录与用量' : '查看协作进度与审核记录'}</summary>
       <div className="mt-2 max-h-96 space-y-2 overflow-auto">
         {(error || children.error || artifacts.error) && <p role="alert" className="text-negative">{error ?? errorMessage(children.error ?? artifacts.error)}</p>}
-        {children.data?.map((child) => {
+        {children.data?.filter((child) => !compact || child.status === 'waiting_user').map((child) => {
           // Old failed runs may still have pending descendants in storage.
           const blocked = child.status === 'pending' && ['failed', 'budget_exhausted', 'superseded'].includes(run.status)
           const status = blocked ? 'blocked' : child.status

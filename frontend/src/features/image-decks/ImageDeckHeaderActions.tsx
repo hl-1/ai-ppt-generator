@@ -5,6 +5,7 @@ import {
   Loader2,
   MoreHorizontal,
   Presentation,
+  Square,
 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
@@ -15,6 +16,7 @@ export interface ImageDeckAction {
   disabled?: boolean
   pending?: boolean
   hint?: string
+  kind?: 'cancel'
 }
 
 export function ImageDeckHeaderActions({
@@ -34,19 +36,19 @@ export function ImageDeckHeaderActions({
 }) {
   return (
     <div className="flex shrink-0 items-center gap-2">
-      {primary && (
+      {primary?.pending ? <span role="status" className="inline-flex max-w-36 items-center gap-1.5 text-xs text-ink-muted">
+        <Loader2 className="size-3.5 shrink-0 animate-spin" /><span className="truncate">{primary.label}</span>
+      </span> : primary && (
         <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
           {primary.pending && <Loader2 className="size-3.5 animate-spin" />}
           {primary.label}
         </Button>
       )}
-      {secondary && (
-        <Button size="sm" variant="ghost" disabled={secondary.disabled} onClick={secondary.onSelect}>
-          {secondary.pending && <Loader2 className="size-3.5 animate-spin" />}
-          {secondary.label}
-        </Button>
-      )}
-      <MenuPopover
+      {secondary?.kind === 'cancel' && <button type="button" aria-label="停止当前任务" title="停止当前任务" disabled={secondary.disabled}
+        onClick={secondary.onSelect} className="workspace-icon-button disabled:opacity-40">
+        {secondary.pending ? <Loader2 className="size-4 animate-spin" /> : <Square className="size-3.5" />}
+      </button>}
+      {(!exportDisabled || exporting) && <MenuPopover
         label="导出演示文稿"
         className="w-64"
         trigger={({ open, toggle }) => (
@@ -94,7 +96,7 @@ export function ImageDeckHeaderActions({
             </MenuItem>
           </>
         )}
-      </MenuPopover>
+      </MenuPopover>}
       <MenuPopover
         label="更多操作"
         className="w-64"
@@ -112,7 +114,7 @@ export function ImageDeckHeaderActions({
         )}
       >
         {({ close }) =>
-          moreActions.map((action) => (
+          [...(secondary && secondary.kind !== 'cancel' ? [secondary] : []), ...moreActions].map((action) => (
             <MenuItem
               key={action.label}
               disabled={action.disabled}

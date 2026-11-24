@@ -1,0 +1,102 @@
+import type { AgentRun } from './api'
+
+export const roleLabels: Record<string, string> = {
+  coordinator: '统筹智能体', researcher: '资料智能体', content: '内容智能体',
+  design: '设计智能体', reviewer: '审核智能体',
+}
+
+export const stageLabels: Record<string, string> = {
+  content_research: '补充资料', content_baseline: '整理内容与整稿审核',
+  content_batch: '编排文案与构图', content_batch_review: '审核分组内容', approved_content: '读取已审核内容',
+  saved_review: '复核已有图片', plan: '确认计划', sample_bundle: '规划代表样张',
+  sample_review: '检查代表样张', evidence: '核对资料', content: '撰写内容',
+  content_review: '校验内容来源', design: '编排页面', assets: '准备配图',
+  visual_system: '统一视觉方案', visual_plan: '设计页面', image: '生成图片',
+  review_image: '检查图片', review: '汇总审核结果',
+}
+
+export const statusLabels: Record<string, string> = {
+  pending: '等待中', queued: '排队中', running: '执行中', completed: '已完成',
+  failed: '执行失败', blocked: '未执行', cancelled: '已取消', budget_exhausted: '额度已用尽',
+  superseded: '已失效', waiting_user: '等待确认', waiting_dependencies: '等待前序任务',
+}
+
+export const toolLabels: Record<string, string> = {
+  inspect_slide_text: '识别页面文字', edit_slide_regions: '修改选中内容',
+  erase_slide_regions: '清除选中内容', replace_slide_text: '替换页面文字',
+  review_saved_slide: '复核图片与来源', search_project_sources: '检索项目资料',
+  search_web: '搜索网页', read_source: '读取参考资料', generate_image: '生成图片',
+  generate_slide_image: '生成页面图片', review_image: '检查页面图片',
+  repair_slide_citations: '清理内部编号', validate_slide: '检查页面', review_deck: '检查整稿',
+}
+
+export function runDuration(run: AgentRun) {
+  const seconds = Math.max(0, Math.round((Date.parse(run.updated_at) - Date.parse(run.created_at)) / 1000 - (run.paused_seconds ?? 0)))
+  if (!Number.isFinite(seconds)) return ''
+  return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分${seconds % 60 ? ` ${seconds % 60} 秒` : ''}`
+}
+
+export interface ActivityEvent {
+  seq: number
+  type: string
+  message?: string
+  tool?: string
+  call_id?: string
+  child_run_id?: string
+  ok?: boolean
+  acceptable?: boolean
+}
+
+export interface ActivityEntry {
+  id: string
+  kind: 'thought' | 'tool'
+  label: string
+  name?: string
+  message?: string
+  status: 'running' | 'completed' | 'failed' | 'interrupted'
+}
+
+/** Pair call completions without displaying duplicate started/completed rows. */
+export function activityEntries(events: ActivityEvent[], active: boolean): ActivityEntry[] {
+  const entries: ActivityEntry[] = []
+  for (const event of events) {
+    if (event.child_run_id && event.type.startsWith('child_')) continue
+    if (event.type === 'tool_started' || event.type === 'tool_completed') {
+      const name = event.tool ?? '工具调用'
+      const key = event.call_id ?? name
+      const existing = event.type === 'tool_completed'
+        ? [...entries].reverse().find((entry) => entry.kind === 'tool' && entry.id === key && entry.status === 'running')
+        : undefined
+      if (existing) {
+        existing.status = event.ok === false || event.acceptable === false ? 'failed' : 'completed'
+        existing.message = event.message
+      } else {
+        entries.push({ id: key, kind: 'tool', name, label: toolLabels[name] ?? name,
+          status: event.type === 'tool_started' ? 'running' : event.ok === false || event.acceptable === false ? 'failed' : 'completed',
+          message: event.message })
+      }
+    } else if (event.type === 'model_started' || event.type === 'decision') {
+      const label = event.message || (event.type === 'decision' ? '检查下一步操作' : '整理任务内容')
+      // Repeated progress messages do not add another indistinguishable line.
+      if (entries.at(-1)?.kind === 'thought' && entries.at(-1)?.label === label) continue
+      entries.push({ id: `event-${event.seq}`, kind: 'thought', label, status: 'completed' })
+    }
+  }
+  return entries.map((entry) => entry.status === 'running' && !active ? { ...entry, status: 'interrupted' } : entry)
+}
+
+/** Leave an incomplete SSE frame buffered, including CRLF split across network chunks. */
+export function parseActivityFrames(input: string): { events: ActivityEvent[]; rest: string } {
+  let rest = input.replace(/\r\n/g, '\n')
+  const events: ActivityEvent[] = []
+  let boundary: number
+  while ((boundary = rest.indexOf('\n\n')) >= 0) {
+    const block = rest.slice(0, boundary)
+    rest = rest.slice(boundary + 2)
+    const data = block.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n')
+    if (!data) continue
+    const value = JSON.parse(data) as ActivityEvent
+    if (value && Number.isInteger(value.seq) && typeof value.type === 'string') events.push(value)
+  }
+  return { events, rest }
+}

@@ -1,10 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronLeft, ChevronRight, Image as ImageIcon, Loader2 } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Image as ImageIcon, Loader2, Scan } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { request, requestBinary } from '@/api/client'
 import { ConversationHeader, PreviewToggle, WorkspaceLayout } from '@/components/WorkspaceLayout'
 import { Dialog } from '@/components/ui/Dialog'
-import { AgentRunDetails } from '@/features/agents/AgentRunDetails'
 import { cancelAgentRun, useAgentRuns } from '@/features/agents/api'
 import { useOutline, useUnconfirmOutline } from '@/features/outline/api'
 import type { ProjectDetail } from '@/features/projects/types'
@@ -219,6 +218,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     }
     secondary = {
       label: '取消任务',
+      kind: 'cancel',
       disabled: cancel.isPending,
       pending: cancel.isPending,
       onSelect: () => cancel.mutate(),
@@ -329,7 +329,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
                   : statusText ?? (runError ? '生成失败，可查看原因后重试' : `已生成 ${completed} / ${pages.length} 页`)
               }
             />
-            {runs.data?.filter((item) => item.execution_mode === 'multi').slice(0, 1).map((item) => <div key={item.id} className="px-4 pb-3"><AgentRunDetails projectId={project.id} run={item} /></div>)}
             <ImageDeckConversation
               project={project}
               pages={pages}
@@ -348,7 +347,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
               onClearSelections={() => { setSelections([]); setSelectionError(undefined) }}
               onApplyEdit={(item) => action.mutate({ path: item.input.edit_targets?.length ? '/apply-edits' : `/pages/${item.input.slide_id}/apply-edit`, body: { revision: state?.revision, run_id: item.id } })}
               onFixPage={(id) => { setSelected(id); setSelecting(true); showPane('preview') }}
-              canSelectVersion={!busy && !state?.stale}
               canSaveNotes={
                 !!page && !busy && hasStarted && notes !== page.speaker_notes && !state?.stale
               }
@@ -359,13 +357,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
               onNotesChange={(value) =>
                 setNotesDrafts((drafts) => ({ ...drafts, [notesKey]: value }))
               }
-              onSelectVersion={(version) => {
-                if (page)
-                  action.mutate({
-                    path: `/pages/${page.id}/version`,
-                    body: { revision: state?.revision, version_id: version },
-                  })
-              }}
               onRegenerate={() => launch('edit')}
               onSaveNotes={() => {
                 if (!page) return
@@ -393,8 +384,9 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           <ImageIcon className="size-4 shrink-0 text-accent" />
           <h2 className="min-w-0 flex-1 truncate text-base font-semibold">页面预览</h2>
           {page?.url && <button type="button" disabled={busy} aria-pressed={selecting}
-            className="rounded-lg border border-line px-2.5 py-1.5 text-xs disabled:opacity-40"
-            onClick={toggleSelecting}>{selecting ? `完成框选${selections.length ? `（${selections.length}）` : ''}` : '批量框选'}</button>}
+            aria-label={selecting ? "完成框选" : "框选修改内容"} title={selecting ? "完成框选" : "框选修改内容"}
+            className="workspace-icon-button disabled:opacity-40"
+            onClick={toggleSelecting}><Scan className="size-4" /></button>}
           <ImageDeckHeaderActions
             primary={primary}
             secondary={secondary}
@@ -405,15 +397,32 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           />
           <PreviewToggle placement="preview" />
         </header>
-        <div className="flex min-h-12 shrink-0 items-center gap-3 border-b border-line bg-surface/60 px-5 py-2.5 text-xs">
-          <p className="min-w-0 flex-1 truncate text-sm text-ink-soft" title={page?.title}>
-            {page ? `${page.position}. ${page.title}` : project.title}
-          </p>
+        <div className="image-deck-context flex min-h-11 shrink-0 items-center gap-x-3 gap-y-1 border-b border-line bg-surface/60 px-5 py-2 text-xs">
+          {page ? <div className="flex min-w-0 flex-1 basis-full items-center gap-3">
+            <select
+              aria-label="编辑页面"
+              title={`${page.position}. ${page.title}`}
+              value={page.id}
+              onChange={(event) => setSelected(event.target.value)}
+              className="min-w-0 flex-1 truncate rounded-md border-0 bg-transparent py-1.5 pr-2 text-sm text-ink-soft focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {pages.map((item) => <option key={item.id} value={item.id}>{item.position}. {item.title}</option>)}
+            </select>
+            <label className="flex shrink-0 items-center gap-1.5 border-l border-line pl-3 text-xs text-ink-muted">
+              版本
+              <select aria-label="页面版本" value={currentVersion?.id ?? ''} disabled={busy || state?.stale || !page.versions.length}
+                onChange={(event) => action.mutate({ path: `/pages/${page.id}/version`, body: { revision: state?.revision, version_id: event.target.value } })}
+                className="max-w-16 rounded-md bg-transparent py-1.5 pr-1 text-xs disabled:opacity-40">
+                {!page.versions.length && <option value="">暂无</option>}
+                {page.versions.map((version, index) => <option key={version.id} value={version.id}>{index + 1}</option>)}
+              </select>
+            </label>
+          </div> : <p className="min-w-0 flex-1 truncate text-sm text-ink-soft">{project.title}</p>}
           {page?.id === state?.sample_id && (
             <span className="shrink-0 rounded-md bg-accent/8 px-2 py-1 text-accent">代表样张</span>
           )}
           {active && run?.status === 'waiting_user' && <span className="shrink-0 text-accent">任务已暂停，等待确认</span>}
-          {sourceReview?.acceptable && <span className="shrink-0 text-positive">来源校验已通过</span>}
+          {sourceReview?.acceptable && <span className="image-deck-source-status shrink-0 text-positive">来源校验已通过</span>}
           {awaitingReview && <span className="shrink-0 text-warning">待复核</span>}
           {active && run?.status !== 'waiting_user' && page?.stage && page.stage !== 'ready' && page.stage !== 'failed' && (
             <span className="shrink-0 text-ink-muted">
@@ -433,7 +442,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
             )}
           >
             {ready && <Check className="size-3.5" />}
-            已保存 {saved} / {pages.length || project.page_count} 页 · 已通过 {completed} 页
+            {ready ? `${completed} / ${pages.length} 页已就绪` : `已保存 ${saved} / ${pages.length || project.page_count} 页 · 已通过 ${completed} 页`}
           </span>
         </div>
         {(selecting || !!selections.length) && <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent/5 px-5 py-2 text-xs text-accent">
