@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Link, useParams } from 'react-router'
+import { ApiError } from '@/api/client'
 import { WorkspaceLayout } from '@/components/WorkspaceLayout'
 import { OutlineConversation } from '@/components/ProjectConversation'
 import { EditorWorkspace } from '@/features/deck/EditorWorkspace'
@@ -32,10 +33,15 @@ export default function ProjectDetailPage() {
   }
 
   if (project.isError || !project.data) {
+    const unavailable = project.error instanceof ApiError && [403, 404].includes(project.error.status)
     return (
       <div className="grid h-full place-items-center px-6">
         <div className="rounded-3xl border border-line bg-surface px-8 py-10 text-center shadow-card">
-          <p className="text-sm text-ink-soft">这个 PPT 不存在，或你没有访问权限。</p>
+          <p className="text-sm text-ink-soft">{unavailable
+            ? '这个 PPT 不存在，或你没有访问权限。'
+            : '暂时无法读取 PPT，请稍后重试。'}</p>
+          {!unavailable && <button type="button" onClick={() => void project.refetch()}
+            className="mt-4 block w-full text-sm text-accent">重新读取</button>}
           <Link
             to="/projects"
             className="mt-4 inline-block text-sm font-medium text-accent underline-offset-2 hover:underline"
