@@ -6,7 +6,7 @@ RUN npm ci --omit=dev --no-audit --no-fund
 FROM python:3.12-slim
 
 WORKDIR /app/backend
-RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 tesseract-ocr tesseract-ocr-chi-sim \
     && rm -rf /var/lib/apt/lists/*
 
 # 腾讯云 CVM 走腾讯云 PyPI 镜像更稳，也避免构建时拉 ghcr.io 的 uv 镜像。
