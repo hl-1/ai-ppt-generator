@@ -22,7 +22,7 @@
     "can_commit_project": false
   },
   "design": {
-    "version": "1.0.0",
+    "version": "1.3.0",
     "skills": [
       "slide-design",
       "flowchart-generation"
@@ -30,6 +30,7 @@
     "allowed_tools": [
       "draft_page_design",
       "plan_deck_design",
+      "plan_sample_slide",
       "plan_visual_slide",
       "generate_slide_image",
       "validate_slide",
@@ -41,13 +42,14 @@
     "can_commit_project": false
   },
   "reviewer": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "skills": [
       "deck-review"
     ],
     "allowed_tools": [
       "review_deck",
       "validate_slide",
+      "review_saved_slide",
       "review_visual_slide"
     ],
     "can_commit_project": false

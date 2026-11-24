@@ -21,6 +21,7 @@ from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.llm.skill import create_skill_chat_model
 from app.main import app
+from app.modules.agents.contracts import ReviewReport
 from app.modules.agents.models import AgentRun
 from app.modules.agents.skills import load_skill
 from app.modules.agents.tasks import execute_agent_run
@@ -97,6 +98,8 @@ def planner(monkeypatch):
             return SampleVisualStyle(visual_system=payload["planned_visual_system"])
         if schema is SlideVisualReview:
             return SlideVisualReview(acceptable=True)
+        if schema is ReviewReport:
+            return ReviewReport()
         calls.append(payload)
         return VisualSlidePlan(
             prompt=f"Readable 16:9 slide: {payload['page']['title']}, using the chosen style.",
@@ -189,6 +192,120 @@ async def execute(run, provider):
     )
 
 
+@pytest.mark.parametrize("location", ["visible_text", "prompt"])
+async def test_legacy_citations_require_new_pixels_before_export(client, planner, location):
+    headers = await _sign_up(client)
+    base = await project(client, headers, "baoyu-slide-deck")
+    images = Images()
+    run, _ = await launch(client, base, headers)
+    await execute(run, images)
+    project_id = uuid.UUID(base.split("/")[-1])
+    async with async_session_factory() as session:
+        row = await session.get(Project, project_id)
+        state = copy.deepcopy(row.image_deck)
+        page = state["pages"][0]
+        original = page["versions"][0]
+        if location == "visible_text":
+            original["visible_text"][-1] += " [S1:3]"
+        else:
+            original["prompt"] += "\nPlace [S1:3] in the bottom left footer."
+        # Only the immutable version is tainted; editing page metadata cannot fix its pixels.
+        old_version = copy.deepcopy(original)
+        page_id = page["id"]
+        row.image_deck = state
+        await session.commit()
+    state = await deck(client, base, headers)
+    assert state["repair_page_ids"] == [page_id]
+    assert state["pages"][0]["requires_regeneration"]
+    assert state["pages"][0]["status"] == "failed"
+    assert state["pages"][0]["versions"][0] == old_version
+    assert all(p["status"] == "ready" for p in state["pages"][1:])
+    for format in ("pptx", "pdf"):
+        response = await client.get(base + f"/image-deck/export?format={format}", headers=headers)
+        assert response.status_code == 409
+        assert "内部来源编号" in response.json()["detail"]
+    response = await client.post(
+        base + f"/image-deck/pages/{page_id}/version",
+        headers=headers,
+        json={"revision": state["revision"], "version_id": old_version["id"]},
+    )
+    assert response.status_code == 409
+    run, _ = await launch(client, base, headers)
+    async with async_session_factory() as session:
+        job = await session.get(AgentRun, uuid.UUID(run["id"]))
+        assert job.input["targets"] == [page_id]
+    await execute(run, images)
+    repaired = await deck(client, base, headers)
+    assert repaired["repair_page_ids"] == []
+    assert repaired["pages"][0]["selected_version"] != old_version["id"]
+    assert repaired["pages"][0]["versions"][0] == old_version
+    assert repaired["pages"][1:] == state["pages"][1:]
+    assert len(images.calls) == 6
+    assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 200
+
+
+async def test_legacy_citation_sample_cannot_be_approved_or_continued(client, planner, monkeypatch):
+    headers = await _sign_up(client)
+    base = await project(client, headers)
+    images = Images()
+    run, _ = await launch(client, base, headers, "sample")
+    await execute(run, images)
+    async with async_session_factory() as session:
+        row = await session.get(Project, uuid.UUID(base.split("/")[-1]))
+        state = copy.deepcopy(row.image_deck)
+        sample = next(p for p in state["pages"] if p["id"] == state["sample_id"])
+        sample["versions"][0]["visible_text"].append("[S1:3]")
+        version_id = sample["selected_version"]
+        state.update(sample_approved=True, approved_sample_version=version_id)
+        row.image_deck = state
+        await session.commit()
+    state = await deck(client, base, headers)
+    assert not state["sample_approved"]
+    assert state["sample_candidate_version_id"] is None
+    response = await client.post(
+        base + "/image-deck/approve-sample",
+        headers=headers,
+        json={"revision": state["revision"], "version_id": version_id},
+    )
+    assert response.status_code == 409
+    assert "内部来源编号" in response.json()["detail"]
+    monkeypatch.setattr(get_settings(), "multi_agent_enabled", True)
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "tainted-sample",
+            "revision": state["revision"],
+            "action": "all",
+            "sample_version_id": version_id,
+        },
+    )
+    assert response.status_code == 409
+    assert "内部来源编号" in response.json()["detail"]
+    monkeypatch.setattr(get_settings(), "multi_agent_enabled", False)
+    run, _ = await launch(client, base, headers, "sample")
+    await execute(run, images)
+    state = await deck(client, base, headers)
+    assert state["repair_page_ids"] == [] and len(images.calls) == 2
+
+
+async def test_visual_review_rejects_internal_refs_even_when_model_would_approve():
+    from app.modules.image_decks.planner import review_visual_slide
+
+    class Chat:
+        async def complete(self, *args, **kwargs):
+            raise AssertionError("A known contaminated image must fail before model review")
+
+    result = await review_visual_slide(
+        Chat(),
+        data=png(),
+        visible_text=["准确标题", "观点 [S1:3]"],
+        visual_system="米白背景",
+        references=[],
+    )
+    assert not result.acceptable and "内部来源编号" in result.issues[0]
+
+
 @pytest.mark.parametrize("method", ["baoyu-slide-deck", "codex-ppt"])
 async def test_skill_planners_drop_native_fields_and_replace_legacy_design_cache(
     client, planner, monkeypatch, method
@@ -278,7 +395,12 @@ def test_configuration_isolation_and_pinned_resources(monkeypatch):
     for method, count in [("baoyu-slide-deck", 17), ("codex-ppt", 12)]:
         assert len(styles(method)) == count
         skill = load_skill(method)
-        assert skill.tools == ["generate_slide_image"]
+        assert skill.tools == [
+            "generate_slide_image",
+            "repair_internal_citations",
+            "inspect_slide_text",
+            "edit_slide_regions",
+        ]
         for style in styles(method):
             resource = bundle(method, style["id"])
             assert resource["commit"] == "08fe78e917d385466cff34b820b1f5c1d07573ed"
@@ -551,24 +673,18 @@ async def test_recovered_run_skips_checkpointed_prompts_and_images(client, plann
     assert state["pages"][0]["selected_version"] == "checkpoint"
 
 
-async def test_pages_generate_and_preview_while_another_page_is_still_planning(
+async def test_source_gate_stops_images_until_all_copy_can_be_verified(
     client, planner, monkeypatch
 ):
     from app.infrastructure.llm.errors import InvalidModelOutputError
 
-    slow_page, review_started, finish_review = asyncio.Event(), asyncio.Event(), asyncio.Event()
     original = StructuredChatClient.complete
 
     async def complete(self, schema, **kwargs):
         payload = json.loads(kwargs["user"])
         if schema is VisualSlidePlan:
-            if payload["page"]["title"] == "验证第 2 页":
-                await slow_page.wait()
             if payload["page"]["title"] == "验证第 3 页":
                 raise InvalidModelOutputError("模拟单页规划失败")
-        if schema is SlideVisualReview and payload["visible_text"][0] == "验证第 1 页":
-            review_started.set()
-            await finish_review.wait()
         return await original(self, schema, **kwargs)
 
     monkeypatch.setattr(StructuredChatClient, "complete", complete)
@@ -576,25 +692,11 @@ async def test_pages_generate_and_preview_while_another_page_is_still_planning(
     base = await project(client, headers, "baoyu-slide-deck")
     run, _ = await launch(client, base, headers)
     images = Images()
-    task = asyncio.create_task(execute(run, images))
-    try:
-        await asyncio.wait_for(review_started.wait(), timeout=10)
-        state = await deck(client, base, headers)
-        first, second = state["pages"][:2]
-        assert first["url"] and first["stage"] == "reviewing"
-        assert first["status"] == "generating"
-        assert first["versions"][0]["review"]["acceptable"] is False
-        assert second["stage"] == "planning" and not slow_page.is_set()
-        assert images.calls and not task.done()
-        assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
-    finally:
-        slow_page.set()
-        finish_review.set()
-        await asyncio.wait_for(task, timeout=10)
+    await execute(run, images)
     state = await deck(client, base, headers)
-    assert state["phase"] == "partial" and len(images.calls) == 4
-    assert state["pages"][2]["status"] == "failed"
-    assert all(p["status"] == "ready" for i, p in enumerate(state["pages"]) if i != 2)
+    assert state["phase"] == "partial" and not images.calls
+    assert all(p["status"] == "failed" for p in state["pages"])
+    assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
 
 
 async def test_slow_review_does_not_hold_an_image_generation_slot(client, planner, monkeypatch):
@@ -727,6 +829,8 @@ async def test_visual_planning_contract_and_repair_before_image_calls(client, re
         elif '"acceptable"' in system:
             assert user[1]["type"] == "input_image"
             content = {"acceptable": True}
+        elif '"ReviewReport"' in system:
+            content = {"issues": []}
         elif len(requests) == 2 or not repairable:
             content = {"deck_title": "unexpected deck output", "pages": []}
         else:
@@ -769,7 +873,7 @@ async def test_visual_planning_contract_and_repair_before_image_calls(client, re
     assert any("prompt: missing" in request["input"][0]["content"] for request in requests)
     assert not state.get("active_run_id")
     if repairable:
-        assert len(requests) == 12 and len(images.calls) == 5
+        assert len(requests) == 13 and len(images.calls) == 5
         assert state["phase"] == "ready"
         assert all(p["status"] == "ready" and p["prompt"] for p in state["pages"])
     else:

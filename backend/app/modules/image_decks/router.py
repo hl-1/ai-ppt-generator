@@ -15,6 +15,11 @@ from app.infrastructure.storage.media import load_image, media_key_from_url
 from app.modules.agents.schemas import RunCreate
 from app.modules.agents.service import create_run, dispatch, public_run
 from app.modules.decks.router._shared import QueueDep, SessionDep
+from app.modules.image_decks.citations import (
+    image_has_internal_refs,
+    page_has_internal_refs,
+    without_internal_refs,
+)
 from app.modules.image_decks.provider import api_key, validate_image
 from app.modules.image_decks.resources import INPUT_MODES, METHODS, styles
 from app.modules.image_decks.schemas import (
@@ -50,9 +55,63 @@ def ensure_image_project(project):
 
 
 @router.get("/projects/{project_id}/image-deck")
-async def get_image_deck(project: OwnedProject):
+async def get_image_deck(project: OwnedProject, session: SessionDep):
     ensure_image_project(project)
-    return public_deck(project)
+    state = public_deck(project)
+    # Legacy review runs stopped at the sample gate and copied its error to untouched pages.
+    workflow = state.get("workflow_review", {})
+    if workflow.get("status") == "failed" and workflow.get("run_id"):
+        from app.modules.agents.models import AgentRun
+
+        try:
+            previous_id = uuid.UUID(workflow["run_id"])
+        except ValueError:
+            previous_id = None
+        previous = await session.get(AgentRun, previous_id) if previous_id else None
+        if (
+            previous
+            and previous.project_id == project.id
+            and previous.input.get("image_action") == "review"
+            and previous.state.get("review_pipeline_version") != 2
+        ):
+            for page in state["pages"]:
+                if (
+                    page["id"] in previous.input.get("targets", [])
+                    and page.get("url")
+                    and page.get("completed_run_id") != str(previous.id)
+                    and page.get("error") == previous.error
+                ):
+                    page.update(status="awaiting_review", stage="awaiting_review", error=None)
+    state["resume_page_count"] = 0
+    state["review_page_count"] = 0
+    if state["fast_sample_available"] and not state["stale"] and not state.get("active_run_id"):
+        from app.modules.image_decks.recovery import saved_candidates
+
+        review_pending = state.get("workflow_review", {}).get("status") not in {None, "completed"}
+        targets = [p["id"] for p in state["pages"] if p["status"] != "ready"]
+        if not targets and review_pending:
+            targets = [p["id"] for p in state["pages"]]
+        if project.generation_method == "codex-ppt":
+            targets = [sid for sid in targets if sid != state.get("sample_id")]
+        saved = await saved_candidates(
+            session,
+            project,
+            state,
+            targets,
+            state.get("approved_sample_version") or state.get("sample_candidate_version_id"),
+        )
+        state["resume_page_count"] = len(saved)
+        review_targets = [p["id"] for p in state["pages"] if p.get("url")]
+        reviewable = await saved_candidates(
+            session,
+            project,
+            state,
+            review_targets,
+            state.get("approved_sample_version") or state.get("sample_candidate_version_id"),
+            review_only=True,
+        )
+        state["review_page_count"] = len(reviewable)
+    return state
 
 
 @router.post("/projects/{project_id}/image-deck/generate", status_code=202)
@@ -67,6 +126,8 @@ async def generate(
             skill=project.generation_method,
             request_key=body.request_key,
             image_action=body.action,
+            sample_planning=body.sample_planning,
+            sample_version_id=body.sample_version_id,
             slide_id=body.slide_id,
             revision=body.revision,
             instruction=body.instruction,
@@ -94,7 +155,11 @@ async def approve_sample(body: ApproveRequest, project: OwnedProject, session: S
     if project.generation_method != "codex-ppt":
         raise HTTPException(409, "当前生成方式无需确认样张")
     state = await editable_state(project, session, body.revision)
+    if state.get("workflow_review") and state["workflow_review"].get("status") != "completed":
+        raise HTTPException(409, "样张的独立审核尚未完成或未通过，请先处理审核结果")
     sample = next((p for p in state["pages"] if p["id"] == state.get("sample_id")), None)
+    if sample and page_has_internal_refs(sample):
+        raise HTTPException(409, "样张含内部来源编号，请重新生成样张")
     if (
         not sample
         or sample["status"] != "ready"
@@ -118,6 +183,8 @@ async def select_version(
     )
     if not page or not version:
         raise HTTPException(404, "页面版本不存在")
+    if image_has_internal_refs(version):
+        raise HTTPException(409, "该版本含内部来源编号，请重新生成本页")
     if version.get("review", {}).get("acceptable") is False:
         raise HTTPException(409, "该版本未通过图片检查，请调整要求后重新生成")
     page.update(
@@ -150,7 +217,7 @@ async def update_notes(
     page = next((p for p in state["pages"] if p["id"] == str(page_id)), None)
     if not page:
         raise HTTPException(404, "页面不存在")
-    page["speaker_notes"] = body.speaker_notes
+    page["speaker_notes"] = without_internal_refs(body.speaker_notes)
     project.image_deck = state
     await session.commit()
     return public_deck(project)
@@ -161,6 +228,9 @@ def export_images(project, format):
     state = project.image_deck or {}
     if state.get("active_run_id") or state.get("signature") != signature(project):
         raise HTTPException(409, "页面正在生成或输入已变化")
+    affected = [str(p["position"]) for p in state.get("pages", []) if page_has_internal_refs(p)]
+    if affected:
+        raise HTTPException(409, f"第 {'、'.join(affected)} 页含内部来源编号，请重新生成后导出")
     if state.get("workflow_review", {}).get("status") not in {None, "completed"}:
         raise HTTPException(409, "协作审核未完成，请先处理任务中的问题")
     pages = state.get("pages", [])
@@ -197,7 +267,9 @@ def export_images(project, format):
                 BytesIO(data), 0, 0, width=ppt.slide_width, height=ppt.slide_height
             )
             if page.get("speaker_notes"):
-                slide.notes_slide.notes_text_frame.text = page["speaker_notes"]
+                slide.notes_slide.notes_text_frame.text = without_internal_refs(
+                    page["speaker_notes"]
+                )
         ppt.save(buffer)
         reopened = Presentation(BytesIO(buffer.getvalue()))
         if len(reopened.slides) != len(pages) or any(len(s.shapes) != 1 for s in reopened.slides):

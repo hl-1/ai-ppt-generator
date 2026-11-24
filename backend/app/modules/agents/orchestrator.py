@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
 from app.modules.agents import outbox
+from app.modules.agents.budgets import root_limits
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.models import (
     AgentArtifact,
@@ -27,6 +28,21 @@ from app.modules.projects.models import Project
 VERSION = "multi-v1"
 ACTIVE = {"queued", "running", "pending", "waiting_dependencies", "waiting_user"}
 IMAGE_METHODS = {"baoyu-slide-deck", "codex-ppt"}
+
+
+def role_progress(children):
+    return {
+        role: {
+            "total": sum(c.agent_role == role for c in children),
+            "completed": sum(c.agent_role == role and c.status == "completed" for c in children),
+            "failed": sum(
+                c.agent_role == role and c.status in {"failed", "budget_exhausted", "superseded"}
+                for c in children
+            ),
+            "blocked": sum(c.agent_role == role and c.status == "blocked" for c in children),
+        }
+        for role in ["coordinator", "researcher", "content", "design", "reviewer"]
+    }
 
 
 def enabled(body=None):
@@ -82,6 +98,7 @@ def configure(run, project):
             r: load_agent(r).model_dump(mode="json")
             for r in ["coordinator", "content", "design", "reviewer", "researcher"]
         },
+        **({"image_pipeline_version": 4} if run.skill_name in IMAGE_METHODS else {}),
     }
     pages = max(1, run.input.get("page_count", project.page_count))
     timeout = (
@@ -93,13 +110,15 @@ def configure(run, project):
     run.input_hash = fingerprint(run.input)
     run.state = {
         **run.state,
-        "limits": {
-            "model_calls": min(1000, 20 + pages * 18),
-            "tool_calls": 100 + pages * 20,
-            "tokens": min(6_000_000, 128_000 * pages),
-            "images": pages * 6,
+        "limits": root_limits(pages),
+        "budget_policy_version": 2,
+        "usage": {
+            "model_calls": 0,
+            "tool_calls": 0,
+            "tokens": 0,
+            "images": 0,
+            "reserved_tokens": 0,
         },
-        "usage": {"model_calls": 0, "tool_calls": 0, "tokens": 0, "images": 0},
         "repair_round": 0,
     }
 
@@ -187,12 +206,17 @@ async def initialize(run):
             sample = next((p for p in state["pages"] if p["id"] == state.get("sample_id")), None)
             from app.infrastructure.storage.media import media_key_from_url
 
+            continuation = run.input.get("continuation_sample")
             run.input = {
                 **run.input,
-                "sample_key": media_key_from_url(sample.get("url", ""))
+                "sample_key": media_key_from_url(continuation["version"]["url"])
+                if continuation
+                else media_key_from_url(sample.get("url", ""))
                 if sample and state.get("sample_approved")
                 else None,
-                "sample_version": sample.get("selected_version")
+                "sample_version": continuation["version"]["id"]
+                if continuation
+                else sample.get("selected_version")
                 if sample and state.get("sample_approved")
                 else None,
             }
@@ -208,16 +232,51 @@ async def initialize(run):
             return
         root.input = {**run.input, "payloads": payloads, "revisions": revisions, "targets": targets}
         root.input_hash = fingerprint(root.input)
+        if root.input.get("image_action") == "review":
+            from app.modules.image_decks.review_jobs import initialize_reviews
+
+            await initialize_reviews(session, root)
+            await session.commit()
+            return
         plan = await node(session, root, "plan", "coordinator", "plan", {})
+        admission = plan
+        if root.input.get("continuation_sample"):
+            admission = await node(
+                session,
+                root,
+                "sample-review",
+                "reviewer",
+                "sample_review",
+                {"page_id": root.input["continuation_sample"]["page_id"]},
+                [plan.id],
+            )
+        combined = root.input.get("sample_planning") == "combined"
+        bundle = None
+        if combined:
+            bundle = await node(
+                session,
+                root,
+                "sample-bundle",
+                "design",
+                "sample_bundle",
+                {"page_id": targets[0]},
+                [admission.id],
+            )
         evidence = None
-        if root.input.get("sources"):
+        if root.input.get("sources") and not combined:
             evidence = await node(
-                session, root, "evidence", "researcher", "evidence", {}, [plan.id]
+                session, root, "evidence", "researcher", "evidence", {}, [admission.id]
             )
         global_design = None
         if root.skill_name in IMAGE_METHODS:
             global_design = await node(
-                session, root, "visual-system", "design", "visual_system", {}, [plan.id]
+                session,
+                root,
+                "visual-system",
+                "design",
+                "visual_system",
+                {},
+                [bundle.id] if bundle else [admission.id],
             )
         graph = {
             "graph_initialized": True,
@@ -229,7 +288,13 @@ async def initialize(run):
             "visual_plan": {},
         }
         for sid in targets:
-            data = {"page_id": sid, "feedback": None, "round": 0, "local_round": 0}
+            data = {
+                "page_id": sid,
+                "feedback": None,
+                "round": 0,
+                "local_round": 0,
+                "reuse_saved": sid in root.input.get("saved_candidates", {}),
+            }
             content = await node(
                 session,
                 root,
@@ -237,9 +302,36 @@ async def initialize(run):
                 "content",
                 "content",
                 data,
-                [plan.id, *([evidence.id] if evidence else [])],
+                [bundle.id]
+                if bundle
+                else [
+                    plan.id,
+                    *([admission.id] if admission.id != plan.id else []),
+                    *([evidence.id] if evidence else []),
+                ],
             )
             graph["content"][sid] = str(content.id)
+        preflight = None
+        if global_design and root.input.get("image_pipeline_version", 1) >= 4:
+            preflight = await node(
+                session,
+                root,
+                "content-review:0",
+                "reviewer",
+                "content_review",
+                {},
+                [uuid.UUID(v) for v in graph["content"].values()],
+            )
+            graph["preflight_task"] = str(preflight.id)
+        for sid in targets:
+            data = {
+                "page_id": sid,
+                "feedback": None,
+                "round": 0,
+                "local_round": 0,
+                "reuse_saved": sid in root.input.get("saved_candidates", {}),
+            }
+            content_id = uuid.UUID(graph["content"][sid])
             if global_design:
                 design = await node(
                     session,
@@ -248,7 +340,12 @@ async def initialize(run):
                     "design",
                     "visual_plan",
                     data,
-                    [content.id, global_design.id],
+                    [
+                        content_id,
+                        global_design.id,
+                        *([bundle.id] if bundle else []),
+                        *([preflight.id] if preflight else []),
+                    ],
                 )
                 image = await node(
                     session, root, f"image:{sid}:0:0", "design", "image", data, [design.id]
@@ -269,7 +366,7 @@ async def initialize(run):
                 )
             else:
                 design = await node(
-                    session, root, f"design:{sid}:0", "design", "design", data, [content.id]
+                    session, root, f"design:{sid}:0", "design", "design", data, [content_id]
                 )
                 design = await node(
                     session, root, f"assets:{sid}:0", "design", "assets", data, [design.id]
@@ -279,12 +376,7 @@ async def initialize(run):
         root.state = {
             **root.state,
             **graph,
-            "limits": {
-                "model_calls": min(1000, 20 + actual_pages * 18),
-                "tool_calls": 100 + actual_pages * 20,
-                "tokens": min(6_000_000, 128_000 * actual_pages),
-                "images": actual_pages * 6,
-            },
+            "limits": root_limits(actual_pages),
         }
         root.status, root.stage = "waiting_dependencies", "content"
         root.lease_owner, root.lease_until = None, None
@@ -435,6 +527,7 @@ async def advance(root_id):
             root.status = "waiting_user"
             state.setdefault("paused_at", now.isoformat())
             state["progress"] = "有外部请求结果待确认，请查看任务详情"
+            state["role_progress"] = role_progress(children)
             root.state = state
             await session.commit()
             return
@@ -453,6 +546,46 @@ async def advance(root_id):
         root.status = "waiting_dependencies"
         running = next((c for c in children if c.status in {"queued", "running"}), None)
         root.stage = running.stage if running else "review"
+        if root.input.get("image_action") == "review" and state.get("review_pipeline_version") == 2:
+            from app.modules.image_decks.review_jobs import advance_reviews
+
+            root.state = state
+            await advance_reviews(session, project, root, children)
+            await session.commit()
+            return
+        if state.get("preflight_task"):
+            preflight = by_id[state["preflight_task"]]
+            if preflight.status == "completed":
+                errors = [i for i in preflight.result["issues"] if i["severity"] == "error"]
+                if errors and root.input.get("image_action") == "review":
+                    await cancel_tree(session, root)
+                    root.cancel_requested = False
+                    await finish_root(
+                        session,
+                        project,
+                        root,
+                        "failed",
+                        "复核发现来源或文案问题，图片已保留；请查看审核意见并补充材料或修改文案",
+                    )
+                    root.state = {**root.state, **state, "progress": root.error}
+                    await session.commit()
+                    return
+                if errors and state.get("preflight_round", 0) < 2:
+                    await repair_preflight(session, root, state, children, errors)
+                    by_id = {str(c.id): c for c in children}
+                elif errors:
+                    await cancel_tree(session, root)
+                    root.cancel_requested = False
+                    await finish_root(
+                        session,
+                        project,
+                        root,
+                        "failed",
+                        "生图前来源校验未通过，未发送生图请求；请补充材料或修改文案",
+                    )
+                    root.state = {**root.state, **state, "progress": root.error}
+                    await session.commit()
+                    return
         # Persisted visual repair: exactly one local regeneration for each page generation round.
         for sid, rid in list(state.get("reviews", {}).items()):
             review = by_id[rid]
@@ -460,8 +593,14 @@ async def advance(root_id):
                 review.status == "completed"
                 and not review.result["acceptable"]
                 and review.input.get("local_round", 0) == 0
+                and root.input.get("image_action") != "review"
             ):
-                data = {**review.input, "local_round": 1, "feedback": review.result}
+                data = {
+                    **review.input,
+                    "local_round": 1,
+                    "feedback": review.result,
+                    "reuse_saved": False,
+                }
                 rnd = data["round"]
                 image = await node(
                     session,
@@ -504,7 +643,23 @@ async def advance(root_id):
             report = by_id[state["review_task"]]
             if report.status == "completed":
                 errors = [i for i in report.result["issues"] if i["severity"] == "error"]
-                if errors and state["repair_round"] < 2:
+                if errors and root.input.get("image_action") == "review":
+                    await finish_root(
+                        session,
+                        project,
+                        root,
+                        "failed",
+                        "复核发现画面问题，图片已保留；请查看审核意见并单独修复",
+                    )
+                elif errors and root.input.get("image_pipeline_version", 1) >= 4:
+                    await finish_root(
+                        session,
+                        project,
+                        root,
+                        "failed",
+                        "图片修正后仍未通过画面检查，已保存候选；来源校验已通过",
+                    )
+                elif errors and state["repair_round"] < 2:
                     await repair(session, root, state, children, errors)
                 elif errors:
                     await finish_root(
@@ -517,7 +672,7 @@ async def advance(root_id):
                 else:
                     await commit_results(session, project, root, state, by_id, report)
         by_id = {str(c.id): c for c in children}
-        # Resolve immutable dependency bindings, then admit at most two active leaves per root.
+        # Per-root admission follows configured provider capacity; global paid-call gates remain.
         await session.flush()
         deps = (
             await session.scalars(
@@ -527,17 +682,70 @@ async def advance(root_id):
             )
         ).all()
         await block_dependents(session, root, children, deps)
-        available = max(0, 2 - sum(c.status in {"queued", "running"} for c in children))
-        for child in children:
-            if root.status in TERMINAL or child.status != "pending" or not available:
-                continue
-            if (
-                child.state.get("not_before")
-                and datetime.fromisoformat(child.state["not_before"]) > now
-            ):
-                continue
+        cfg = get_settings()
+        limits = (
+            {
+                "text": max(1, min(cfg.slide_concurrency, cfg.skill_llm_concurrency)),
+                "image": max(1, cfg.skill_image_concurrency),
+            }
+            if root.skill_name in IMAGE_METHODS
+            else {"text": max(1, cfg.slide_concurrency)}
+        )
+
+        def group(child):
+            return "image" if "image" in limits and child.stage == "image" else "text"
+
+        active = [c for c in children if c.status in {"queued", "running"}]
+        ready = [
+            c
+            for c in children
+            if c.status == "pending"
+            and (
+                not c.state.get("not_before")
+                or datetime.fromisoformat(c.state["not_before"]) <= now
+            )
+            and all(
+                by_id[str(d.upstream_id)].status == "completed"
+                for d in deps
+                if d.downstream_id == c.id
+            )
+        ]
+        # Balance text stages so later content pages cannot starve behind a long design/review.
+        # Images have their own slots and never displace text work. Global call gates still apply.
+        priority = {
+            "plan": 0,
+            "sample_review": 0,
+            "evidence": 0,
+            "visual_system": 0,
+            "visual_plan": 1,
+            "review_image": 2,
+            "content": 3,
+        }
+        while ready and root.status not in TERMINAL:
+            eligible = [
+                c for c in ready if sum(group(a) == group(c) for a in active) < limits[group(c)]
+            ]
+            if not eligible:
+                break
+            child = min(
+                eligible,
+                key=lambda c: (
+                    sum(a.stage == c.stage for a in active),
+                    priority.get(c.stage, 4),
+                    c.input.get("page_position") or 0,
+                    c.created_at,
+                    str(c.id),
+                ),
+            )
             parents = [d for d in deps if d.downstream_id == child.id]
-            if any(by_id[str(d.upstream_id)].status != "completed" for d in parents):
+            if any(
+                by_id[str(d.upstream_id)].stage == "content_review"
+                and any(
+                    i["severity"] == "error" for i in by_id[str(d.upstream_id)].result["issues"]
+                )
+                for d in parents
+            ):
+                ready.remove(child)
                 continue
             for dep in parents:
                 artifact = await session.scalar(
@@ -548,7 +756,8 @@ async def advance(root_id):
                 dep.artifact_id = artifact.id
             child.status = "queued"
             await outbox.enqueue(session, child)
-            available -= 1
+            active.append(child)
+            ready.remove(child)
         unfinished = [c for c in children if c.status in {"running", "queued", "pending"}]
         runnable = [c for c in unfinished if c.status in {"running", "queued"}]
         deferred = any(
@@ -561,24 +770,15 @@ async def advance(root_id):
             for c in children
         )
         if failed and not runnable and not deferred and root.status not in TERMINAL:
+            exhausted = next((c for c in failed if c.status == "budget_exhausted"), None)
             await finish_root(
-                session, project, root, "failed", failed[0].error or "子任务失败，已有候选已保留"
+                session,
+                project,
+                root,
+                "budget_exhausted" if exhausted else "failed",
+                (exhausted or failed[0]).error or "子任务失败，已有候选已保留",
             )
-        state["role_progress"] = {
-            role: {
-                "total": sum(c.agent_role == role for c in children),
-                "completed": sum(
-                    c.agent_role == role and c.status == "completed" for c in children
-                ),
-                "failed": sum(
-                    c.agent_role == role
-                    and c.status in {"failed", "budget_exhausted", "superseded"}
-                    for c in children
-                ),
-                "blocked": sum(c.agent_role == role and c.status == "blocked" for c in children),
-            }
-            for role in ["coordinator", "researcher", "content", "design", "reviewer"]
-        }
+        state["role_progress"] = role_progress(children)
         state["progress"] = (
             root.state.get("progress", "")
             if root.status in TERMINAL
@@ -586,6 +786,95 @@ async def advance(root_id):
         )
         root.state = state
         await session.commit()
+
+
+async def repair_preflight(session, root, state, children, issues):
+    """Repair only source-bound copy before any page is allowed to reach the image provider."""
+    rnd = state.get("preflight_round", 0) + 1
+    state["preflight_round"] = rnd
+    grouped = {}
+    for issue in issues:
+        if issue["page_id"] not in state["targets"]:
+            raise ValueError("来源审核引用未授权页面")
+        grouped.setdefault(issue["page_id"], []).append(issue)
+    for sid, feedback in grouped.items():
+        data = {"page_id": sid, "feedback": feedback, "round": rnd, "local_round": 0}
+        deps = [uuid.UUID(state["content"][sid])]
+        if any(i["owner"] == "researcher" for i in feedback):
+            evidence = await node(
+                session,
+                root,
+                f"preflight-evidence:{sid}:{rnd}",
+                "researcher",
+                "evidence",
+                data,
+                deps,
+            )
+            children.append(evidence)
+            deps.append(evidence.id)
+        content = await node(
+            session, root, f"preflight-content:{sid}:{rnd}", "content", "content", data, deps
+        )
+        state["content"][sid] = str(content.id)
+        children.append(content)
+    preflight = await node(
+        session,
+        root,
+        f"content-review:{rnd}",
+        "reviewer",
+        "content_review",
+        {},
+        [uuid.UUID(v) for v in state["content"].values()],
+    )
+    state["preflight_task"] = str(preflight.id)
+    children.append(preflight)
+    global_row = next(c for c in children if c.stage == "visual_system")
+    by_id = {str(c.id): c for c in children}
+    for sid in state["targets"]:
+        # All these branches still wait on the failed preflight and have made no requests.
+        for mapping in ("visual_plan", "image", "reviews"):
+            old = by_id[state[mapping][sid]]
+            if old.status != "pending":
+                raise ValueError("生图前审核的下游任务已提前启动")
+            old.status, old.finish_reason = "cancelled", "content_revised"
+        data = {
+            "page_id": sid,
+            "feedback": None,
+            "round": rnd,
+            "local_round": 0,
+            "reuse_saved": sid not in grouped
+            and by_id[state["image"][sid]].input.get("reuse_saved", False),
+        }
+        design = await node(
+            session,
+            root,
+            f"preflight-design:{sid}:{rnd}",
+            "design",
+            "visual_plan",
+            data,
+            [uuid.UUID(state["content"][sid]), global_row.id, preflight.id],
+        )
+        image = await node(
+            session, root, f"image:{sid}:{rnd}:0", "design", "image", data, [design.id]
+        )
+        review = await node(
+            session,
+            root,
+            f"visual-review:{sid}:{rnd}:0",
+            "reviewer",
+            "review_image",
+            data,
+            [image.id, global_row.id],
+        )
+        state["visual_plan"][sid] = state["design"][sid] = str(design.id)
+        state["image"][sid], state["reviews"][sid] = str(image.id), str(review.id)
+        children.extend([design, image, review])
+    await add_event(
+        session,
+        root,
+        "content_repair_planned",
+        {"message": f"来源校验未通过，先修正文案（第 {rnd} 轮），尚未发送生图请求"},
+    )
 
 
 async def repair(session, root, state, children, issues):
@@ -737,7 +1026,9 @@ async def commit_results(session, project, root, state, by_id, report):
             raise ValueError("审核对象与待发布图片清单不一致")
         root.result = {
             "image_deck": True,
-            "generated": len(state["targets"]),
+            "reviewed" if root.input.get("image_action") == "review" else "generated": len(
+                state["targets"]
+            ),
             "review": report.result,
         }
     await finish_root(session, project, root, "completed")

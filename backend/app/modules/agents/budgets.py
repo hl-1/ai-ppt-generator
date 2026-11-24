@@ -17,6 +17,34 @@ class CapacityDeferred(Exception):
     pass
 
 
+def root_limits(page_count):
+    cfg = get_settings()
+    pages = max(1, page_count)
+    return {
+        "model_calls": min(1000, 20 + pages * 18),
+        "tool_calls": 100 + pages * 20,
+        "tokens": min(
+            cfg.agent_budget_max_tokens,
+            cfg.agent_budget_base_tokens + cfg.agent_budget_tokens_per_page * pages,
+        ),
+        "images": pages * 6,
+    }
+
+
+def check_limits(usage, limits, kind, tokens):
+    key = {"model": "model_calls", "tool": "tool_calls", "image": "images"}[kind]
+    label = {"model_calls": "模型调用次数", "tool_calls": "工具调用次数", "images": "图片次数"}[key]
+    if usage.get(key, 0) + 1 > limits[key]:
+        raise BudgetExhausted(
+            f"{label}额度不足：已记录 {usage.get(key, 0):,}，上限 {limits[key]:,}"
+        )
+    if usage.get("tokens", 0) + tokens > limits["tokens"]:
+        raise BudgetExhausted(
+            f"Token 额度不足：已记录 {usage.get('tokens', 0):,}（含未结算预留），"
+            f"本次需预留 {tokens:,}，上限 {limits['tokens']:,}；已有候选已保留"
+        )
+
+
 async def reserve(run, kind, tokens=0):
     async with async_session_factory() as session:
         root = await session.get(AgentRun, run.root_run_id, with_for_update=True)
@@ -57,13 +85,10 @@ async def reserve(run, kind, tokens=0):
             )
             if active >= max(1, capacity):
                 raise CapacityDeferred()
-        if (
-            usage.get(key, 0) + 1 > limits[key]
-            or usage.get("tokens", 0) + tokens > limits["tokens"]
-        ):
-            raise BudgetExhausted("整稿共享预算已用尽")
+        check_limits(usage, limits, kind, tokens)
         usage[key] = usage.get(key, 0) + 1
         usage["tokens"] = usage.get("tokens", 0) + tokens
+        usage["reserved_tokens"] = usage.get("reserved_tokens", 0) + tokens
         root.state = state
         call = AgentCall(
             id=uuid.uuid4(),
@@ -89,6 +114,9 @@ async def settle(run, call_id, actual=None, data=None, status="completed"):
         if actual is not None:
             state = copy.deepcopy(root.state)
             state["usage"]["tokens"] += actual - call.reserved_tokens
+            state["usage"]["reserved_tokens"] = max(
+                0, state["usage"].get("reserved_tokens", 0) - call.reserved_tokens
+            )
             root.state = state
             call.actual_tokens = actual
         call.status = status

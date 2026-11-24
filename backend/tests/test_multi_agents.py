@@ -1,6 +1,7 @@
 """Durable role workflows on an isolated PostgreSQL DB; all providers are scripted."""
 
 import asyncio
+import copy
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -38,7 +39,17 @@ from tests.test_slide_ai_edit_api import _project_with_slide, _sign_up
 
 class Model:
     def __init__(
-        self, *, repair=False, image_bad_once=False, repair_owner="content", plan_bad_outputs=0
+        self,
+        *,
+        repair=False,
+        image_bad_once=False,
+        repair_owner="content",
+        plan_bad_outputs=0,
+        sample_gap_blocking=False,
+        content_gap=False,
+        content_warning=False,
+        persistent_gap=False,
+        internal_refs=False,
     ):
         self.calls = []
         self.repair = repair
@@ -48,6 +59,11 @@ class Model:
         self.visual_reviews = 0
         self.plan_bad_outputs = plan_bad_outputs
         self.plan_calls = 0
+        self.sample_gap_blocking = sample_gap_blocking
+        self.content_gap = content_gap
+        self.content_warning = content_warning
+        self.persistent_gap = persistent_gap
+        self.internal_refs = internal_refs
 
     def model_copy(self, **kwargs):
         return self
@@ -106,7 +122,7 @@ class Model:
                         {
                             "issue_id": "clarity",
                             "severity": "error",
-                    "owner": self.repair_owner,
+                            "owner": self.repair_owner,
                             "page_id": page_id,
                             "message": "说明验收范围",
                             "evidence": "缺少范围说明",
@@ -118,11 +134,53 @@ class Model:
                 }
             elif name == "DeckDesignPlan":
                 value = design_plan(payload["pages"]).model_dump()
-            elif name == "ImageContentDraft":
+            elif name == "DeckVisualSystem":
+                value = design_plan(payload["deck_outline"]).model_dump(exclude={"slides"})
+            elif name == "SlideDirectionBatch":
+                value = {"slides": design_plan(payload["pages"]).model_dump()["slides"]}
+            elif name == "SampleVisualStyle":
+                value = {"visual_system": payload["planned_visual_system"]}
+            elif name == "SampleGapAssessment":
                 value = {
+                    "blocking_gaps": payload["previous_gaps"] if self.sample_gap_blocking else [],
+                    "warnings": [] if self.sample_gap_blocking else payload["previous_gaps"],
+                }
+            elif name == "VisualPromptPlan":
+                value = {
+                    "prompt": "Create a readable slide with ample margins and Chinese typography."
+                }
+            elif name == "VisualPagePlan":
+                value = {
+                    "direction": design_plan([payload["page"]]).model_dump()["slides"][0],
+                    "prompt": "Create a readable slide with ample margins and Chinese typography.",
+                }
+            elif name == "SampleSlidePlan":
+                design = design_plan([payload["page"]]).model_dump()
+                value = {
+                    **{k: design[k] for k in ("core_message", "visual_system", "speaking_style")},
+                    "direction": design["slides"][0],
                     "visible_text": [payload["page"]["title"], "提高效率"],
                     "speaker_notes": "解释依据和后续安排",
+                    "prompt": "Create a readable slide with ample margins and Chinese typography.",
                     "gaps": [],
+                    "conflicts": [],
+                }
+            elif name == "ImageContentDraft":
+                value = {
+                    "visible_text": [
+                        payload["page"]["title"],
+                        "提高效率 [S1:3]" if self.internal_refs else "提高效率",
+                    ],
+                    "speaker_notes": "解释依据和后续安排 [S1:3]"
+                    if self.internal_refs
+                    else "解释依据和后续安排",
+                    "gaps": ["当前文案声称的指标缺少证据"]
+                    if self.content_gap
+                    and (self.persistent_gap or not payload["feedback"]["issues"])
+                    else [],
+                    "warnings": ["未提供官网更新时间；本页只引用已有材料"]
+                    if self.content_warning
+                    else [],
                 }
             elif name == "VisualSlidePlan":
                 value = {
@@ -367,6 +425,161 @@ async def test_image_roles_pipeline_and_one_local_repair(client, monkeypatch):
     assert len(images.calls) == len(deck["pages"]) + 1
     assert sum(len(p["versions"]) for p in deck["pages"]) == len(images.calls)
     assert done.state["usage"]["images"] == len(images.calls)
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+async def test_evidence_warnings_do_not_redraw_and_real_gaps_repair_content(client, blocking):
+    headers = await _sign_up(client)
+    base = await image_project(client, headers)
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "evidence-routing", "action": "sample", "revision": 0},
+    )
+    assert response.status_code == 202, response.text
+    model, images = Model(content_gap=blocking, content_warning=True), Images()
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": model, "skill_image_provider": images}
+    )
+    assert done.status == "completed", done.error
+    assert done.state.get("preflight_round", 0) == int(blocking)
+    assert len(images.calls) == 1
+    async with async_session_factory() as session:
+        rows = (
+            await session.scalars(select(AgentRun).where(AgentRun.root_run_id == done.id))
+        ).all()
+        assert not any(r.input.get("local_round") == 1 for r in rows)
+        if blocking:
+            assert any(r.stage == "content" and r.input.get("round") == 1 for r in rows)
+    assert any(i["severity"] == "warning" for i in done.result["review"]["issues"])
+
+
+async def test_unresolved_source_errors_never_send_an_image_request(client):
+    headers = await _sign_up(client)
+    base = await image_project(client, headers)
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "unresolved-facts", "action": "sample", "revision": 0},
+    )
+    images = Images()
+    done = await drain(
+        response.json()["id"],
+        {
+            "skill_chat_model": Model(content_gap=True, persistent_gap=True),
+            "skill_image_provider": images,
+        },
+    )
+    assert done.status == "failed" and "来源校验未通过" in done.error
+    assert not images.calls
+    assert done.state["usage"]["images"] == 0
+
+
+async def test_source_review_precedes_images_and_internal_refs_stay_off_canvas(client):
+    import re
+
+    headers = await _sign_up(client)
+    base = await image_project(client, headers)
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "source-gate-before-image", "action": "sample", "revision": 0},
+    )
+    root_id = uuid.UUID(response.json()["id"])
+
+    class CheckedImages(Images):
+        async def generate(self, prompt, references=None):
+            async with async_session_factory() as session:
+                root = await session.get(AgentRun, root_id)
+                preflight = await session.get(AgentRun, uuid.UUID(root.state["preflight_task"]))
+            assert preflight.status == "completed"
+            assert not any(i["severity"] == "error" for i in preflight.result["issues"])
+            assert not re.search(r"S\d+:\d+|R:[0-9a-f]{6,64}", prompt)
+            return await super().generate(prompt, references)
+
+    model, images = Model(internal_refs=True), CheckedImages()
+    done = await drain(str(root_id), {"skill_chat_model": model, "skill_image_provider": images})
+    assert done.status == "completed", done.error
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    sample = next(p for p in deck["pages"] if p["id"] == deck["sample_id"])
+    assert all("S1:3" not in text for text in sample["visible_text"])
+    assert "S1:3" not in sample["speaker_notes"]
+    assert sample["source_review"]["acceptable"]
+    names = [name for name, _ in model.calls]
+    assert (
+        names.index("ReviewReport")
+        < names.index("VisualPagePlan")
+        < names.index("SlideVisualReview")
+    )
+    assert names.count("ReviewReport") == 1
+
+
+async def test_image_and_text_overlap_on_configured_real_worker(client):
+    from arq.connections import RedisSettings, create_pool
+    from arq.worker import Worker, func
+
+    from app.modules.agents.outbox import flush
+    from app.worker.settings import WorkerSettings
+
+    headers = await _sign_up(client)
+    base = await image_project(client, headers, method="baoyu-slide-deck")
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "overlap-image-text", "action": "all", "revision": 0},
+    )
+    assert response.status_code == 202, response.text
+    counts = {"text": 0, "image": 0, "max_text": 0, "max_image": 0, "overlap": False}
+
+    async def track(kind, invoke):
+        counts[kind] += 1
+        counts["max_" + kind] = max(counts["max_" + kind], counts[kind])
+        counts["overlap"] |= counts["text"] > 0 and counts["image"] > 0
+        try:
+            await asyncio.sleep(0.05)
+            return await invoke()
+        finally:
+            counts[kind] -= 1
+
+    class SlowModel(Model):
+        def with_structured_output(self, schema, **kwargs):
+            runnable = super().with_structured_output(schema, **kwargs)
+
+            async def invoke(inputs):
+                return await track("text", lambda: runnable.ainvoke(inputs))
+
+            return RunnableLambda(invoke)
+
+    class SlowImages(Images):
+        async def generate(self, prompt, references=None):
+            return await track(
+                "image", lambda: super(SlowImages, self).generate(prompt, references)
+            )
+
+    pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+    worker = Worker(
+        [func(execute_multi_agent_run, timeout=30)],
+        redis_pool=pool,
+        burst=True,
+        poll_delay=0.01,
+        handle_signals=False,
+        max_jobs=WorkerSettings.max_jobs,
+        ctx={"skill_chat_model": SlowModel(), "skill_image_provider": SlowImages()},
+        log_results=False,
+    )
+    try:
+        await flush(pool)
+        await asyncio.wait_for(worker.async_run(), timeout=30)
+        async with async_session_factory() as session:
+            done = await session.get(AgentRun, uuid.UUID(response.json()["id"]))
+        assert done.status == "completed", (done.error, done.state)
+        assert counts["overlap"], counts
+        cfg = get_settings()
+        assert counts["max_text"] <= min(cfg.slide_concurrency, cfg.skill_llm_concurrency)
+        assert counts["max_image"] <= cfg.skill_image_concurrency
+    finally:
+        await worker.close()
+        await pool.aclose()
 
 
 async def test_unknown_image_requires_versioned_decision_before_resend(client):
@@ -631,9 +844,7 @@ async def test_research_repair_hands_web_evidence_to_design_and_reviewer(client,
         design = await session.get(AgentRun, uuid.UUID(design_id))
         assert design.result["source_entries"][0]["ref"].startswith("R:")
     reviews = [
-        json.loads(messages[-1].content)
-        for name, messages in model.calls
-        if name == "ReviewReport"
+        json.loads(messages[-1].content) for name, messages in model.calls if name == "ReviewReport"
     ]
     assert any(s["ref"].startswith("R:") for s in reviews[-1]["sources"])
 
@@ -661,7 +872,8 @@ async def test_multiple_unknown_images_resume_only_after_all_decisions(client):
         await client.get(base + f"/agent-runs/{run['id']}/children", headers=headers)
     ).json()
     uncertain = [c for c in children if c["status"] == "waiting_user"]
-    assert len(uncertain) == 2 and len(images.calls) == 2
+    assert 1 <= len(uncertain) <= get_settings().skill_image_concurrency
+    assert len(images.calls) == len(uncertain)
     for index, child in enumerate(uncertain):
         decision = await client.post(
             base + f"/agent-runs/{run['id']}/decisions",
@@ -673,7 +885,7 @@ async def test_multiple_unknown_images_resume_only_after_all_decisions(client):
             },
         )
         assert decision.status_code == 200, decision.text
-        if index == 0:
+        if index < len(uncertain) - 1:
             assert decision.json()["status"] == "waiting_user"
             async with async_session_factory() as session:
                 root = await session.get(AgentRun, done.id)
@@ -683,13 +895,13 @@ async def test_multiple_unknown_images_resume_only_after_all_decisions(client):
         run["id"], {"skill_chat_model": model, "skill_image_provider": Images()}
     )
     assert recovered.status == "completed", recovered.error
-    assert recovered.state["usage"]["images"] == 7
+    assert recovered.state["usage"]["images"] == 5 + len(uncertain)
 
 
 async def test_failed_branch_keeps_independent_capacity_deferred_task_alive(client):
     from app.modules.agents.orchestrator import advance, node
 
-    _, _, _, _, run, _ = await start_native(client)
+    headers, _, _, base, run, _ = await start_native(client)
     await execute_multi_agent_run({}, run["id"])
     async with async_session_factory() as session:
         root = await session.get(AgentRun, uuid.UUID(run["id"]))
@@ -719,6 +931,10 @@ async def test_failed_branch_keeps_independent_capacity_deferred_task_alive(clie
             )
         ).all()
         assert blocked and all(c.finish_reason == "upstream_failed" for c in blocked)
+    # This synthetic graph deliberately completes a node without an artifact.
+    # Retire it before later reconciler tests scan all unfinished roots.
+    cancelled = await client.post(base + f"/agent-runs/{run['id']}/cancel", headers=headers)
+    assert cancelled.json()["status"] == "cancelled"
 
 
 @pytest.mark.parametrize("bad_outputs", [1, 2])
@@ -734,6 +950,11 @@ async def test_sample_plan_format_repair_is_bounded_and_blocked_tasks_can_resume
     )
     assert response.status_code == 202, response.text
     run = response.json()
+    # Existing frozen roots retain the bounded coordinator correction path.
+    async with async_session_factory() as session:
+        row = await session.get(AgentRun, uuid.UUID(run["id"]))
+        row.input = {**row.input, "image_pipeline_version": 1}
+        await session.commit()
     model, images = Model(plan_bad_outputs=bad_outputs), Images()
     worker = {"skill_chat_model": model, "skill_image_provider": images}
     done = await drain(run["id"], worker)
@@ -746,7 +967,11 @@ async def test_sample_plan_format_repair_is_bounded_and_blocked_tasks_can_resume
     if bad_outputs == 2:
         assert done.status == "failed" and "audience_summary" in done.error
         assert done.state["usage"] == {
-            "model_calls": 2, "tool_calls": 0, "tokens": 400, "images": 0
+            "model_calls": 2,
+            "tool_calls": 0,
+            "tokens": 400,
+            "images": 0,
+            "reserved_tokens": 0,
         }
         assert not images.calls
         children = (
@@ -803,3 +1028,725 @@ async def test_plan_format_repair_does_not_retry_execution_or_provider_failures(
     with pytest.raises(type(error)):
         await multi_tasks.perform(run, root, [], {})
     assert len(calls) == 1
+
+
+def test_shared_budget_covers_base_work_and_identifies_reservation_failure(monkeypatch):
+    limits = budgets.root_limits(1)
+    assert limits["tokens"] == 384_000
+    usage = {"model_calls": 7, "tokens": 100_302}
+    with pytest.raises(BudgetExhausted, match="100,302.*40,000.*128,000"):
+        budgets.check_limits(usage, {**limits, "tokens": 128_000}, "model", 40_000)
+    budgets.check_limits(usage, limits, "model", 40_000)
+    monkeypatch.setattr(get_settings(), "agent_budget_base_tokens", 512_000)
+    assert budgets.root_limits(1)["tokens"] == 640_000
+    assert budgets.root_limits(100)["tokens"] == 6_000_000
+    with pytest.raises(BudgetExhausted, match="图片次数"):
+        budgets.check_limits({"images": 6}, limits, "image", 0)
+
+
+async def test_standard_sample_plans_only_target_and_reuses_versioned_copy(client):
+    headers = await _sign_up(client)
+    base = await image_project(client, headers)
+    model, images = Model(), Images()
+    worker = {"skill_chat_model": model, "skill_image_provider": images}
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "target-only-sample", "action": "sample", "revision": 0},
+    )
+    assert response.status_code == 202, response.text
+    done = await drain(response.json()["id"], worker)
+    assert done.status == "completed", done.error
+    assert not model.plan_calls
+    design_input = next(
+        messages[-1].content for name, messages in model.calls if name == "DeckVisualSystem"
+    )
+    assert "pages" not in json.loads(design_input)
+    assert len(json.loads(design_input)["deck_outline"]) == 5
+    prompt_input = next(
+        messages[-1].content for name, messages in model.calls if name == "VisualPagePlan"
+    )
+    assert set(json.loads(prompt_input)) == {
+        "visual_system",
+        "core_message",
+        "page",
+        "deck_outline",
+        "approved_visible_text",
+        "user_instruction",
+    }
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    sample = next(p for p in deck["pages"] if p["id"] == deck["sample_id"])
+    assert sample["speaker_notes"] == "解释依据和后续安排"
+    assert all(text in images.calls[0][0] for text in sample["visible_text"])
+    model.calls.clear()
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "repeat-sample", "action": "sample", "revision": deck["revision"]},
+    )
+    assert response.status_code == 202, response.text
+    repeated = await drain(response.json()["id"], worker)
+    assert repeated.status == "completed", repeated.error
+    assert {name for name, _ in model.calls} == {"SlideVisualReview", "ReviewReport"}
+    async with async_session_factory() as session:
+        cached = (
+            await session.scalars(
+                select(AgentArtifact)
+                .join(AgentRun, AgentRun.id == AgentArtifact.run_id)
+                .where(
+                    AgentRun.root_run_id == repeated.id,
+                    AgentArtifact.data["reused_artifact_id"].astext.is_not(None),
+                )
+            )
+        ).all()
+        assert {a.kind for a in cached} == {"evidence", "content", "visual_plan"}
+        assert all(a.data["artifact_refs"] for a in cached)
+
+
+async def test_combined_sample_one_planning_call_and_followup_directions(client):
+    headers = await _sign_up(client)
+    base = await image_project(client, headers)
+    model = Model()
+
+    class SampleImages(Images):
+        async def generate(self, prompt, references=None):
+            assert [name for name, _ in model.calls] == ["SampleSlidePlan", "ReviewReport"]
+            return await super().generate(prompt, references)
+
+    images = SampleImages()
+    body = {
+        "request_key": "combined-sample",
+        "action": "sample",
+        "revision": 0,
+        "sample_planning": "combined",
+    }
+    response = await client.post(base + "/image-deck/generate", headers=headers, json=body)
+    assert response.status_code == 202, response.text
+    changed = await client.post(
+        base + "/image-deck/generate", headers=headers, json={**body, "sample_planning": "standard"}
+    )
+    assert changed.status_code == 409
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": model, "skill_image_provider": images}
+    )
+    assert done.status == "completed", done.error
+    assert done.state["usage"]["model_calls"] == 3  # plan + preflight content audit + visual audit
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    sample = next(p for p in deck["pages"] if p["id"] == deck["sample_id"])
+    assert deck["sample_candidate_version_id"] == sample["selected_version"]
+    model.calls.clear()
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "complete-from-sample",
+            "action": "all",
+            "revision": deck["revision"],
+            "sample_version_id": sample["selected_version"],
+        },
+    )
+    assert response.status_code == 202, response.text
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": model, "skill_image_provider": Images()}
+    )
+    assert done.status == "completed", done.error
+    names = [name for name, _ in model.calls]
+    children = (await client.get(base + f"/agent-runs/{done.id}/children", headers=headers)).json()
+    assert not any(c["stage"] == "sample_review" for c in children)
+    assert "DeckDesignPlan" not in names
+    assert names.count("SampleVisualStyle") == 1
+    assert "SlideDirectionBatch" not in names
+    planned = [
+        json.loads(messages[-1].content)["page"]
+        for name, messages in model.calls
+        if name == "VisualPagePlan"
+    ]
+    assert len(planned) == 4
+    assert sample["id"] not in {p["id"] for p in planned}
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert all(p["status"] == "ready" for p in deck["pages"])
+
+
+async def test_budget_retry_adopts_configured_limits_without_regenerating_images(client):
+    headers = await _sign_up(client)
+    base = await image_project(client, headers)
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "review-budget",
+            "action": "sample",
+            "revision": 0,
+            "sample_planning": "combined",
+        },
+    )
+    run_id = response.json()["id"]
+    model, images = Model(), Images()
+
+    class BudgetAtReview(Model):
+        def with_structured_output(self, schema, **kwargs):
+            if schema.__name__ == "SlideVisualReview":
+
+                async def fail(inputs):
+                    raise BudgetExhausted("Token 审核额度不足")
+
+                return RunnableLambda(fail)
+            return super().with_structured_output(schema, **kwargs)
+
+    done = await drain(
+        run_id, {"skill_chat_model": BudgetAtReview(), "skill_image_provider": images}
+    )
+    assert done.status == "budget_exhausted", done.error
+    assert len(images.calls) == 1
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    sample = next(p for p in deck["pages"] if p["id"] == deck["sample_id"])
+    blocked = await client.post(
+        base + "/image-deck/approve-sample",
+        headers=headers,
+        json={
+            "revision": deck["revision"],
+            "version_id": sample.get("selected_version") or sample["versions"][-1]["id"],
+        },
+    )
+    assert blocked.status_code == 409
+    async with async_session_factory() as session:
+        row = await session.get(AgentRun, done.id)
+        row.state = {**row.state, "limits": {**row.state["limits"], "tokens": 128_000}}
+        await session.commit()
+    retry = await client.post(
+        base + f"/agent-runs/{run_id}/retry",
+        headers=headers,
+        json={"request_key": "review-with-budget"},
+    )
+    assert retry.status_code == 202, retry.text
+    assert retry.json()["limits"]["tokens"] == 384_000
+    recovered = await drain(run_id, {"skill_chat_model": model, "skill_image_provider": images})
+    assert recovered.status == "completed", recovered.error
+    assert recovered.deadline == done.deadline
+    assert len(images.calls) == 1
+    assert [name for name, _ in model.calls] == ["SlideVisualReview"]
+
+
+def test_planning_cache_invalidates_source_model_skill_and_sample():
+    import copy
+
+    from app.modules.agents.planning_cache import cache_key
+
+    run = SimpleNamespace(
+        stage="visual_plan",
+        skill={"version": "1"},
+        agent_spec={"role": "design"},
+        input={"page_id": "p"},
+    )
+    root = SimpleNamespace(
+        instruction="",
+        input={
+            "image_pipeline_version": 2,
+            "pages": [{"id": "p", "title": "标题"}],
+            "title": "项目",
+            "sources": [{"ref": "S1:1", "content_hash": "v1"}],
+            "text_model_config": {"model": "gpt", "reasoning_effort": "xhigh"},
+            "bundle": {"hash": "style-v1"},
+            "model_config": {"model": "image"},
+            "sample_version": "sample1",
+        },
+    )
+    refs = [{"kind": "content", "payload": {"visible_text": ["已定稿"]}}]
+    expected = cache_key(run, root, refs)
+    for key, value in [
+        ("sources", [{"ref": "S1:1", "content_hash": "v2"}]),
+        ("text_model_config", {"model": "gpt-v2", "reasoning_effort": "xhigh"}),
+        ("sample_version", "sample2"),
+        ("bundle", {"hash": "style-v2"}),
+    ]:
+        changed = copy.deepcopy(root)
+        changed.input[key] = value
+        assert cache_key(run, changed, refs) != expected
+    changed_run = copy.deepcopy(run)
+    changed_run.skill["version"] = "2"
+    assert cache_key(changed_run, root, refs) != expected
+    changed_run.input["feedback"] = ["修复问题"]
+    assert cache_key(changed_run, root, refs) is None
+    changed_refs = [{"kind": "content", "payload": {"visible_text": ["新文案"]}}]
+    assert cache_key(run, root, changed_refs) != expected
+
+
+def test_internal_source_locators_removed_without_damaging_product_names():
+    from app.modules.image_decks.citations import visible_copy, without_internal_refs
+
+    assert visible_copy(["结论 [S1:3][S2:11]", "【S1】", "来源：S1:3", "使用 S3 存储"]) == [
+        "结论",
+        "使用 S3 存储",
+    ]
+    assert without_internal_refs("事实 [S1:3, S2:4]；见 R:abcdef123456") == "事实 ；见"
+    assert without_internal_refs("来源:S1:3") == ""
+    assert without_internal_refs("根据S1:3说明") == "根据说明"
+    assert without_internal_refs("结论【S1：3】 [S2 : 4–S2:6]") == "结论"
+
+
+async def test_tainted_ready_image_is_regenerated_instead_of_recovered(client):
+    import copy
+
+    headers = await _sign_up(client)
+    base = await image_project(client, headers, "baoyu-slide-deck")
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "original-deck", "action": "all", "revision": 0},
+    )
+    model, images = Model(), Images()
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": model, "skill_image_provider": images}
+    )
+    assert done.status == "completed", done.error
+    async with async_session_factory() as session:
+        project = await session.get(Project, uuid.UUID(base.split("/")[-1]))
+        state = copy.deepcopy(project.image_deck)
+        first = state["pages"][0]
+        first["versions"][0]["visible_text"].append("[S1:3]")
+        first_id, old_url = first["id"], first["url"]
+        clean_urls = [p["url"] for p in state["pages"][1:]]
+        project.image_deck = state
+        await session.commit()
+    state = (await client.get(base + "/image-deck", headers=headers)).json()
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "repair-tainted", "action": "all", "revision": state["revision"]},
+    )
+    assert response.status_code == 202, response.text
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, uuid.UUID(response.json()["id"]))
+        assert root.input["targets"] == [first_id]
+        assert not root.input["saved_candidates"]
+    repaired_images = Images()
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": model, "skill_image_provider": repaired_images}
+    )
+    assert done.status == "completed", done.error
+    state = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert state["repair_page_ids"] == []
+    assert len(repaired_images.calls) == 1
+    assert state["pages"][0]["url"] != old_url
+    assert state["pages"][0]["versions"][0]["url"] == old_url
+    assert [p["url"] for p in state["pages"][1:]] == clean_urls
+
+
+@pytest.mark.parametrize("sample_bad,blocking_gap", [(False, False), (True, False), (False, True)])
+async def test_continue_saved_sample_after_cancel_reviews_without_regenerating_it(
+    client, sample_bad, blocking_gap
+):
+    import copy
+
+    headers = await _sign_up(client)
+    base = await image_project(client, headers)
+    first = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "saved-sample",
+            "action": "sample",
+            "revision": 0,
+            "sample_planning": "combined",
+        },
+    )
+    first_images = Images()
+    done = await drain(
+        first.json()["id"], {"skill_chat_model": Model(), "skill_image_provider": first_images}
+    )
+    assert done.status == "completed", done.error
+    project_id = uuid.UUID(base.split("/")[-1])
+    # Reproduce the screenshot: a saved image remains visible after a later task was cancelled.
+    async with async_session_factory() as session:
+        project = await session.get(Project, project_id)
+        state = copy.deepcopy(project.image_deck)
+        sample = next(p for p in state["pages"] if p["id"] == state["sample_id"])
+        sample.update(status="failed", stage="failed", selected_version=None, error="任务已取消")
+        sample["versions"][0]["gaps"] = ["未提供本页没有引用的其他章节与官网更新时间"]
+        sample_version = sample["versions"][0]["id"]
+        sample_url = sample["url"]
+        state["sample_approved"] = False
+        state["workflow_review"] = {"status": "cancelled"}
+        project.image_deck = state
+        await session.commit()
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert deck["sample_candidate_version_id"] == sample_version
+    stale = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "wrong-sample",
+            "action": "all",
+            "revision": deck["revision"],
+            "sample_version_id": "wrong-version",
+        },
+    )
+    assert stale.status_code == 409
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "continue-sample",
+            "action": "all",
+            "revision": deck["revision"],
+            "sample_version_id": sample_version,
+        },
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["input"]["page_count"] == 4
+    model, remaining_images = (
+        Model(image_bad_once=sample_bad, sample_gap_blocking=blocking_gap),
+        Images(),
+    )
+    done = await drain(
+        response.json()["id"],
+        {
+            "skill_chat_model": model,
+            "skill_image_provider": remaining_images,
+        },
+    )
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    current = next(p for p in deck["pages"] if p["id"] == deck["sample_id"])
+    assert len(current["versions"]) == 1 and current["url"] == sample_url
+    if sample_bad or blocking_gap:
+        assert done.status == "failed" and "已有样张" in done.error
+        assert not remaining_images.calls and not deck["sample_approved"]
+    else:
+        assert done.status == "completed", done.error
+        assert len(remaining_images.calls) == 4
+        assert deck["sample_approved"] and all(p["status"] == "ready" for p in deck["pages"])
+        assert current["selected_version"] == sample_version
+        assert [name for name, _ in model.calls][:3] == [
+            "SampleGapAssessment",
+            "SlideVisualReview",
+            "ReviewReport",
+        ]
+        assert current["versions"][0]["gaps"] == []
+        assert current["versions"][0]["original_gaps"]
+        assert current["versions"][0]["gap_assessment"]["warnings"]
+
+
+async def completed_image_deck(client):
+    headers = await _sign_up(client)
+    base = await image_project(client, headers)
+    worker = {"skill_chat_model": Model(), "skill_image_provider": Images()}
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "recovery-sample", "action": "sample", "revision": 0},
+    )
+    done = await drain(response.json()["id"], worker)
+    assert done.status == "completed", done.error
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "recovery-all",
+            "action": "all",
+            "revision": deck["revision"],
+            "sample_version_id": deck["sample_candidate_version_id"],
+        },
+    )
+    done = await drain(response.json()["id"], worker)
+    assert done.status == "completed", done.error
+    return headers, base, done
+
+
+@pytest.mark.parametrize("mode", ["accepted", "source_error", "visual_error", "missing"])
+async def test_review_action_preserves_images_even_when_review_fails(client, monkeypatch, mode):
+    headers, base, _ = await completed_image_deck(client)
+    async with async_session_factory() as session:
+        project = await session.get(Project, uuid.UUID(base.split("/")[-1]))
+        state = copy.deepcopy(project.image_deck)
+        pages = [p for p in state["pages"] if p["id"] != state["sample_id"]]
+        for page in pages:
+            page.update(status="failed", stage="failed", error="之前的审核未完成")
+            page["versions"][-1].update(
+                gaps=["历史意见不能直接用作当前失败原因"],
+                review={"acceptable": False, "issues": ["历史视觉意见"]},
+                source_review={"acceptable": False, "issues": []},
+            )
+        if mode == "missing":
+            pages[-1].pop("url", None)
+            pages[-1]["versions"] = []
+        state["workflow_review"] = {"status": "cancelled"}
+        project.image_deck = state
+        await session.commit()
+    before = (await client.get(base + "/image-deck", headers=headers)).json()
+    # Review needs text/image understanding credentials, never image-generation credentials.
+    monkeypatch.setattr(get_settings(), "skill_image_api_key", "")
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "review-only", "action": "review", "revision": before["revision"]},
+    )
+    assert response.status_code == 202, response.text
+    target_count = 4 if mode == "missing" else 5
+    assert response.json()["input"]["page_count"] == target_count
+    images = Images()
+    model = Model(repair=mode == "source_error", image_bad_once=mode == "visual_error")
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": model, "skill_image_provider": images}
+    )
+    assert done.status == ("failed" if mode.endswith("error") else "completed"), done.error
+    assert images.calls == []
+    async with async_session_factory() as session:
+        events = (
+            await session.scalars(
+                select(AgentEvent)
+                .join(AgentRun, AgentRun.id == AgentEvent.run_id)
+                .where(AgentRun.root_run_id == done.id, AgentEvent.kind == "tool_completed")
+            )
+        ).all()
+        reviews = [e.data for e in events if e.data.get("tool") == "review_saved_slide"]
+        assert len(reviews) == target_count
+        children = (
+            await session.scalars(select(AgentRun).where(AgentRun.root_run_id == done.id))
+        ).all()
+        assert len(children) == target_count
+        assert all(
+            child.stage == "saved_review" and child.status == "completed" for child in children
+        )
+    source_checks = []
+    for name, messages in model.calls:
+        content = messages[-1].content
+        payload = json.loads(content[0]["text"] if isinstance(content, list) else content)
+        if name == "ReviewReport":
+            source_checks.append(payload)
+            assert all(
+                set(c) <= {"visible_text", "speaker_notes"} for c in payload["candidates"].values()
+            )
+        elif name == "SlideVisualReview":
+            assert payload["design_prompt"] == ""
+    assert len(source_checks) == target_count
+    after = (await client.get(base + "/image-deck", headers=headers)).json()
+    for old, page in zip(before["pages"], after["pages"], strict=True):
+        assert page.get("url") == old.get("url")
+        assert page.get("selected_version") == old.get("selected_version")
+        assert page.get("visible_text") == old.get("visible_text")
+        assert len(page["versions"]) == len(old["versions"])
+    if mode.endswith("error"):
+        assert "复核完成：4/5 页通过" in done.error
+        assert sum(p["status"] == "ready" for p in after["pages"]) == 4
+        failed = [p for p in after["pages"] if p["status"] == "failed"]
+        assert len(failed) == 1
+        assert failed[0]["error"] == "本页有待处理的审核意见"
+        if mode == "source_error":
+            assert failed[0]["source_review"]["issues"][0]["message"] == "说明验收范围"
+        assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
+    elif mode == "missing":
+        assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
+    else:
+        assert all(p["status"] == "ready" for p in after["pages"])
+        assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 200
+
+
+async def test_saved_review_tool_rejects_other_versions_and_roles_before_model_calls():
+    from app.modules.image_decks.review_tools import build_saved_review_tool
+
+    spec = load_agent("reviewer")
+    run = SimpleNamespace(
+        agent_role="reviewer",
+        stage="review_image",
+        agent_spec=spec.model_dump(mode="json"),
+        skill=spec.skills["deck-review"].model_dump(mode="json"),
+        input={"page_id": "one"},
+    )
+    image = {
+        "id": "saved-version",
+        "url": "/api/v1/media/media/saved.png",
+        "sha256": "sha",
+        "prompt": "saved prompt",
+        "visible_text": ["saved text"],
+    }
+    root = SimpleNamespace(
+        input={"image_action": "review", "saved_candidates": {"one": {"version": image}}}
+    )
+    review = build_saved_review_tool(run, root, None, image, {})
+    with pytest.raises(ValueError, match="授权范围"):
+        await review.ainvoke({"page_id": "another", "version_id": image["id"]})
+    with pytest.raises(ValueError, match="授权范围"):
+        await review.ainvoke({"page_id": "one", "version_id": "different-version"})
+    run.agent_role = "design"
+    with pytest.raises(ValueError, match="审核 Agent"):
+        build_saved_review_tool(run, root, None, image, {})
+
+
+@pytest.mark.parametrize(
+    "mode,expected_images",
+    [
+        ("review_only", 0),
+        ("missing", 1),
+        ("visual_error", 1),
+        ("content_error", 1),
+        ("unresolved_facts", 0),
+        ("explicit_redraw", 4),
+        ("final_review_only", 0),
+    ],
+)
+async def test_continue_saved_deck_reuses_images_and_repairs_only_affected_pages(
+    client, mode, expected_images
+):
+    headers, base, producer = await completed_image_deck(client)
+    async with async_session_factory() as session:
+        project = await session.get(Project, uuid.UUID(base.split("/")[-1]))
+        state = copy.deepcopy(project.image_deck)
+        affected = [p for p in state["pages"] if p["id"] != state["sample_id"]][:3]
+        missing_id = affected[-1]["id"] if mode == "missing" else None
+        for page in affected:
+            page.update(status="ready" if mode == "final_review_only" else "failed", error="已取消")
+            page["speaker_notes"] = "用户修改后保留的讲稿"
+            if page["id"] == missing_id:
+                page.pop("url", None)
+                page["versions"] = []
+        # Legacy images are bound to v2 inputs; their metadata warnings must be reassessed.
+        root = await session.get(AgentRun, producer.id)
+        root.input = {**root.input, "image_pipeline_version": 2}
+        artifacts = (
+            await session.scalars(
+                select(AgentArtifact)
+                .join(AgentRun, AgentRun.id == AgentArtifact.run_id)
+                .where(AgentRun.root_run_id == producer.id, AgentArtifact.kind == "image")
+            )
+        ).all()
+        for artifact in artifacts:
+            data = copy.deepcopy(artifact.data)
+            data["payload"].update(
+                gaps=["未提供官网更新时间和本页没有引用的其他章节"], gap_policy_version=1
+            )
+            data["content_hash"] = fingerprint(data["payload"])
+            artifact.data = data
+        state["workflow_review"] = {"status": "cancelled"}
+        project.image_deck = state
+        await session.commit()
+    before = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert before["resume_page_count"] == (4 if mode == "final_review_only" else 3) - int(
+        mode == "missing"
+    )
+    assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
+    body = {
+        "request_key": "recover-deck",
+        "action": "all",
+        "revision": before["revision"],
+        "regenerate_all": mode == "explicit_redraw",
+    }
+    response = await client.post(base + "/image-deck/generate", headers=headers, json=body)
+    assert response.status_code == 202, response.text
+    reused = (
+        0
+        if mode == "explicit_redraw"
+        else (4 if mode == "final_review_only" else 3) - int(mode == "missing")
+    )
+    assert response.json()["input"]["reuse_page_count"] == reused
+    replay = await client.post(base + "/image-deck/generate", headers=headers, json=body)
+    assert replay.json()["id"] == response.json()["id"]
+    stale = await client.post(
+        base + "/image-deck/generate", headers=headers, json={**body, "request_key": "stale"}
+    )
+    assert stale.status_code == 409
+    model = Model(
+        image_bad_once=mode == "visual_error",
+        repair=mode in {"content_error", "unresolved_facts"},
+        content_gap=mode == "unresolved_facts",
+        persistent_gap=mode == "unresolved_facts",
+    )
+    images = Images()
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": model, "skill_image_provider": images}
+    )
+    assert done.status == ("failed" if mode == "unresolved_facts" else "completed"), done.error
+    assert len(images.calls) == expected_images
+    after = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert not after.get("active_run_id")
+    old = {p["id"]: p for p in before["pages"]}
+    assert (
+        sum(len(p["versions"]) for p in after["pages"])
+        == sum(len(p["versions"]) for p in before["pages"]) + expected_images
+    )
+    for page in after["pages"]:
+        previous = old[page["id"]]
+        assert {v["id"] for v in previous["versions"]} <= {v["id"] for v in page["versions"]}
+        if len(page["versions"]) == len(previous["versions"]) and page.get("url"):
+            assert page["url"] == previous["url"]
+            assert page["speaker_notes"] == previous["speaker_notes"]
+    if mode in {"review_only", "final_review_only", "visual_error"}:
+        assert {name for name, _ in model.calls} == {"ReviewReport", "SlideVisualReview"}
+    if mode == "unresolved_facts":
+        assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
+    else:
+        assert all(p["status"] == "ready" for p in after["pages"])
+        assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 200
+
+
+async def test_changed_sample_invalidates_saved_page_recovery(client):
+    headers, base, _ = await completed_image_deck(client)
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "new-sample", "action": "sample", "revision": deck["revision"]},
+    )
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": Model(), "skill_image_provider": Images()}
+    )
+    assert done.status == "completed", done.error
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "new-style-pages",
+            "action": "all",
+            "revision": deck["revision"],
+            "sample_version_id": deck["sample_candidate_version_id"],
+        },
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["input"]["reuse_page_count"] == 0
+    images = Images()
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": Model(), "skill_image_provider": images}
+    )
+    assert done.status == "completed", done.error
+    assert len(images.calls) == 4
+
+
+async def test_continue_after_cancel_never_resends_an_uncertain_image(client):
+    headers = await _sign_up(client)
+    base = await image_project(client, headers, method="baoyu-slide-deck")
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "lost-image", "action": "sample", "revision": 0},
+    )
+
+    class Uncertain(Images):
+        async def generate(self, prompt, references=None):
+            self.calls.append((prompt, references))
+            raise TimeoutError("lost response")
+
+    images = Uncertain()
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": Model(), "skill_image_provider": images}
+    )
+    assert done.status == "waiting_user" and len(images.calls) == 1
+    cancelled = await client.post(base + f"/agent-runs/{done.id}/cancel", headers=headers)
+    assert cancelled.json()["status"] == "cancelled"
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    body = {"request_key": "continue-unknown", "action": "all", "revision": deck["revision"]}
+    response = await client.post(base + "/image-deck/generate", headers=headers, json=body)
+    assert response.status_code == 409 and "结果不确定" in response.text
+    assert len(images.calls) == 1
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={**body, "request_key": "explicitly-redraw", "regenerate_all": True},
+    )
+    assert response.status_code == 202, response.text
+    clean_images = Images()
+    done = await drain(
+        response.json()["id"], {"skill_chat_model": Model(), "skill_image_provider": clean_images}
+    )
+    assert done.status == "completed", done.error
+    assert len(clean_images.calls) == 5

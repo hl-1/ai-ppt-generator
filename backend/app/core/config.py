@@ -2,6 +2,7 @@ import os
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.paths import BACKEND_DIR, REPO_ROOT, RUNTIME_DIR
@@ -26,6 +27,10 @@ class Settings(BaseSettings):
     multi_agent_enabled: bool = True
     redis_prefix: str = "aippt:"
     agent_timeout_seconds: int = 900
+    # 整稿基础额度覆盖统筹、视觉系统与审核；页面额度只按本次目标页计算。
+    agent_budget_base_tokens: int = Field(default=256_000, ge=0)
+    agent_budget_tokens_per_page: int = Field(default=128_000, ge=1)
+    agent_budget_max_tokens: int = Field(default=6_000_000, ge=1)
     # 端口统一使用 39xxx 段，避开各服务默认端口，防止与本机已装的
     # PostgreSQL / Redis / 其他开发服务抢占端口
     database_url: str = "postgresql+asyncpg://aippt:aippt@localhost:39432/aippt"

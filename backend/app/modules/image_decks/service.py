@@ -13,6 +13,10 @@ from app.infrastructure.llm.skill import skill_api_key, skill_model_config
 from app.modules.agents.models import AgentMessage, AgentRun
 from app.modules.agents.service import add_event, conversation, source_snapshot
 from app.modules.agents.skills import load_skill
+from app.modules.image_decks.citations import (
+    image_has_internal_refs,
+    invalidate_internal_ref_images,
+)
 from app.modules.image_decks.provider import api_key, model_config
 from app.modules.image_decks.resources import METHODS, bundle
 from app.modules.outlines.inputs import project_input_signature
@@ -29,7 +33,50 @@ def signature(project) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def sample_candidate(state):
+    page = next((p for p in state.get("pages", []) if p["id"] == state.get("sample_id")), None)
+    if not page or not page.get("url"):
+        return None
+    version = next((v for v in reversed(page.get("versions", [])) if v["url"] == page["url"]), None)
+    return (
+        {"page_id": page["id"], "version": copy.deepcopy(version)}
+        if version and not image_has_internal_refs(version)
+        else None
+    )
+
+
+def normalize_repaired_pages(state):
+    """Read old cleanup checkpoints without presenting successful cleanup as a failure."""
+    for page in state.get("pages", []):
+        if page.get("status") != "failed" or page.get("error") not in {
+            "编号已清除，原页面仍需完成图片或来源审核",
+            "局部修改已保存，原页面仍需完成审核",
+        }:
+            continue
+        version = next(
+            (v for v in page.get("versions", []) if v.get("url") == page.get("url")), None
+        )
+        checkpoint = page.get("local_repair_result", {})
+        if (
+            version
+            and (
+                (
+                    version.get("repair", {}).get("method") == "local-citation-removal-v2"
+                    and checkpoint.get("version_id") == version["id"]
+                )
+                or (
+                    version.get("repair", {}).get("method") == "local-chat-edit-v2"
+                    and version["repair"].get("confirmed_by_user")
+                )
+            )
+            and not image_has_internal_refs(version)
+        ):
+            page.update(status="awaiting_review", stage="awaiting_review", error=None)
+
+
 def public_deck(project) -> dict:
+    from app.core.config import get_settings
+
     state = copy.deepcopy(project.image_deck or {})
     state.pop("bundle", None)
     state.pop("model_config", None)
@@ -38,25 +85,45 @@ def public_deck(project) -> dict:
     state.setdefault("revision", 0)
     state.setdefault("phase", "draft")
     state.setdefault("pages", [])
+    normalize_repaired_pages(state)
+    state["repair_page_ids"] = invalidate_internal_ref_images(state)
     state["method"] = project.generation_method
     state["style"] = project.skill_style
     state["image_configured"] = bool(api_key())
     state["text_configured"] = bool(skill_api_key())
     state["configured"] = state["image_configured"] and state["text_configured"]
+    state["fast_sample_available"] = get_settings().multi_agent_enabled
     state["text_model"] = (project.image_deck or {}).get("text_model_config", {}).get("model")
     state["model"] = (project.image_deck or {}).get("model_config", model_config())["model"]
     state["stale"] = bool(state.get("signature") and state["signature"] != signature(project))
+    candidate = sample_candidate(state)
+    state["sample_candidate_version_id"] = (
+        candidate["version"]["id"]
+        if candidate and not state["stale"] and get_settings().multi_agent_enabled
+        else None
+    )
     return state
 
 
 async def create_image_run(session, project, body):
+    from app.modules.agents.orchestrator import configure, enabled
+    from app.modules.agents.registry import load_agent
+
+    if body.image_action == "review" and (not enabled(body) or body.regenerate_all):
+        raise HTTPException(422, "复核需要多智能体模式，且不能同时要求重新生成")
+    if body.sample_planning == "combined" and (body.image_action != "sample" or not enabled(body)):
+        raise HTTPException(422, "快速规划仅适用于多智能体模式的代表样张")
+    if body.sample_version_id and (
+        body.skill != "codex-ppt" or body.image_action not in {"all", "review"} or not enabled(body)
+    ):
+        raise HTTPException(422, "沿用样张仅适用于 Codex 多智能体模式的剩余页生成")
     if project.generation_method != body.skill or body.skill not in METHODS:
         raise HTTPException(422, "任务与项目生成方式不一致")
     if not project.outline or project.outline.status != "confirmed" or not project.outline.pages:
         raise HTTPException(409, "请先确认大纲")
     if body.skill == "baoyu-slide-deck" and len(project.outline.pages) > 30:
         raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
-    if not api_key():
+    if body.image_action != "review" and not api_key():
         raise HTTPException(422, "请先配置 SKILL_IMAGE_API_KEY，两个 Skill 共用此配置")
     if not skill_api_key():
         raise HTTPException(422, "请先配置独立的 SKILL_LLM_API_KEY，两个 Skill 不使用默认 LLM 配置")
@@ -98,10 +165,32 @@ async def create_image_run(session, project, body):
             },
         )
     state["pages"] = [pages_by_id[str(p["id"])] for p in project.outline.pages]
+    normalize_repaired_pages(state)
+    invalidate_internal_ref_images(state)
+    continuation = None
+    if body.sample_version_id and body.image_action != "review":
+        sample = pages_by_id.get(state.get("sample_id"))
+        if sample and sample.get("requires_regeneration"):
+            raise HTTPException(409, "样张含内部来源编号，请重新生成样张后再继续")
+        candidate = sample_candidate(state)
+        if not candidate or candidate["version"]["id"] != body.sample_version_id:
+            raise HTTPException(409, "样张版本已变化或不存在，请刷新后选择当前图片")
+        if not state.get("sample_approved"):
+            sample = pages_by_id[candidate["page_id"]]
+            if (
+                sample["status"] == "ready"
+                and candidate["version"].get("review", {}).get("acceptable")
+                and state.get("workflow_review", {}).get("status") == "completed"
+            ):
+                # Clicking continue confirms this exact, already-reviewed version atomically.
+                state.update(sample_approved=True, approved_sample_version=body.sample_version_id)
+            else:
+                continuation = candidate
     if (
         body.skill == "codex-ppt"
-        and body.image_action != "sample"
+        and body.image_action not in {"sample", "review"}
         and not state.get("sample_approved")
+        and not continuation
     ):
         raise HTTPException(409, "请先生成并确认一页样张，再生成整份 PPT")
     if body.image_action == "sample":
@@ -116,11 +205,45 @@ async def create_image_run(session, project, body):
         if targets[0] == state.get("sample_id"):
             invalidate_sample(state)
     else:
-        targets = [p["id"] for p in state["pages"] if body.regenerate_all or p["status"] != "ready"]
-        if body.skill == "codex-ppt" and state.get("sample_approved"):
+        targets = [
+            p["id"]
+            for p in state["pages"]
+            if body.image_action == "review" or body.regenerate_all or p["status"] != "ready"
+        ]
+        if (
+            not targets
+            and enabled(body)
+            and state.get("workflow_review", {}).get("status") not in {None, "completed"}
+        ):
+            targets = [p["id"] for p in state["pages"]]
+        if (
+            body.image_action != "review"
+            and body.skill == "codex-ppt"
+            and (state.get("sample_approved") or continuation)
+        ):
             targets = [t for t in targets if t != state.get("sample_id")]
     if not targets:
         raise HTTPException(409, "所有页面均已就绪")
+    saved = {}
+    if enabled(body) and body.image_action in {"all", "review"} and not body.regenerate_all:
+        from app.modules.image_decks.recovery import assert_no_uncertain_images, saved_candidates
+
+        saved = await saved_candidates(
+            session,
+            project,
+            state,
+            targets,
+            body.sample_version_id or state.get("approved_sample_version"),
+            review_only=body.image_action == "review",
+        )
+        if body.image_action == "review":
+            targets = [sid for sid in targets if sid in saved]
+            if not targets:
+                raise HTTPException(409, "没有可复核的已保存图片，请先处理内部编号或图片版本问题")
+        else:
+            await assert_no_uncertain_images(session, project.id, set(targets) - saved.keys())
+    # Saved images can be audited against their original visual system after adapter upgrades.
+    saved_design = copy.deepcopy(state.get("design_plan")) if saved else None
     # New runs pick up adapter upgrades; existing runs retain their frozen input.
     current_bundle = bundle(body.skill, project.skill_style)
     text_config = skill_model_config()
@@ -128,6 +251,16 @@ async def create_image_run(session, project, body):
         state["bundle"] != current_bundle
         or state.get("text_model_config") != text_config
         or state.get("outline_contract") != IMAGE_OUTLINE_CONTRACT
+        or (enabled(body) and state.get("design_contract") != load_agent("design").content_hash)
+        or (
+            not enabled(body)
+            and {p["id"] for p in project.outline.pages}
+            - {p["page_id"] for p in state.get("design_plan", {}).get("slides", [])}
+        )
+        or (
+            body.instruction.strip()
+            and state.get("design_instruction", "") != body.instruction.strip()
+        )
     ):
         state.pop("design_plan", None)
         state.pop("design_sample_version", None)
@@ -163,6 +296,12 @@ async def create_image_run(session, project, body):
             "design_sample_version": state.get("design_sample_version"),
             "targets": targets,
             "image_action": body.image_action,
+            "sample_planning": body.sample_planning,
+            "sample_version_id": body.sample_version_id,
+            "continuation_sample": continuation,
+            "saved_candidates": saved,
+            "saved_design": saved_design,
+            "reuse_page_count": len(saved),
             "slide_id": str(body.slide_id) if body.slide_id else None,
             "revision": body.revision,
             "regenerate_all": body.regenerate_all,
@@ -171,8 +310,6 @@ async def create_image_run(session, project, body):
         state={"prepared": {"kind": "image-deck"}},
         event_seq=0,
     )
-    from app.modules.agents.orchestrator import configure, enabled
-
     if enabled(body):
         configure(run, project)
         run.input["pages"] = [
@@ -186,19 +323,33 @@ async def create_image_run(session, project, body):
     await session.flush()
     if run.execution_mode == "multi":
         from app.modules.agents.outbox import enqueue
+
         await enqueue(session, run)
     session.add(
         AgentMessage(
             conversation_id=thread.id,
             run_id=run.id,
             role="user",
-            content=run.instruction or "生成样张"
+            content="复核已有图片，保留现有画面"
+            if body.image_action == "review"
+            else run.instruction or "生成样张"
             if body.image_action == "sample"
             else run.instruction or "生成图片式 PPT",
             details={"skill": body.skill, "image_action": body.image_action},
         )
     )
-    await add_event(session, run, "queued", {"message": "整页生图任务已保存，等待执行"})
+    await add_event(
+        session,
+        run,
+        "queued",
+        {
+            "message": f"复核 {len(saved)} 页已有图片，审核意见将显示在任务中"
+            if body.image_action == "review"
+            else f"沿用 {len(saved)} 页已有图片，补齐审核与缺失页面"
+            if saved
+            else "整页生图任务已保存，等待执行"
+        },
+    )
     await session.commit()
     return run
 
@@ -210,8 +361,11 @@ async def finish_image_run(session, project, run, status, error):
     state.pop("active_run_id", None)
     for page in state.get("pages", []):
         if page["id"] in run.input["targets"] and page["status"] in {"generating", "pending"}:
-            page["status"], page["error"] = "failed", error or "任务已取消，可重试"
-            page["stage"] = "failed"
+            if run.input.get("image_action") == "review" and page.get("url"):
+                page.update(status="awaiting_review", stage="awaiting_review", error=None)
+            else:
+                page["status"], page["error"] = "failed", error or "任务已取消，可重试"
+                page["stage"] = "failed"
     ready = all(p["status"] == "ready" for p in state.get("pages", []))
     sample = next((p for p in state["pages"] if p["id"] == state.get("sample_id")), None)
     if sample and sample["status"] == "ready" and not state.get("sample_approved"):

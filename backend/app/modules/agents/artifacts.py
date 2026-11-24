@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.models import AgentArtifact, AgentDependency
+from app.modules.agents.runtime import execution_context
 
 
 async def inputs_for(session, run):
@@ -24,12 +25,24 @@ async def inputs_for(session, run):
 
 
 async def publish(session, run, kind, payload, refs):
+    context = execution_context.get()
+    cache = {
+        key: context.state[key]
+        for key in (
+            "cache_key",
+            "reused_artifact_id",
+            "restored_artifact_id",
+            "restored_repair_run_id",
+        )
+        if context and key in context.state
+    }
     artifact = AgentArtifact(
         id=uuid.uuid4(),
         run_id=run.id,
         artifact_key=f"result:v{run.attempt}",
         kind=kind,
         data={
+            **cache,
             "schema_version": 1,
             "producer_run_id": str(run.id),
             "producer_attempt": run.attempt,

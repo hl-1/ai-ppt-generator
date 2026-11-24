@@ -43,7 +43,13 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
-    max_jobs = 3
+    # Let independent text/image requests overlap, with one slot for dispatch/maintenance.
+    # Provider admission in budgets.py continues to cap each type across all roots.
+    max_jobs = (
+        max(1, min(get_settings().slide_concurrency, get_settings().skill_llm_concurrency))
+        + max(1, get_settings().skill_image_concurrency)
+        + 1
+    )
     # 整份生成在任务内部并发，耗时随页数增长，超时需要比大纲宽松得多
     job_timeout = 15 * 60
     max_tries = MAX_TRIES

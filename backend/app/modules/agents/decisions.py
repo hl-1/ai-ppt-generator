@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.modules.agents.budgets import root_limits
 from app.modules.agents.models import AgentCall, AgentDecision, AgentRun
 from app.modules.agents.orchestrator import ACTIVE
 from app.modules.agents.service import add_event
@@ -46,6 +47,15 @@ async def retry_workflow(session, project, root, request_key):
     failed = [r for r in rows if r.status in {"failed", "budget_exhausted"}]
     if not failed:
         raise HTTPException(409, "没有可补做的失败子任务，请根据输入冲突重新生成")
+    # An explicit retry may adopt a raised policy; usage and the original deadline are retained.
+    limits = root_limits(len(root.state.get("targets", [])))
+    root.state = {
+        **root.state,
+        "limits": {
+            key: max(value, root.state["limits"].get(key, 0)) for key, value in limits.items()
+        },
+        "budget_policy_version": 2,
+    }
     for row in rows:
         if row not in failed and row.status != "blocked":
             continue
@@ -71,7 +81,10 @@ async def retry_workflow(session, project, root, request_key):
         )
     )
     await add_event(
-        session, root, "retry_requested", {"message": "只补做失败任务，沿用已有产物与预算"}
+        session,
+        root,
+        "retry_requested",
+        {"message": "只补做失败任务，保留已有产物和累计用量", "limits": root.state["limits"]},
     )
     await session.commit()
     return root
@@ -123,7 +136,9 @@ async def decide_resend(session, project, root, body):
     if not remaining:
         paused = state.pop("paused_at", None)
         if paused:
-            root.deadline += datetime.now(UTC) - datetime.fromisoformat(paused)
+            duration = datetime.now(UTC) - datetime.fromisoformat(paused)
+            root.deadline += duration
+            state["paused_seconds"] = state.get("paused_seconds", 0) + duration.total_seconds()
         for descendant in descendants:
             if descendant.status in ACTIVE:
                 descendant.deadline = root.deadline

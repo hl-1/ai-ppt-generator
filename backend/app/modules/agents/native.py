@@ -156,7 +156,9 @@ async def draft_design(chat, payload, content, slide_id, theme, feedback=None):
     }
 
 
-async def review_candidates(chat, candidates, sources, *, model_review=True):
+async def review_candidates(
+    chat, candidates, sources, *, model_review=True, assess_legacy_gaps=False, content_only=False
+):
     manifest_hash = fingerprint(candidates)
     report = ReviewReport()
     for page_id, candidate in candidates.items():
@@ -182,6 +184,10 @@ async def review_candidates(chat, candidates, sources, *, model_review=True):
                 )
             )
         for index, gap in enumerate(candidate.get("gaps", [])):
+            if assess_legacy_gaps and candidate.get("gap_policy_version", 1) < 2:
+                # Old drafts mix unsupported claims with optional background/metadata warnings.
+                # The existing semantic audit must assess them against actual text and sources.
+                continue
             report.issues.append(
                 ReviewIssue(
                     issue_id=f"gap:{page_id}:{index}",
@@ -192,6 +198,17 @@ async def review_candidates(chat, candidates, sources, *, model_review=True):
                     acceptance="补充可定位证据或明确删去无法证实的结论",
                 )
             )
+        for index, warning in enumerate(candidate.get("warnings", [])):
+            report.issues.append(
+                ReviewIssue(
+                    issue_id=f"warning:{page_id}:{index}",
+                    severity="warning",
+                    owner="researcher",
+                    page_id=page_id,
+                    message=warning,
+                    acceptance="保持本页文案仅陈述已有来源支持的内容",
+                )
+            )
     if model_review:
         semantic = await chat.complete(
             ReviewReport,
@@ -199,9 +216,22 @@ async def review_candidates(chat, candidates, sources, *, model_review=True):
                 "只读审核候选全稿的事实、引用、重复、完整性和可读性。只输出JSON issues。每"
                 "项定位 page_id、owner、证据和验收条件。不得要求固定摘要页或决策页；不要"
                 "报告主观风格偏好为error。page_id只能使用候选清单键。"
+                "旧候选的gaps可能含非阻塞资料提示：只将当前文案无依据的事实、来源冲突或"
+                "明确要求缺失的内容列为error。未被本页声称的其他章节、未要求实时核验时"
+                "缺少官网更新时间等列为warning。不能把实际无依据的断言降为warning。"
+                "本次独立依据当前文案和原始资料判断，不沿用历史审核状态。"
+                "message每项只用一句简短原因，指出哪句内容与哪项依据不符；"
+                "不写负责人、验收条件、修改建议、流程说明或重复背景。"
+                + (
+                    "此审核只核对文案和讲稿的来源、关系、遗漏及重复，不检查图片或布局。"
+                    "内部source_refs用于溯源，无需显示在文案中。"
+                    "只返回owner为content或researcher的问题；警告不阻止生图。"
+                    if content_only
+                    else ""
+                )
             ),
             user=json.dumps({"candidates": candidates, "sources": sources}, ensure_ascii=False),
-            purpose="审核候选整稿",
+            purpose="核对文案与来源" if content_only else "审核候选整稿",
             max_tokens=6000,
         )
         if any(i.page_id not in candidates for i in semantic.issues):

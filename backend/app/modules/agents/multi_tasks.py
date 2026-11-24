@@ -16,7 +16,7 @@ from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
 from app.infrastructure.llm.errors import InvalidModelOutputError
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key
-from app.modules.agents import image_workflow, outbox
+from app.modules.agents import image_workflow, outbox, planning_cache
 from app.modules.agents.artifacts import inputs_for, publish
 from app.modules.agents.budgets import CapacityDeferred
 from app.modules.agents.contracts import fingerprint
@@ -90,12 +90,56 @@ async def require_tool(run, name):
 
 
 async def perform(run, root, refs, worker):
+    cached = await planning_cache.lookup(run, root, refs)
+    if cached is not None:
+        return cached
+    return await _perform(run, root, refs, worker)
+
+
+async def _perform(run, root, refs, worker):
     chat = chat_for(root, worker)
     payloads = {r["kind"]: r["payload"] for r in refs}
     sid = run.input.get("page_id")
     image = root.skill_name in IMAGE_METHODS
     feedback = run.input.get("feedback")
+    if run.stage == "saved_review":
+        from app.modules.image_decks.review_tools import build_saved_review_tool
+
+        await require_tool(run, "review_saved_slide")
+        version = root.input["saved_candidates"][sid]["version"]
+        design = root.input.get("saved_design") or root.input.get("design_plan") or {
+            "visual_system": root.input["bundle"]["style_text"]
+        }
+        review = build_saved_review_tool(run, root, chat, version, design)
+        return "saved_review", await review.ainvoke({"page_id": sid, "version_id": version["id"]})
+    saved = (
+        root.input.get("saved_candidates", {}).get(sid) if run.input.get("reuse_saved") else None
+    )
+    if saved and run.stage in {"content", "visual_plan", "image"}:
+        version = copy.deepcopy(saved["version"])
+        execution_context.get().state["restored_artifact_id"] = saved["artifact_id"]
+        if saved.get("repair_run_id"):
+            execution_context.get().state["restored_repair_run_id"] = saved["repair_run_id"]
+        await execution_context.get().emit(
+            "image_reused", {"message": "已沿用本页保存的图片与文案，正在补齐审核"}
+        )
+        if run.stage == "image":
+            version["source_review"] = await image_workflow.approved_source_review(
+                run, root, version
+            )
+            return "image", version
+        return ("content" if run.stage == "content" else "visual_plan"), version
     if run.stage == "plan":
+        if image and root.input.get("image_pipeline_version", 1) >= 2:
+            # The user has already confirmed the page manifest; dispatch needs no model decision.
+            return "deck_plan", {
+                "goal": root.input["title"],
+                "audience_summary": root.input.get("audience")
+                or "按已确认大纲面向既定受众说明主题",
+                "terminology": [],
+                "targets": root.input["targets"],
+                "page_count_mode": root.input.get("page_count_mode", "fixed"),
+            }
         data = {
             "title": root.input["title"],
             "audience": root.input.get("audience", ""),
@@ -133,6 +177,11 @@ async def perform(run, root, refs, worker):
     if run.stage == "evidence":
         await require_tool(run, "search_project_sources")
         entries = copy.deepcopy(root.input.get("sources", []))
+        if (
+            set(root.input["targets"]) <= root.input.get("saved_candidates", {}).keys()
+            and not feedback
+        ):
+            return "evidence", {"entries": entries, "conflicts": [], "gaps": []}
         gaps = []
         if feedback and get_settings().firecrawl_api_key:
             await require_tool(run, "search_web")
@@ -172,10 +221,99 @@ async def perform(run, root, refs, worker):
             "conflicts": assessment.conflicts,
             "gaps": gaps + assessment.gaps,
         }
+    if run.stage == "sample_bundle":
+        await require_tool(run, "plan_sample_slide")
+        return "sample_bundle", await image_workflow.sample_bundle(
+            chat, root.input, root.instruction
+        )
+    if run.stage == "sample_review":
+        await require_tool(run, "review_visual_slide")
+        candidate = root.input["continuation_sample"]
+        image = copy.deepcopy(candidate["version"])
+        await require_tool(run, "review_deck")
+        gap_assessment = None
+        if image.get("gaps"):
+            gap_assessment = (
+                await image_workflow.reassess_sample_gaps(chat, root.input, image)
+            ).model_dump()
+            image["gaps"] = gap_assessment["blocking_gaps"]
+            if image["gaps"]:
+                raise ValueError("已有样张仍有待补充的事实依据：" + "；".join(image["gaps"]))
+        # Review the saved image itself; never resend the original paid image request.
+        design = root.input.get("design_plan") or {
+            "visual_system": root.input["bundle"]["style_text"]
+        }
+        visual = await image_workflow.review_image(
+            chat, {**root.input, "sample_key": None}, image, design
+        )
+        if not visual["acceptable"]:
+            raise ValueError(
+                "已有样张审核未通过，请修改或重新生成样张：" + "；".join(visual["issues"])
+            )
+        sources = {s["ref"]: s for s in root.input["sources"] + image.get("source_entries", [])}
+        report = await review_candidates(
+            chat,
+            {candidate["page_id"]: image_workflow.review_candidate(image, visual)},
+            list(sources.values()),
+        )
+        errors = [i["message"] for i in report["issues"] if i["severity"] == "error"]
+        if errors:
+            raise ValueError("已有样张内容审核未通过，请修改或重新生成样张：" + "；".join(errors))
+        if gap_assessment:
+            report["issues"].extend(
+                {
+                    "issue_id": f"sample-gap:{i}",
+                    "severity": "warning",
+                    "owner": "researcher",
+                    "page_id": candidate["page_id"],
+                    "message": message,
+                    "acceptance": "保持本页只使用已有来源支持的内容",
+                }
+                for i, message in enumerate(gap_assessment["warnings"])
+            )
+        return "sample_review", {
+            "version_id": image["id"],
+            "visual_review": visual,
+            "review": report,
+            "issues": report["issues"],
+            "gap_assessment": gap_assessment,
+        }
     if run.stage == "visual_system":
+        if "sample_bundle" in payloads:
+            return "visual_system", payloads["sample_bundle"]["visual_system"]
+        if root.input.get("saved_design"):
+            return "visual_system", root.input["saved_design"]
+        if set(root.input["targets"]) <= root.input.get("saved_candidates", {}).keys():
+            return "visual_system", {
+                "core_message": root.input["title"],
+                "visual_system": root.input["bundle"]["style_text"],
+                "speaking_style": "沿用已有页面的讲稿与风格",
+                "slides": [],
+            }
         await require_tool(run, "plan_deck_design")
         return "visual_system", await image_workflow.design_deck(chat, root.input, root.instruction)
+    if run.stage == "content_review":
+        await require_tool(run, "review_deck")
+        by_producer = {r["producer_run_id"]: r["payload"] for r in refs if r["kind"] == "content"}
+        candidates = {
+            page_id: {
+                **by_producer[producer_id],
+                "source_refs": next(
+                    p.get("source_refs", []) for p in root.input["pages"] if p["id"] == page_id
+                ),
+            }
+            for page_id, producer_id in root.state["content"].items()
+        }
+        sources = {s["ref"]: s for s in root.input["sources"]}
+        for candidate in candidates.values():
+            sources.update({s["ref"]: s for s in candidate.get("source_entries", [])})
+        report = await review_candidates(
+            chat, candidates, list(sources.values()), assess_legacy_gaps=True, content_only=True
+        )
+        return "content_review", {**report, "content_run_ids": root.state["content"]}
     if run.stage == "content":
+        if "sample_bundle" in payloads:
+            return "content", payloads["sample_bundle"]["content"]
         await require_tool(run, "draft_page_content")
         evidence = payloads.get("evidence", {})
         feedback = {
@@ -212,6 +350,8 @@ async def perform(run, root, refs, worker):
 
         return "design", await resolve_assets(run, root, payloads["design"], worker)
     if run.stage == "visual_plan":
+        if "sample_bundle" in payloads:
+            return "visual_plan", payloads["sample_bundle"]["visual_plan"]
         await require_tool(run, "plan_visual_slide")
         page = next(p for p in root.input["pages"] if p["id"] == sid)
         return "visual_plan", await image_workflow.plan_page(
@@ -228,6 +368,19 @@ async def perform(run, root, refs, worker):
             run, root, payloads["visual_plan"], worker, feedback
         )
     if run.stage == "review_image":
+        if root.input.get("image_action") == "review":
+            from app.modules.image_decks.review_tools import build_saved_review_tool
+
+            await require_tool(run, "review_saved_slide")
+            review = build_saved_review_tool(
+                run, root, chat, payloads["image"], payloads["visual_system"]
+            )
+            return "visual_review", await review.ainvoke(
+                {
+                    "page_id": sid,
+                    "version_id": payloads["image"]["id"],
+                }
+            )
         await require_tool(run, "review_visual_slide")
         return "visual_review", await image_workflow.review_image(
             chat, root.input, payloads["image"], payloads["visual_system"]
@@ -252,7 +405,27 @@ async def perform(run, root, refs, worker):
         sources = {s["ref"]: s for s in root.input["sources"]}
         for candidate in candidates.values():
             sources.update({s["ref"]: s for s in candidate.get("source_entries", [])})
-        result = await review_candidates(chat, candidates, list(sources.values()))
+        prechecked = image and root.input.get("image_pipeline_version", 1) >= 4
+        if prechecked:
+            # Source verification already gated every image. Finalization only aggregates visual QA.
+            async with async_session_factory() as session:
+                preflight = await session.get(AgentRun, uuid.UUID(root.state["preflight_task"]))
+            if preflight.status != "completed" or any(
+                i["severity"] == "error" for i in preflight.result["issues"]
+            ):
+                raise ValueError("来源校验尚未通过，不能发布图片")
+        result = await review_candidates(
+            chat,
+            candidates,
+            list(sources.values()),
+            assess_legacy_gaps=image,
+            model_review=not prechecked,
+        )
+        if prechecked:
+            seen = {fingerprint(i) for i in result["issues"]}
+            result["issues"].extend(
+                i for i in preflight.result["issues"] if fingerprint(i) not in seen
+            )
         if not image:
             from app.modules.decks.models import Slide
             from app.modules.decks.quality import build_quality_report
@@ -320,10 +493,78 @@ async def projection(session, project, root, run, kind, result):
         raise ValueError("图片项目输入或运行归属已变化")
     sid = run.input.get("page_id")
     page = next((p for p in state["pages"] if p["id"] == sid), None)
-    if kind == "visual_system":
+    if kind == "saved_review":
+        version = next(v for v in page["versions"] if v["id"] == result["version_id"])
+        if page.get("url") != version["url"]:
+            raise ValueError("当前图片版本已变化，不能写入过期审核结果")
+        version["review"] = result["visual_review"]
+        version["source_review"] = result["source_review"]
+        page.update(
+            source_review=result["source_review"],
+            status="ready" if result["acceptable"] else "failed",
+            stage="ready" if result["acceptable"] else "failed",
+            error=None if result["acceptable"] else "本页有待处理的审核意见",
+            completed_run_id=str(root.id),
+        )
+    elif kind == "content_review":
+        errors = [i for i in result["issues"] if i["severity"] == "error"]
+        for target in state["pages"]:
+            if target["id"] in root.input["targets"]:
+                target["source_review"] = {
+                    "acceptable": not errors,
+                    "run_id": str(run.id),
+                    "issues": [i for i in result["issues"] if i["page_id"] == target["id"]],
+                }
+                if root.input.get("image_action") == "review":
+                    page_errors = [i for i in errors if i["page_id"] == target["id"]]
+                    target["source_review"]["acceptable"] = not page_errors
+                    version = next(
+                        (
+                            v
+                            for v in target.get("versions", [])
+                            if v.get("url") == target.get("url")
+                        ),
+                        None,
+                    )
+                    if version:
+                        version["source_review"] = copy.deepcopy(target["source_review"])
+                    if page_errors:
+                        target.update(
+                            status="failed",
+                            stage="failed",
+                            error="来源复核未通过：" + "；".join(i["message"] for i in page_errors),
+                        )
+    elif kind == "visual_system":
         state["design_plan"] = result
         state["design_sample_version"] = root.input.get("sample_version")
+        state["design_instruction"] = root.instruction
+        state["design_pipeline_version"] = root.input.get("image_pipeline_version", 1)
+        state["design_contract"] = root.input["role_specs"]["design"]["content_hash"]
+    elif kind == "sample_review":
+        version = next(v for v in page["versions"] if v["id"] == result["version_id"])
+        version["review"] = result["visual_review"]
+        if result.get("gap_assessment"):
+            version["original_gaps"] = version.get("original_gaps", version.get("gaps", []))
+            version["gap_assessment"] = result["gap_assessment"]
+            version["gaps"] = result["gap_assessment"]["blocking_gaps"]
+        page.update(
+            selected_version=version["id"],
+            url=version["url"],
+            status="ready",
+            stage="ready",
+            visible_text=version["visible_text"],
+            speaker_notes=version["speaker_notes"],
+            prompt=version["prompt"],
+            completed_run_id=str(root.id),
+            error=None,
+        )
+        state.update(sample_approved=True, approved_sample_version=version["id"])
     elif kind == "visual_plan":
+        if result.get("direction") and state.get("design_plan"):
+            design = state["design_plan"]
+            design["slides"] = [s for s in design.get("slides", []) if s["page_id"] != sid] + [
+                result["direction"]
+            ]
         page.update(
             prompt=result["prompt"],
             visible_text=result["visible_text"],
@@ -331,7 +572,13 @@ async def projection(session, project, root, run, kind, result):
             stage="image",
         )
     elif kind == "image":
-        page["versions"] = [*page.get("versions", []), result]
+        existing = next((v for v in page.get("versions", []) if v["id"] == result["id"]), None)
+        if existing:
+            if existing["url"] != result["url"] or existing["sha256"] != result["sha256"]:
+                raise ValueError("已有图片版本内容已变化，不能覆盖")
+            existing["source_review"] = result.get("source_review")
+        else:
+            page["versions"] = [*page.get("versions", []), result]
         page.update(url=result["url"], stage="reviewing", status="generating")
     elif kind == "visual_review":
         version = next(v for v in page["versions"] if v["id"] == result["version_id"])
@@ -346,7 +593,12 @@ async def projection(session, project, root, run, kind, result):
                 error=None,
             )
         else:
-            page.update(status="pending", stage="repairing", error="；".join(result["issues"]))
+            review_only = root.input.get("image_action") == "review"
+            page.update(
+                status="failed" if review_only else "pending",
+                stage="failed" if review_only else "repairing",
+                error="；".join(result["issues"]) or "图片审核未通过，请查看审核意见",
+            )
     state["revision"] = state.get("revision", 0) + 1
     project.image_deck = state
 
@@ -440,8 +692,13 @@ async def execute_multi_agent_run(worker, run_id):
                 "stage": run.stage,
                 "page_id": run.input.get("page_id"),
             }
+            if data.get("tool") == "review_saved_slide":
+                safe.update(tool="review_saved_slide", version_id=data.get("version_id"))
+                if kind == "tool_completed":
+                    safe["acceptable"] = data.get("result", {}).get("acceptable")
             await add_event(session, row, kind, safe)
             if row.id != parent_row.id:
+                parent_row.state = {**parent_row.state, "progress": safe["message"]}
                 await add_event(session, parent_row, "child_progress", safe)
             await session.commit()
 

@@ -15,7 +15,9 @@ from app.infrastructure.llm.skill import skill_api_key
 from app.infrastructure.storage import get_storage
 from app.infrastructure.storage.media import load_image, media_key_from_url, media_url, store_image
 from app.modules.agents.models import AgentRun
+from app.modules.agents.native import review_candidates
 from app.modules.agents.runtime import BudgetExhausted, RunCancelled, execution_context
+from app.modules.image_decks.citations import visible_copy, without_internal_refs
 from app.modules.image_decks.planner import (
     align_sample_style,
     image_prompt,
@@ -138,6 +140,12 @@ async def execute_image_deck(run, worker, model):
                     "user_instruction": run.instruction,
                 },
             )
+            plan = plan.model_copy(
+                update={
+                    "visible_text": visible_copy(plan.visible_text),
+                    "speaker_notes": without_internal_refs(plan.speaker_notes),
+                }
+            )
             prompt = image_prompt(
                 style,
                 design,
@@ -164,6 +172,24 @@ async def execute_image_deck(run, worker, model):
                 "artifact_ready", {"message": f"第 {page['position']} 页提示词已保存"}
             )
 
+    # Historical single-agent entry points use the same order: source approval before images.
+    await _run_jobs([prepare_page(page) for page in pages])
+    candidates = {}
+    for page in pages:
+        if page["id"] in snapshot["targets"] and page.get("completed_run_id") != str(run.id):
+            current = await _current_page(run, page["id"])
+            candidates[page["id"]] = {
+                "visible_text": current["visible_text"],
+                "speaker_notes": current["speaker_notes"],
+                "source_refs": plans[page["id"]].get("source_refs", []),
+            }
+    approval = await review_candidates(chat, candidates, snapshot["sources"], content_only=True)
+    if any(i["severity"] == "error" for i in approval["issues"]):
+        raise ValueError(
+            "生图前来源校验未通过，未发送生图请求："
+            + "；".join(i["message"] for i in approval["issues"] if i["severity"] == "error")
+        )
+    await _update(run, None, source_review=approval)
     async with httpx.AsyncClient() as client:
         provider = worker.get("skill_image_provider") or SlideImageProvider(
             snapshot["model_config"], client
@@ -179,6 +205,12 @@ async def execute_image_deck(run, worker, model):
                 # Each page advances as soon as its own prompt is checkpointed.
                 await prepare_page(current)
                 current = await _current_page(run, page["id"])
+                current["visible_text"] = visible_copy(current["visible_text"])
+                current["speaker_notes"] = without_internal_refs(current["speaker_notes"])
+                await _update(
+                    run, page["id"], visible_text=current["visible_text"],
+                    speaker_notes=current["speaker_notes"],
+                )
                 prompt = current["prompt"]
                 versions = current.get("versions", [])
                 for attempt in range(2):
@@ -203,6 +235,7 @@ async def execute_image_deck(run, worker, model):
                         image_refs = (
                             references if snapshot["model_config"].get("references_enabled") else []
                         )
+                        prompt = without_internal_refs(prompt)
                         data = await provider.generate(prompt, image_refs or None)
                     width, height = validate_image(data)
                     key = store_image(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -33,7 +34,10 @@ def public_run(run: AgentRun) -> RunPublic:
             "regenerate_all",
             "input_version",
             "image_action",
+            "sample_planning",
+            "sample_version_id",
             "page_count",
+            "reuse_page_count",
             "page_id",
             "page_title",
             "page_position",
@@ -44,7 +48,12 @@ def public_run(run: AgentRun) -> RunPublic:
     result.role_progress = run.state.get("role_progress", {})
     result.repair_round = run.state.get("repair_round", 0)
     result.usage = run.state.get("usage", {})
+    result.limits = run.state.get("limits", {})
     result.progress = run.state.get("progress", "")
+    result.paused_at = (
+        datetime.fromisoformat(run.state["paused_at"]) if run.state.get("paused_at") else None
+    )
+    result.paused_seconds = run.state.get("paused_seconds", 0)
     return result
 
 
@@ -105,6 +114,8 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
             or old.input.get("revision") != body.revision
             or old.input.get("regenerate_all") != body.regenerate_all
             or old.input.get("image_action", "all") != body.image_action
+            or old.input.get("sample_planning", "standard") != body.sample_planning
+            or old.input.get("sample_version_id") != body.sample_version_id
             or (body.execution_mode is not None and old.execution_mode != body.execution_mode)
         ):
             raise HTTPException(409, "请求标识已用于其他内容")

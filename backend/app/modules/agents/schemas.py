@@ -25,7 +25,9 @@ class RunCreate(BaseModel):
     request_key: str = Field(min_length=1, max_length=100)
     slide_id: uuid.UUID | None = None
     revision: int | None = Field(default=None, ge=0)
-    image_action: Literal["sample", "all", "slide"] = "all"
+    image_action: Literal["sample", "all", "slide", "review"] = "all"
+    sample_planning: Literal["standard", "combined"] = "standard"
+    sample_version_id: str | None = Field(default=None, min_length=1, max_length=64)
     regenerate_all: bool = False
 
 
@@ -55,7 +57,10 @@ class RunPublic(BaseModel):
     created_at: datetime
     updated_at: datetime
     usage: dict = Field(default_factory=dict)
+    limits: dict = Field(default_factory=dict)
     progress: str = ""
+    paused_at: datetime | None = None
+    paused_seconds: float = 0
 
 
 class MessagePublic(BaseModel):
