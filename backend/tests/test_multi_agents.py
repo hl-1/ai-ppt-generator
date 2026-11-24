@@ -1683,7 +1683,12 @@ async def test_review_action_preserves_images_even_when_review_fails(client, mon
     response = await client.post(
         base + "/image-deck/generate",
         headers=headers,
-        json={"request_key": "review-only", "action": "review", "revision": before["revision"]},
+        json={
+            "request_key": "review-only",
+            "action": "review",
+            "review_all": True,
+            "revision": before["revision"],
+        },
     )
     assert response.status_code == 202, response.text
     target_count = 4 if mode == "missing" else 5
@@ -1731,7 +1736,8 @@ async def test_review_action_preserves_images_even_when_review_fails(client, mon
         assert page.get("visible_text") == old.get("visible_text")
         assert len(page["versions"]) == len(old["versions"])
     if mode.endswith("error"):
-        assert "复核完成：4/5 页通过" in done.error
+        assert "复核结果：4 页通过" in done.error
+        assert "审核不通过" in done.error
         assert sum(p["status"] == "ready" for p in after["pages"]) == 4
         failed = [p for p in after["pages"] if p["status"] == "failed"]
         assert len(failed) == 1
@@ -1744,6 +1750,112 @@ async def test_review_action_preserves_images_even_when_review_fails(client, mon
     else:
         assert all(p["status"] == "ready" for p in after["pages"])
         assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 200
+
+
+async def test_review_execution_failure_is_separate_from_rejection_and_old_opinions(
+    client, monkeypatch
+):
+    from app.modules.image_decks import review_tools
+
+    headers, base, _ = await completed_image_deck(client)
+    async with async_session_factory() as session:
+        project = await session.get(Project, uuid.UUID(base.split("/")[-1]))
+        state = copy.deepcopy(project.image_deck)
+        failed_id = state["pages"][0]["id"]
+        state["pages"][0]["versions"][-1]["review"] = {
+            "acceptable": False,
+            "issues": ["旧意见：缺少官网更新时间"],
+        }
+        project.image_deck = state
+        await session.commit()
+    original_review = review_tools.review_candidates
+
+    async def check(chat, candidates, *args, **kwargs):
+        if failed_id in candidates:
+            raise ValueError("模型未返回有效内容，请重试")
+        return await original_review(chat, candidates, *args, **kwargs)
+
+    monkeypatch.setattr(review_tools, "review_candidates", check)
+    before = (await client.get(base + "/image-deck", headers=headers)).json()
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "mixed-review",
+            "action": "review",
+            "review_all": True,
+            "revision": before["revision"],
+        },
+    )
+    assert response.status_code == 202, response.text
+    done = await drain(response.json()["id"], {"skill_chat_model": Model(image_bad_once=True)})
+    assert done.status == "failed"
+    assert done.result["attempted"] == 5
+    assert done.result["reviewed"] == 4
+    assert done.result["passed"] == 3
+    assert done.result["rejected"] == 1
+    assert len(done.result["execution_failures"]) == 1
+    assert "审核不通过" in done.error and "执行失败，请重试" in done.error
+    after = (await client.get(base + "/image-deck", headers=headers)).json()
+    failed = next(p for p in after["pages"] if p["id"] == failed_id)
+    assert failed["status"] == "awaiting_review" and failed["error"] is None
+    assert failed["review_attempt"]["status"] == "error"
+    assert failed["review_attempt"]["error"] == "模型未返回有效内容，请重试"
+    assert failed["versions"][-1]["review"]["issues"] == ["旧意见：缺少官网更新时间"]
+    assert after["review_page_count"] == 2 and after["review_all_page_count"] == 5
+    # Old failed runs without the new checkpoint get the same honest projection.
+    async with async_session_factory() as session:
+        project = await session.get(Project, uuid.UUID(base.split("/")[-1]))
+        state = copy.deepcopy(project.image_deck)
+        next(p for p in state["pages"] if p["id"] == failed_id).pop("review_attempt")
+        project.image_deck = state
+        await session.commit()
+    legacy = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert (
+        next(p for p in legacy["pages"] if p["id"] == failed_id)["review_attempt"]
+        == failed["review_attempt"]
+    )
+
+
+async def test_default_review_only_retries_pending_pages_and_full_review_is_explicit(client):
+    headers, base, _ = await completed_image_deck(client)
+    async with async_session_factory() as session:
+        project = await session.get(Project, uuid.UUID(base.split("/")[-1]))
+        state = copy.deepcopy(project.image_deck)
+        state["pages"][0].update(status="awaiting_review", stage="awaiting_review")
+        pending_id = state["pages"][0]["id"]
+        project.image_deck = state
+        await session.commit()
+    before = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert before["review_page_count"] == 1 and before["review_all_page_count"] == 5
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "review-pending", "action": "review", "revision": before["revision"]},
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["input"]["page_count"] == 1
+    async with async_session_factory() as session:
+        job = await session.get(AgentRun, uuid.UUID(response.json()["id"]))
+        assert job.input["targets"] == [pending_id]
+    done = await drain(response.json()["id"], {"skill_chat_model": Model()})
+    assert done.status == "completed", done.error
+    after = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert after["review_page_count"] == 0 and after["review_all_page_count"] == 5
+    body = {"request_key": "full-review", "action": "review", "revision": after["revision"]}
+    assert (
+        await client.post(base + "/image-deck/generate", headers=headers, json=body)
+    ).status_code == 409
+    response = await client.post(
+        base + "/image-deck/generate", headers=headers, json={**body, "review_all": True}
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["input"]["page_count"] == 5
+    assert (
+        await client.post(base + "/image-deck/generate", headers=headers, json=body)
+    ).status_code == 409
+    done = await drain(response.json()["id"], {"skill_chat_model": Model()})
+    assert done.status == "completed", done.error
 
 
 async def test_saved_review_tool_rejects_other_versions_and_roles_before_model_calls():

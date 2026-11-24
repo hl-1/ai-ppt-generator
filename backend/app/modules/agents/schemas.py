@@ -32,6 +32,7 @@ class RunCreate(ImageEditScope):
     sample_planning: Literal["standard", "combined"] = "standard"
     sample_version_id: str | None = Field(default=None, min_length=1, max_length=64)
     regenerate_all: bool = False
+    review_all: bool = False
 
 
 class RunPublic(BaseModel):

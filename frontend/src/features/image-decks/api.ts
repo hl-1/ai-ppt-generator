@@ -56,6 +56,7 @@ export interface ImagePage {
   requires_regeneration?: boolean
   source_review?: { acceptable: boolean; issues: { severity: string; message: string }[] }
   versions: ImageVersion[]
+  review_attempt?: { status: 'passed' | 'rejected' | 'error'; run_id: string; version_id: string; error?: string }
 }
 export function currentImageVersion(page?: ImagePage) {
   return page ? [...page.versions].reverse().find((version) => version.url === page.url) : undefined
@@ -99,6 +100,7 @@ export interface ImageDeck {
   local_repair_available?: boolean
   resume_page_count?: number
   review_page_count?: number
+  review_all_page_count?: number
 }
 export const imageDeckKey = (id: string) => ['projects', id, 'image-deck']
 export const imageGenerationKey = (id: string) => [...imageDeckKey(id), 'generate']
@@ -110,6 +112,7 @@ export interface ImageGenerateInput {
   slide_id?: string
   instruction?: string
   regenerate_all?: boolean
+  review_all?: boolean
   sample_planning?: 'standard' | 'combined'
   sample_version_id?: string
   selection?: ImageSelection

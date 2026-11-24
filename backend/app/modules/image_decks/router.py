@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from PIL import Image
 from pptx import Presentation
 from pptx.util import Pt
+from sqlalchemy import select
 
 from app.infrastructure.llm.skill import skill_api_key
 from app.infrastructure.storage.media import load_image, media_key_from_url
@@ -83,8 +84,24 @@ async def get_image_deck(project: OwnedProject, session: SessionDep):
                     and page.get("error") == previous.error
                 ):
                     page.update(status="awaiting_review", stage="awaiting_review", error=None)
+        elif (
+            previous
+            and previous.project_id == project.id
+            and previous.input.get("image_action") == "review"
+        ):
+            from app.modules.image_decks.review_jobs import project_review_failures
+
+            children = (
+                await session.scalars(
+                    select(AgentRun).where(
+                        AgentRun.root_run_id == previous.id, AgentRun.stage == "saved_review"
+                    )
+                )
+            ).all()
+            project_review_failures(state, previous, children)
     state["resume_page_count"] = 0
     state["review_page_count"] = 0
+    state["review_all_page_count"] = 0
     if state["fast_sample_available"] and not state["stale"] and not state.get("active_run_id"):
         from app.modules.image_decks.recovery import saved_candidates
 
@@ -111,7 +128,10 @@ async def get_image_deck(project: OwnedProject, session: SessionDep):
             state.get("approved_sample_version") or state.get("sample_candidate_version_id"),
             review_only=True,
         )
-        state["review_page_count"] = len(reviewable)
+        state["review_all_page_count"] = len(reviewable)
+        state["review_page_count"] = sum(
+            p["id"] in reviewable and p["status"] != "ready" for p in state["pages"]
+        )
     return state
 
 
@@ -133,6 +153,7 @@ async def generate(
             revision=body.revision,
             instruction=body.instruction,
             regenerate_all=body.regenerate_all,
+            review_all=body.review_all,
             selection=body.selection,
             edit_targets=body.edit_targets,
         ),

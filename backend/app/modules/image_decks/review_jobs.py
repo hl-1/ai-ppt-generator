@@ -1,11 +1,36 @@
 """Independent saved-page audits; one failed page never blocks another page."""
 
+import copy
 from datetime import UTC, datetime
 
 from app.core.config import get_settings
 from app.modules.agents import outbox
 from app.modules.agents.budgets import root_limits
 from app.modules.agents.service import TERMINAL, add_event
+
+
+def project_review_failures(state, root, children):
+    """Keep model execution failures separate from the last valid review verdict."""
+    frozen = root.input.get("saved_candidates", {})
+    for child in children:
+        if child.status not in TERMINAL or child.status == "completed":
+            continue
+        page_id = child.input.get("page_id")
+        expected = frozen.get(page_id, {}).get("version", {})
+        page = next((p for p in state.get("pages", []) if p["id"] == page_id), None)
+        if not page or page.get("url") != expected.get("url"):
+            continue
+        page.update(
+            status="awaiting_review",
+            stage="awaiting_review",
+            error=None,
+            review_attempt={
+                "status": "error",
+                "run_id": str(root.id),
+                "version_id": expected["id"],
+                "error": child.error or "复核执行未完成，请重试",
+            },
+        )
 
 
 async def initialize_reviews(session, root):
@@ -67,29 +92,51 @@ async def advance_reviews(session, project, root, children):
         child.status = "queued"
         await outbox.enqueue(session, child)
     done = [c for c in children if c.status in TERMINAL]
-    passed = [c for c in done if c.status == "completed" and (c.result or {}).get("acceptable")]
+    reviewed = [c for c in done if c.status == "completed" and c.result is not None]
+    passed = [c for c in reviewed if c.result.get("acceptable")]
+    rejected = [c for c in reviewed if not c.result.get("acceptable")]
+    errors = [c for c in done if c not in reviewed]
     root.state = {
         **root.state,
         "role_progress": role_progress(children),
-        "progress": f"已复核 {len(done)}/{len(children)} 页，{len(passed)} 页通过",
+        "progress": f"已处理 {len(done)}/{len(children)} 页，{len(passed)} 页通过"
+        + (f"，{len(errors)} 页执行失败" if errors else ""),
     }
     if len(done) == len(children):
-        failed = [c.input.get("page_position") for c in done if c not in passed]
+        state = copy.deepcopy(project.image_deck)
+        project_review_failures(state, root, errors)
+        project.image_deck = state
         root.result = {
             "image_deck": True,
-            "reviewed": len(done),
+            "attempted": len(done),
+            "reviewed": len(reviewed),
             "passed": len(passed),
-            "review": {"issues": [i for c in done for i in (c.result or {}).get("issues", [])]},
+            "rejected": len(rejected),
+            "execution_failures": [
+                {
+                    "page_id": c.input.get("page_id"),
+                    "position": c.input.get("page_position"),
+                    "message": c.error or "复核执行未完成，请重试",
+                }
+                for c in errors
+            ],
+            "review": {"issues": [i for c in reviewed for i in c.result.get("issues", [])]},
         }
-        message = (
-            (
-                f"复核完成：{len(passed)}/{len(done)} 页通过；第 "
-                + "、".join(str(p or "未知") for p in sorted(failed, key=lambda p: p or 0))
-                + " 页需处理"
+
+        def positions(items):
+            return "、".join(
+                str(p or "未知")
+                for p in sorted((c.input.get("page_position") for c in items), key=lambda p: p or 0)
             )
-            if failed
-            else None
-        )
+
+        message = f"复核结果：{len(passed)} 页通过"
+        if rejected:
+            message += f"；第 {positions(rejected)} 页审核不通过"
+        if errors:
+            message += f"；第 {positions(errors)} 页执行失败，请重试"
+        failed = bool(rejected or errors)
         if not failed:
             root.state = {**root.state, "progress": f"复核完成：{len(passed)} 页通过"}
-        await finish_root(session, project, root, "failed" if failed else "completed", message)
+        await finish_root(
+            session, project, root, "failed" if failed else "completed", message if failed else None
+        )

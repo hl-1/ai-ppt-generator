@@ -2762,6 +2762,11 @@ export interface components {
              */
             regenerate_all: boolean;
             /**
+             * Review All
+             * @default false
+             */
+            review_all: boolean;
+            /**
              * Sample Planning
              * @default standard
              * @enum {string}
@@ -4030,6 +4035,11 @@ export interface components {
              * @default false
              */
             regenerate_all: boolean;
+            /**
+             * Review All
+             * @default false
+             */
+            review_all: boolean;
         };
         /** RunPublic */
         RunPublic: {

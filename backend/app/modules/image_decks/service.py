@@ -83,6 +83,7 @@ def public_deck(project) -> dict:
     state.pop("model_config", None)
     state.pop("text_model_config", None)
     state.pop("design_plan", None)
+    state.pop("content_context", None)
     state.setdefault("revision", 0)
     state.setdefault("phase", "draft")
     state.setdefault("pages", [])
@@ -113,6 +114,8 @@ async def create_image_run(session, project, body):
 
     if body.image_action == "review" and (not enabled(body) or body.regenerate_all):
         raise HTTPException(422, "复核需要多智能体模式，且不能同时要求重新生成")
+    if body.review_all and body.image_action != "review":
+        raise HTTPException(422, "全量复核仅用于已有图片复核")
     if body.sample_planning == "combined" and (body.image_action != "sample" or not enabled(body)):
         raise HTTPException(422, "快速规划仅适用于多智能体模式的代表样张")
     if body.sample_version_id and (
@@ -218,10 +221,11 @@ async def create_image_run(session, project, body):
         targets = [
             p["id"]
             for p in state["pages"]
-            if body.image_action == "review" or body.regenerate_all or p["status"] != "ready"
+            if body.review_all or body.regenerate_all or p["status"] != "ready"
         ]
         if (
             not targets
+            and body.image_action != "review"
             and enabled(body)
             and state.get("workflow_review", {}).get("status") not in {None, "completed"}
         ):
@@ -283,6 +287,8 @@ async def create_image_run(session, project, body):
         if p["id"] in targets:
             p["status"], p["error"] = "pending", None
             p.pop("stage", None)
+            if body.image_action == "review":
+                p.pop("review_attempt", None)
     thread = await conversation(session, project)
     skill = load_skill(body.skill)
     run = AgentRun(
@@ -315,6 +321,7 @@ async def create_image_run(session, project, body):
             "slide_id": str(body.slide_id) if body.slide_id else None,
             "revision": body.revision,
             "regenerate_all": body.regenerate_all,
+            "review_all": body.review_all,
             "page_count": len(targets),
         },
         state={"prepared": {"kind": "image-deck"}},

@@ -501,6 +501,11 @@ async def projection(session, project, root, run, kind, result):
         version["source_review"] = result["source_review"]
         page.update(
             source_review=result["source_review"],
+            review_attempt={
+                "status": "passed" if result["acceptable"] else "rejected",
+                "run_id": str(root.id),
+                "version_id": result["version_id"],
+            },
             status="ready" if result["acceptable"] else "failed",
             stage="ready" if result["acceptable"] else "failed",
             error=None if result["acceptable"] else "本页有待处理的审核意见",

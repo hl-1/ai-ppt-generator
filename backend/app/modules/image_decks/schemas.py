@@ -50,6 +50,7 @@ class GenerateRequest(ImageEditScope):
     revision: int = Field(default=0, ge=0)
     instruction: str = Field(default="", max_length=2000)
     regenerate_all: bool = False
+    review_all: bool = False
     sample_planning: Literal["standard", "combined"] = "standard"
     sample_version_id: str | None = Field(default=None, min_length=1, max_length=64)
     selection: ImageSelection | None = None

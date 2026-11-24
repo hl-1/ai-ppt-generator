@@ -119,6 +119,7 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
             or old.input.get("slide_id") != (str(body.slide_id) if body.slide_id else None)
             or old.input.get("revision") != body.revision
             or old.input.get("regenerate_all") != body.regenerate_all
+            or old.input.get("review_all", False) != body.review_all
             or old.input.get("image_action", "all") != body.image_action
             or old.input.get("sample_planning", "standard") != body.sample_planning
             or old.input.get("sample_version_id") != body.sample_version_id

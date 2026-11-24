@@ -73,6 +73,8 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const sourceReview = currentVersion?.source_review ?? page?.source_review
   const cleanupComplete = currentVersion?.repair?.method === 'local-citation-removal-v2'
   const awaitingReview = page?.status === 'awaiting_review'
+  const reviewExecutionError = page?.review_attempt?.version_id === currentVersion?.id &&
+    page?.review_attempt?.status === 'error' ? page.review_attempt.error : undefined
   const previousReviewIssues = reviewReasons([
     ...(currentVersion?.review?.acceptable === false ? currentVersion.review.issues ?? [] : []),
     ...(sourceReview?.acceptable === false ? sourceReview.issues.map((issue) => issue.message) : []),
@@ -103,7 +105,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       }),
     onSuccess: refresh,
   })
-  const launch = (mode: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review', regenerateAll = false, samplePlanning: 'standard' | 'combined' = 'standard') => {
+  const launch = (mode: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review', regenerateAll = false, samplePlanning: 'standard' | 'combined' = 'standard', reviewAll = false) => {
     const slideId = page?.id
     generate.mutate(
       {
@@ -114,6 +116,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
         instruction: mode === 'slide' || mode === 'edit' ? instruction : undefined,
         edit_targets: mode === 'edit' && editTargets.length ? editTargets : undefined,
         regenerate_all: regenerateAll,
+        review_all: reviewAll,
         sample_planning: samplePlanning,
         sample_version_id: (mode === 'all' || mode === 'review') && !state?.sample_approved
           ? state?.sample_candidate_version_id ?? undefined : undefined,
@@ -263,6 +266,14 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       onSelect: () => unconfirm.mutate(outline.data!.revision),
     },
   ]
+  if ((state?.review_all_page_count ?? 0) > 0) {
+    moreActions.push({
+      label: `复核全部已保存图片（${state?.review_all_page_count} 页）`,
+      disabled: busy || !state?.text_configured || state?.stale,
+      hint: '包含已通过的页面，重新检查当前版本',
+      onSelect: () => launch('review', false, 'standard', true),
+    })
+  }
   if (page?.url) {
     moreActions.unshift({ label: '重新生成本页', disabled: busy || !state?.configured || state?.stale,
       hint: '调用生图接口生成新图片', onSelect: () => launch('slide') })
@@ -529,14 +540,15 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
             {awaitingReview && (
               <>
                 <div className="flex flex-wrap items-center gap-x-3">
-                  <p className="text-warning">尚未完成复核。</p>
+                  <p className="text-warning">{reviewExecutionError ? '复核执行失败，尚未得到新结论。' : '尚未完成复核。'}</p>
                   <button type="button" disabled={busy || !state?.text_configured || state?.stale || !reviewAvailable}
                     className="font-medium text-accent underline underline-offset-2 disabled:opacity-40"
-                    onClick={() => launch('review')}>一键复核（{state?.review_page_count} 页）</button>
+                    onClick={() => launch('review')}>{reviewExecutionError ? '重试待复核页面' : '一键复核'}（{state?.review_page_count} 页）</button>
                 </div>
+                {reviewExecutionError && <p role="alert" className="text-negative">{reviewExecutionError}</p>}
                 {!!previousReviewIssues.length && (
                   <details className="text-ink-muted">
-                    <summary className="cursor-pointer">上次审核意见（待复核）</summary>
+                    <summary className="cursor-pointer">历史审核意见（非本次结论）</summary>
                     <div className="max-h-24 overflow-auto">{previousReviewIssues.map((issue, index) => <p key={index}>{issue}</p>)}</div>
                   </details>
                 )}
