@@ -102,12 +102,18 @@ def _repair_lineage(page, version, repairs, allow_edits=False):
         expected_text = repaired_visible_text(
             original.get("visible_text", []), repair.get("removed_texts", [])
         )
-        if chat_edit and allow_edits:
+        remaining = chat_edit and repair.get("remaining_internal_refs", False)
+        if chat_edit:
             from app.modules.image_decks.edit_apply import edited_visible_text
 
-            expected_text = edited_visible_text(original, edit_preview(job)["operations"], False)
+            expected_text = edited_visible_text(
+                original, edit_preview(job)["operations"], remaining
+            )
+        expected_prompt = original.get("prompt", "")
+        if not remaining:
+            expected_prompt = without_internal_refs(expected_prompt)
         if (
-            current.get("prompt") != without_internal_refs(original.get("prompt", ""))
+            current.get("prompt") != expected_prompt
             or current.get("visible_text") != expected_text
             or any(current.get(key) != original.get(key) for key in ("width", "height"))
         ):

@@ -1,14 +1,16 @@
 """A fully erased source footer must not remain required by the visual review."""
 
+import copy
 import hashlib
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from app.modules.image_decks.citations import repaired_visible_text
 from app.modules.image_decks.local_repair import repair_image
-from app.modules.image_decks.recovery import _legacy_review_copy
+from app.modules.image_decks.recovery import _legacy_review_copy, _repair_lineage
 
 
 def footer_fixture():
@@ -72,3 +74,73 @@ def test_legacy_copy_requires_original_pixels_and_recorded_coverage(monkeypatch,
     original["sha256"] = "bad-checksum"
     with pytest.raises(ValueError, match="校验不一致"):
         _legacy_review_copy(page, version)
+
+
+def test_cleanup_recovers_confirmed_partial_edit_without_losing_provenance(monkeypatch):
+    original = {
+        "id": "original",
+        "url": "/api/v1/media/media/original.png",
+        "prompt": "Body [S1:3]",
+        "visible_text": ["Body [S1:3]", "Footer"],
+        "width": 1280,
+        "height": 720,
+    }
+    partial = {
+        **original,
+        "id": "partial",
+        "url": "/api/v1/media/media/partial.png",
+        "visible_text": ["Body [S1:3]", ""],
+        "repair": {
+            "method": "local-chat-edit-v2",
+            "original_version": "original",
+            "confirmed_by_user": True,
+            "remaining_internal_refs": True,
+            "outside_pixels_unchanged": True,
+        },
+    }
+    cleaned = {
+        **partial,
+        "id": "cleaned",
+        "url": "/api/v1/media/media/cleaned.png",
+        "prompt": "Body",
+        "visible_text": ["Body"],
+        "sha256": "verified",
+        "repair": {
+            "method": "local-citation-removal-v2",
+            "original_version": "partial",
+            "removed_texts": [],
+            "outside_pixels_unchanged": True,
+        },
+    }
+    edit = SimpleNamespace(
+        id="edit",
+        input={
+            "image_action": "edit",
+            "targets": ["page"],
+            "slide_id": "page",
+            "original": original,
+        },
+        result={
+            "page_id": "page",
+            "preview_url": partial["url"],
+            "applied_version_id": "partial",
+            "operations": [{"original_texts": ["Footer"], "replacement_text": ""}],
+        },
+    )
+    cleanup = SimpleNamespace(
+        id="cleanup",
+        input={"image_action": "repair", "targets": ["page"], "originals": {"page": partial}},
+        result={},
+    )
+    page = {"id": "page", "local_repair_result": {"version_id": "cleaned", "run_id": "cleanup"}}
+    monkeypatch.setattr("app.modules.image_decks.recovery._image_digest", lambda _: "verified")
+    for review_only in (False, True):
+        lineage = _repair_lineage(page, cleaned, [cleanup, edit], allow_edits=review_only)
+        assert lineage["original"] == original
+        assert lineage["versions"] == {"original", "partial", "cleaned"}
+    # A confirmed partial edit is valid history, but tampered history stays ineligible.
+    tampered = copy.deepcopy(cleanup)
+    tampered.input["originals"]["page"]["prompt"] = "Changed content"
+    assert _repair_lineage(page, cleaned, [tampered, edit], allow_edits=True) is None
+    partial["repair"]["confirmed_by_user"] = False
+    assert _repair_lineage(page, cleaned, [cleanup, edit], allow_edits=True) is None
