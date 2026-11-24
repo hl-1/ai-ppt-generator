@@ -3,12 +3,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { request } from '@/api/client'
 import { errorMessage } from '@/lib/errors'
 import { agentRunsKey, runIsActive, type AgentRun } from './api'
+import { reviewReasons } from '@/features/image-decks/reviewReasons'
 
 const roles: Record<string, string> = { coordinator: '总控', researcher: '资料', content: '内容', design: '设计', reviewer: '审核' }
-const stages: Record<string, string> = { plan: '确认计划', evidence: '核对资料', content: '撰写内容', design: '页面布局', assets: '候选配图', visual_system: '统一视觉方案', visual_plan: '图片设计', image: '生成图片', review_image: '检查图片', review: '审核整稿' }
+const stages: Record<string, string> = { saved_review: '复核已有图片', plan: '确认计划', sample_bundle: '规划代表样张', sample_review: '检查已有样张', evidence: '核对资料', content: '撰写内容', content_review: '生图前校验来源', design: '页面布局', assets: '候选配图', visual_system: '统一视觉方案', visual_plan: '图片设计', image: '生成图片', review_image: '检查图片', review: '汇总检查结果' }
 const statuses: Record<string, string> = { pending: '等待前序结果', queued: '排队中', running: '处理中', completed: '已完成', failed: '失败', blocked: '前序失败，未执行', cancelled: '已取消', budget_exhausted: '预算已用尽', superseded: '输入已失效', waiting_user: '等待确认' }
 
-interface Artifact { id: string; kind: string; data: { payload?: { issues?: { message: string; severity: string; page_id?: string; acceptance?: string }[]; entries?: { ref: string; heading?: string; locator?: string; url?: string }[]; gaps?: string[] } } }
+interface Artifact { id: string; kind: string; data: { payload?: { page_position?: number; issues?: { message: string; severity: string; page_id?: string; acceptance?: string }[]; entries?: { ref: string; heading?: string; locator?: string; url?: string }[]; gaps?: string[] } } }
 
 async function readAll<T>(path: string): Promise<T[]> {
   const rows: T[] = []
@@ -41,7 +42,7 @@ export function AgentRunDetails({ projectId, run }: { projectId: string; run: Ag
   return <div className="mt-2 space-y-2 text-sm">
     <p className="text-ink-muted">多智能体协作{run.repair_round > 0 ? ` · 第 ${run.repair_round} 轮修复` : ''}</p>
     <div className="flex flex-wrap gap-x-3 gap-y-1">{Object.entries(run.role_progress ?? {}).filter(([, progress]) => progress.total > 0).map(([role, progress]) => <span key={role}>{roles[role] ?? role} {progress.completed}/{progress.total}{progress.failed ? `（${progress.failed} 失败）` : ''}{progress.blocked ? `（${progress.blocked} 未执行）` : ''}</span>)}</div>
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details open={open || run.status === 'waiting_user'} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-accent">查看协作进度与审核记录</summary>
       <div className="mt-2 max-h-96 space-y-2 overflow-auto">
         {(error || children.error || artifacts.error) && <p role="alert" className="text-negative">{error ?? errorMessage(children.error ?? artifacts.error)}</p>}
@@ -52,16 +53,22 @@ export function AgentRunDetails({ projectId, run }: { projectId: string; run: Ag
           return <div key={child.id} className="border-l border-line pl-2">
           <p>{roles[child.agent_role ?? ''] ?? '任务'} · {stages[child.stage ?? ''] ?? child.stage} · {statuses[status] ?? status}</p>
           {child.input.page_id && <p className="text-xs text-ink-muted">{child.input.page_position ? `第 ${child.input.page_position} 页` : '目标页面'}{child.input.page_title ? ` · ${child.input.page_title}` : ''}</p>}
-          {(child.error || blocked) && <p className={status === 'blocked' ? 'text-ink-muted' : 'text-negative'}>{child.error ?? '协作已因前序失败停止，本任务未执行'}</p>}
+          {(child.error || blocked) && <div className={status === 'blocked' ? 'text-ink-muted' : 'text-negative'}>{reviewReasons([child.error ?? '前序检查失败，本页未执行']).map((reason) => <p key={reason}>{reason}</p>)}</div>}
           {child.status === 'waiting_user' && <div><p>请求可能已计费，确认重发可能再次计费。</p><button type="button" disabled={pending} onClick={() => void resend(child)} className="text-accent disabled:opacity-40">确认重发这次请求</button></div>}
         </div>})}
-        {artifacts.data?.filter((a) => a.kind === 'review' || a.kind === 'evidence').map((a) => <div key={a.id}>
+        {artifacts.data?.filter((a) => ['review', 'content_review', 'sample_review', 'saved_review', 'evidence'].includes(a.kind)).map((a) => <div key={a.id}>
+          {a.kind === 'content_review' && <p className="font-medium">生图前来源校验</p>}
+          {a.kind === 'saved_review' && <p className="font-medium">第 {a.data.payload?.page_position ?? '?'} 页复核记录</p>}
           {a.kind === 'review' && <p className="font-medium">审核记录</p>}
-          {a.data.payload?.issues?.map((issue, index) => <p key={index} className={issue.severity === 'error' ? 'text-negative' : 'text-ink-muted'}>{issue.message}{issue.acceptance ? `；验收：${issue.acceptance}` : ''}</p>)}
+          {a.kind === 'sample_review' && <p className="font-medium">已有样张审核记录</p>}
+          {a.data.payload?.issues?.map((issue, index) => <div key={index} className={issue.severity === 'error' ? 'text-negative' : 'text-ink-muted'}>{reviewReasons([issue.message]).map((reason) => <p key={reason}>{reason}</p>)}</div>)}
           {a.data.payload?.gaps?.map((gap, index) => <p key={index}>资料缺口：{gap}</p>)}
           {a.data.payload?.entries?.map((source, index) => <p key={index} className="text-xs text-ink-muted">{source.ref} · {source.heading ?? source.locator ?? source.url ?? '项目材料'}</p>)}
         </div>)}
-        {run.usage && <p className="text-xs text-ink-muted">模型调用 {run.usage.model_calls ?? 0} 次 · 图片 {run.usage.images ?? 0} 张 · Token {run.usage.tokens ?? 0}（含未结算预留）</p>}
+        {run.usage && <div className="space-y-1 text-xs text-ink-muted">
+          <p>模型调用 {run.usage.model_calls ?? 0}{run.limits?.model_calls ? ` / ${run.limits.model_calls}` : ''} 次 · 图片 {run.usage.images ?? 0}{run.limits?.images ? ` / ${run.limits.images}` : ''} 张</p>
+          <p>Token 额度使用 {(run.usage.tokens ?? 0).toLocaleString()}{run.limits?.tokens ? ` / ${run.limits.tokens.toLocaleString()}` : ''}{run.usage.reserved_tokens ? `（其中 ${run.usage.reserved_tokens.toLocaleString()} 为待结算预留）` : ''}</p>
+        </div>}
       </div>
     </details>
   </div>

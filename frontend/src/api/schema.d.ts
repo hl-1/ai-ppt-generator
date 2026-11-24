@@ -1347,6 +1347,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/image-deck/pages/{page_id}/apply-edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Image Edit */
+        post: operations["apply_image_edit_api_v1_projects__project_id__image_deck_pages__page_id__apply_edit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/image-deck/apply-edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Image Edits */
+        post: operations["apply_image_edits_api_v1_projects__project_id__image_deck_apply_edits_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/image-deck/approve-sample": {
         parameters: {
             query?: never;
@@ -1564,6 +1598,16 @@ export interface components {
              * @default 暂未发布或未取得对应日期空气质量预报
              */
             note: string;
+        };
+        /** ApplyImageEditRequest */
+        ApplyImageEditRequest: {
+            /** Revision */
+            revision: number;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
         };
         /** ApproveRequest */
         ApproveRequest: {
@@ -2690,6 +2734,8 @@ export interface components {
         };
         /** GenerateRequest */
         GenerateRequest: {
+            /** Edit Targets */
+            edit_targets?: components["schemas"]["ImageEditTarget"][];
             /** Request Key */
             request_key: string;
             /**
@@ -2697,7 +2743,7 @@ export interface components {
              * @default all
              * @enum {string}
              */
-            action: "sample" | "all" | "slide";
+            action: "sample" | "all" | "slide" | "repair" | "edit" | "review";
             /** Slide Id */
             slide_id?: string | null;
             /**
@@ -2715,6 +2761,15 @@ export interface components {
              * @default false
              */
             regenerate_all: boolean;
+            /**
+             * Sample Planning
+             * @default standard
+             * @enum {string}
+             */
+            sample_planning: "standard" | "combined";
+            /** Sample Version Id */
+            sample_version_id?: string | null;
+            selection?: components["schemas"]["ImageSelection"] | null;
         };
         /**
          * Glow
@@ -2983,6 +3038,18 @@ export interface components {
              */
             duplicates: number;
         };
+        /** ImageEditTarget */
+        ImageEditTarget: {
+            /**
+             * Page Id
+             * Format: uuid
+             */
+            page_id: string;
+            /** Version Id */
+            version_id: string;
+            /** Selections */
+            selections: components["schemas"]["ImageSelection"][];
+        };
         /** ImageGenerateRequest */
         ImageGenerateRequest: {
             /** Revision */
@@ -3048,6 +3115,17 @@ export interface components {
              * @default 1.777
              */
             aspect_ratio: number;
+        };
+        /** ImageSelection */
+        ImageSelection: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
         };
         /** InstructionCreate */
         InstructionCreate: {
@@ -3912,6 +3990,8 @@ export interface components {
         };
         /** RunCreate */
         RunCreate: {
+            /** Edit Targets */
+            edit_targets?: components["schemas"]["ImageEditTarget"][];
             /**
              * Skill
              * @enum {string}
@@ -3935,7 +4015,16 @@ export interface components {
              * @default all
              * @enum {string}
              */
-            image_action: "sample" | "all" | "slide";
+            image_action: "sample" | "all" | "slide" | "repair" | "edit" | "review";
+            selection?: components["schemas"]["ImageSelection"] | null;
+            /**
+             * Sample Planning
+             * @default standard
+             * @enum {string}
+             */
+            sample_planning: "standard" | "combined";
+            /** Sample Version Id */
+            sample_version_id?: string | null;
             /**
              * Regenerate All
              * @default false
@@ -4018,11 +4107,22 @@ export interface components {
             usage?: {
                 [key: string]: unknown;
             };
+            /** Limits */
+            limits?: {
+                [key: string]: unknown;
+            };
             /**
              * Progress
              * @default
              */
             progress: string;
+            /** Paused At */
+            paused_at?: string | null;
+            /**
+             * Paused Seconds
+             * @default 0
+             */
+            paused_seconds: number;
         };
         /** SelectVersionRequest */
         SelectVersionRequest: {
@@ -8375,6 +8475,77 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_image_edit_api_v1_projects__project_id__image_deck_pages__page_id__apply_edit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyImageEditRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_image_edits_api_v1_projects__project_id__image_deck_apply_edits_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyImageEditRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

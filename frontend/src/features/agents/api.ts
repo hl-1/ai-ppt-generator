@@ -1,6 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { request } from '@/api/client'
 import type { AiEditProposal } from '@/features/deck/types'
+import type { ImageEditTarget } from '@/features/image-decks/api'
+
+export interface ImageEditPreview {
+  page_id: string
+  position: number
+  title: string
+  preview_url: string
+}
 
 export interface AgentRun {
   id: string
@@ -21,10 +29,15 @@ export interface AgentRun {
     slide_id?: string
     slide_title?: string
     revision?: number
-    image_action?: 'sample' | 'all' | 'slide'
+    image_action?: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review'
+    selection?: { x: number; y: number; width: number; height: number } | null
+    edit_targets?: ImageEditTarget[]
+    sample_planning?: 'standard' | 'combined'
+    sample_version_id?: string | null
     page_count?: number
+    reuse_page_count?: number
   }
-  result: (AiEditProposal & { tools?: Record<string, unknown> }) | null
+  result: (AiEditProposal & { tools?: Record<string, unknown>; repaired?: number; manual?: { position: number; message: string; page_id?: string }[]; local_edit?: boolean; preview_url?: string; applied_version_id?: string; applied_versions?: Record<string, string>; edits?: ImageEditPreview[]; page_id?: string; message?: string }) | null
   error: string | null
   finish_reason: string | null
   cancel_requested: boolean
@@ -32,7 +45,10 @@ export interface AgentRun {
   created_at: string
   updated_at: string
   progress: string
+  paused_at?: string | null
+  paused_seconds?: number
   usage: Record<string, number>
+  limits: Record<string, number>
 }
 
 export const AGENT_UI_ENABLED = import.meta.env.VITE_AGENT_RUNS_ENABLED !== 'false'

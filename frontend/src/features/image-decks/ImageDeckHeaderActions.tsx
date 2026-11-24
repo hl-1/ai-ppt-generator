@@ -19,12 +19,14 @@ export interface ImageDeckAction {
 
 export function ImageDeckHeaderActions({
   primary,
+  secondary,
   exportDisabled,
   exporting,
   onExport,
   moreActions,
 }: {
   primary?: ImageDeckAction
+  secondary?: ImageDeckAction
   exportDisabled: boolean
   exporting: boolean
   onExport: (format: 'pptx' | 'pdf') => void
@@ -36,6 +38,12 @@ export function ImageDeckHeaderActions({
         <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
           {primary.pending && <Loader2 className="size-3.5 animate-spin" />}
           {primary.label}
+        </Button>
+      )}
+      {secondary && (
+        <Button size="sm" variant="ghost" disabled={secondary.disabled} onClick={secondary.onSelect}>
+          {secondary.pending && <Loader2 className="size-3.5 animate-spin" />}
+          {secondary.label}
         </Button>
       )}
       <MenuPopover

@@ -53,11 +53,13 @@ export function WorkspaceLayout({
   children,
   initialPane = 'chat',
   chatLabel = '对话',
+  paneRequest,
 }: {
   chat: ReactNode
   children: ReactNode
   initialPane?: 'chat' | 'preview'
   chatLabel?: string
+  paneRequest?: { pane: 'chat' | 'preview'; key: number }
 }) {
   const [pane, setPane] = useState(initialPane)
   const [previewOpen, setPreviewOpen] = useState(() => {
@@ -67,6 +69,12 @@ export function WorkspaceLayout({
       return true
     }
   })
+  useEffect(() => {
+    if (paneRequest) {
+      setPane(paneRequest.pane)
+      if (paneRequest.pane === 'preview') setPreviewOpen(true)
+    }
+  }, [paneRequest])
   const focusPreviewToggle = useRef(false)
   const layoutRef = useRef<HTMLDivElement>(null)
   const chatRef = useRef<HTMLElement>(null)
