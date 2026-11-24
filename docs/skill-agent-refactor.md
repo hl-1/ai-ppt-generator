@@ -63,7 +63,9 @@
 `MULTI_AGENT_ENABLED=true` 时，新原生正文和图片式生成使用 `multi-v1`，五类角色配置位于 `shared/agents/`。
 子任务通过版本产物交接，根任务等待时退出 Worker；任务级租约、共享预算和 outbox 负责恢复。
 原生候选通过独立审核和最多两轮定向修复后，一次事务发布；图片式保留逐页流水线及一次局部修复。
-`deck-review` 当前为 1.1.0，注册表有 12 类 Skill、28 个去重能力名称。
+`deck-review / slide-content` 当前为 1.1.0，`slide-design` 为 1.2.0，注册表有 12 类 Skill、29 个去重能力名称；
+`plan_sample_slide` 支持一次规划代表样张，之后仍经过独立审核。
+新图片任务先独立校验全部目标文案与来源，再生图及检查画面；内部来源编号从上屏文案、讲稿及实际生图请求中过滤，证据仍在后台保留。文本与图片分别使用并发额度，待确认请求的界面显示暂停并冻结生成计时。
 完整行为、API、迁移与验证见 [多智能体实现说明](multi-agent-architecture-preview.md)。
 
 以下恢复机制描述保留的 single-v1 执行器；multi-v1 不持有贯穿模型请求的项目 advisory lock。
