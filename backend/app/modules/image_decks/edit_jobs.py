@@ -194,6 +194,7 @@ async def _execute_unified_edit(run, model):
         restore=restore,
         phase="local_image_edit_unified",
         max_rounds=12,
+        retry_empty_stream=True,
     )
     checkpoint = context.state.get("loops", {}).get("local_image_edit_unified", {})
     messages = checkpoint.get("messages", [])
@@ -336,6 +337,7 @@ async def _execute_page_edit(run, model, *, phase="local_image_edit"):
         restore=restore,
         phase=phase,
         max_rounds=6,
+        retry_empty_stream=True,
     )
     if not candidate.get("operations") or not candidate.get("preview_url"):
         checkpoint = context.state.get("loops", {}).get(phase, {})

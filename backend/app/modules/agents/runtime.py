@@ -17,6 +17,9 @@ from app.infrastructure.llm.errors import InvalidSlideEditOutputError
 
 Record = Callable[[str, dict, dict], Awaitable[None]]
 
+EMPTY_STREAM_ERRORS = {"No generations found in stream.", "No generation chunks were returned"}
+EMPTY_EDIT_RESPONSE = "模型未返回修改方案，请重新发送。原图已保留。"
+
 
 class BudgetExhausted(InvalidSlideEditOutputError):
     pass
@@ -135,6 +138,7 @@ async def tool_loop(
     restore: Callable[[dict], None],
     phase: str = "edit",
     max_rounds: int = 4,
+    retry_empty_stream: bool = False,
 ) -> str:
     context = execution_context.get() or ExecutionContext(skill=skill)
     allowed = context.role_spec.tools_for(skill) if context.role_spec else set(skill.tools)
@@ -143,6 +147,7 @@ async def tool_loop(
     checkpoint = context.state.setdefault("loops", {}).get(phase)
     rounds = 0
     pending: list = []
+    use_non_streaming = bool(checkpoint and checkpoint.get("use_non_streaming"))
     if checkpoint:
         restore(checkpoint["candidate"])
         messages = messages_from_dict(checkpoint["messages"])
@@ -155,20 +160,41 @@ async def tool_loop(
             "candidate": snapshot(),
             "rounds": rounds,
             "pending": pending,
+            **({"use_non_streaming": True} if use_non_streaming else {}),
         }
         await context.emit(kind, data)
+
+    async def invoke_model(reserved: int):
+        nonlocal use_non_streaming
+        message = "正在整理内容"
+        while True:
+            await context.before_model(reserved, message=message)
+            try:
+                options = {"stream": False} if use_non_streaming else {}
+                response = await asyncio.wait_for(
+                    bound.ainvoke(messages, **options),
+                    timeout=max(1, context.timeout_seconds - context.elapsed),
+                )
+            except ValueError as error:
+                if not retry_empty_stream or str(error) not in EMPTY_STREAM_ERRORS:
+                    raise
+                await context.model_failed()
+                if use_non_streaming or getattr(model, "streaming", None) is False:
+                    raise InvalidSlideEditOutputError(EMPTY_EDIT_RESPONSE) from error
+                use_non_streaming = True
+                message = "模型响应为空，正在重新请求"
+                continue
+            await context.after_model(response, reserved)
+            if use_non_streaming and not response.tool_calls and not response.text.strip():
+                raise InvalidSlideEditOutputError(EMPTY_EDIT_RESPONSE)
+            return response
 
     try:
         while rounds < max_rounds or pending:
             context.check_budget()
             if not pending:
                 reserved = max(256, len(str(messages)) // 2) + 4096
-                await context.before_model(reserved)
-                response = await asyncio.wait_for(
-                    bound.ainvoke(messages),
-                    timeout=max(1, context.timeout_seconds - context.elapsed),
-                )
-                await context.after_model(response, reserved)
+                response = await invoke_model(reserved)
                 messages.append(response)
                 rounds += 1
                 pending = list(getattr(response, "tool_calls", None) or [])

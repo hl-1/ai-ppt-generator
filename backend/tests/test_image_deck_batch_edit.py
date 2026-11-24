@@ -1,14 +1,18 @@
 """Batch selection scopes survive page changes and publish confirmed previews atomically."""
 
 import copy
+import json
 import uuid
 from io import BytesIO
 
+import httpx
 import pytest
 from langchain_core.messages import AIMessage
 from PIL import Image, ImageChops, ImageDraw
 
+from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
+from app.infrastructure.llm.skill import create_skill_chat_model
 from app.infrastructure.storage.media import load_image, media_key_from_url
 from app.modules.agents.models import AgentRun
 from app.modules.agents.tasks import execute_agent_run
@@ -118,6 +122,103 @@ async def test_multiple_regions_on_multiple_pages_are_previewed_and_saved_togeth
     revision = saved.json()["revision"]
     repeated = await apply_batch(client, base, headers, run)
     assert repeated.status_code == 200 and repeated.json()["revision"] == revision
+
+
+@pytest.mark.parametrize("fallback_has_output", [True, False])
+async def test_empty_stream_retries_three_region_deletion_without_streaming(
+    client, monkeypatch, fallback_has_output
+):
+    headers = await _sign_up(client)
+    base, original = await seed(client, headers)
+    local_edit_only(monkeypatch)
+    monkeypatch.setattr(get_settings(), "skill_llm_streaming", True)
+    monkeypatch.setattr(get_settings(), "skill_llm_base_url", "https://text.example/v1")
+    requested = targets(original, pages=1)
+    requested[0]["selections"].append(dict(x=0.3, y=0.5, width=0.05, height=0.05))
+    run, _ = await launch(client, base, headers, "edit", edit_targets=requested, instruction="删除")
+    selection_ids = ["selection-1", "selection-2", "selection-3"]
+    payloads = []
+
+    def respond(request):
+        assert request.url.path == "/v1/responses"
+        payload = json.loads(request.content)
+        payloads.append(payload)
+        if payload["stream"]:
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, content="data: [DONE]\n\n"
+            )
+        if not fallback_has_output:
+            output = []
+        elif len(payloads) == 2:
+            output = [
+                {
+                    "id": "fc_edit",
+                    "type": "function_call",
+                    "call_id": "call_edit",
+                    "name": "edit_slide_regions",
+                    "arguments": json.dumps(
+                        {
+                            "edits": [
+                                {
+                                    "page_id": requested[0]["page_id"],
+                                    "action": "erase",
+                                    "region_ids": selection_ids,
+                                }
+                            ]
+                        }
+                    ),
+                    "status": "completed",
+                }
+            ]
+        else:
+            assert any(item["type"] == "function_call_output" for item in payload["input"])
+            output = [
+                {
+                    "id": "msg_done",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{"type": "output_text", "text": "预览已生成", "annotations": []}],
+                }
+            ]
+        return httpx.Response(
+            200,
+            json={
+                "id": f"resp_{len(payloads)}",
+                "object": "response",
+                "created_at": 0,
+                "model": payload["model"],
+                "status": "completed",
+                "output": output,
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as transport:
+        model = create_skill_chat_model(http_async_client=transport)
+        await execute_agent_run({"skill_chat_model": model}, run["id"])
+
+    assert [payload["stream"] for payload in payloads] == (
+        [True, False, False] if fallback_has_output else [True, False]
+    )
+    assert payloads[0]["tools"] == payloads[1]["tools"]
+    assert payloads[0]["input"] == payloads[1]["input"]
+    async with async_session_factory() as session:
+        job = await session.get(AgentRun, uuid.UUID(run["id"]))
+        project = await session.get(Project, job.project_id)
+        assert project.image_deck["pages"] == original["pages"]
+        assert job.state["usage"]["model_calls"] == len(payloads)
+        assert job.state["usage"]["tool_calls"] == int(fallback_has_output)
+        if fallback_has_output:
+            assert job.status == "completed", job.error
+            assert job.result["manual"] == []
+            (preview,) = job.result["edits"]
+            assert preview["preview_url"]
+            (operation,) = preview["operations"]
+            assert operation["selection_ids"] == selection_ids
+        else:
+            assert job.status == "failed"
+            assert job.error == "模型未返回修改方案，请重新发送。原图已保留。"
+            assert job.result is None
 
 
 async def test_one_stale_page_rejects_entire_batch_save(client, monkeypatch):
