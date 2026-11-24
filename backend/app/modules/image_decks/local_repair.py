@@ -122,6 +122,27 @@ def citation_regions(lines: list[dict], size: tuple[int, int]) -> list[tuple[int
     return regions
 
 
+def _infer_background(pixels: list[tuple[int, ...]]) -> tuple[int, ...]:
+    error = "选区周围是复杂背景，请缩小选区或指定背景色后预览"
+    if not pixels:
+        raise ValueError(error)
+    center = tuple(median(channel) for channel in zip(*pixels, strict=True))
+    # Nearby glyphs and antialiasing can occupy a small part of the sampling
+    # ring. Require a dominant, jointly consistent color instead of rejecting
+    # an otherwise uniform background because of a few dark pixels.
+    background = [
+        pixel
+        for pixel in pixels
+        if all(abs(value - reference) <= 12 for value, reference in zip(pixel, center, strict=True))
+    ]
+    if len(background) < len(pixels) * 0.9:
+        raise ValueError(error)
+    channels = list(zip(*background, strict=True))
+    if any(pstdev(channel) > 5 for channel in channels):
+        raise ValueError(error)
+    return tuple(round(median(channel)) for channel in channels)
+
+
 def erase_regions(
     data: bytes, regions: list[tuple[int, int, int, int]], *, background_color=None
 ) -> bytes:
@@ -141,15 +162,12 @@ def erase_regions(
             for x in range(max(0, x0 - 3), min(image.width, x1 + 3)):
                 if not (x0 <= x < x1 and y0 <= y < y1):
                     ring.append(original.getpixel((x, y)))
-        channels = list(zip(*ring, strict=True))
         if background_color:
             background = ImageColor.getrgb(background_color)
             if image.mode == "RGBA":
                 background = (*background[:3], 255)
         else:
-            if not channels or any(pstdev(channel) > 5 for channel in channels):
-                raise ValueError("选区周围是复杂背景，请缩小选区或指定背景色后预览")
-            background = tuple(round(median(channel)) for channel in channels)
+            background = _infer_background(ring)
         image.paste(background, (x0, y0, x1, y1))
         ImageDraw.Draw(mask).rectangle((x0, y0, x1 - 1, y1 - 1), fill=255)
     outside = ImageChops.difference(original, image)
