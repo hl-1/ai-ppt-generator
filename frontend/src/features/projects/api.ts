@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { request } from '@/api/client'
 import { deckKey } from '@/features/deck/api'
 import type {
@@ -15,17 +16,40 @@ const listKey = ['projects'] as const
 const detailKey = (id: string) => ['projects', id] as const
 
 export function useProjects() {
-  return useQuery({
+  const query = useQuery({
     queryKey: listKey,
     queryFn: () => request<Project[]>('/projects'),
+    refetchInterval: (query) => query.state.data?.some((project) => ['queued', 'running'].includes(project.title_status)) ? 2000 : false,
   })
+  useAutomaticTitles(query.data?.slice(0, 20))
+  return query
 }
 
 export function useProject(id: string) {
-  return useQuery({
+  const query = useQuery({
     queryKey: detailKey(id),
     queryFn: () => request<ProjectDetail>(`/projects/${id}`),
+    refetchInterval: (query) => ['queued', 'running'].includes(query.state.data?.title_status ?? '') ? 2000 : false,
   })
+  useAutomaticTitles(query.data ? [query.data] : undefined)
+  return query
+}
+
+function useAutomaticTitles(projects: Project[] | undefined) {
+  const cache = useQueryClient()
+  const attempted = useRef(new Set<string>())
+  useEffect(() => {
+    for (const project of projects?.filter((project) => project.needs_title_generation).slice(0, 3) ?? []) {
+      const key = `${project.id}:${project.title_generation_key}`
+      if (attempted.current.has(key)) continue
+      attempted.current.add(key)
+      void request<ProjectDetail>(`/projects/${project.id}/conversation-title`, { method: 'POST' })
+        .then((updated) => {
+          cache.setQueryData(detailKey(updated.id), updated)
+          cache.setQueryData<Project[]>(listKey, (items) => items?.map((item) => item.id === updated.id ? { ...item, ...updated } : item))
+        }).catch(() => {})
+    }
+  }, [projects, cache])
 }
 
 export function useUpdateProject(id: string) {
@@ -105,6 +129,7 @@ export function useCreateDraft() {
         method: 'POST',
         body: JSON.stringify({
           title: input.title,
+          auto_title: true,
           generation_method: input.generationMethod ?? 'native',
           skill_style: input.skillStyle,
           travel_conditions: input.travelConditions,

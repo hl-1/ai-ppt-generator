@@ -1,3 +1,4 @@
+import { projectTitle } from '@/features/projects/title'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronLeft, ChevronRight, Image as ImageIcon, Loader2, Scan } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -144,7 +145,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       const url = URL.createObjectURL(await response.blob())
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = `${project.title}.${format}`
+      anchor.download = `${projectTitle(project)}.${format}`
       anchor.click()
       setTimeout(() => URL.revokeObjectURL(url), 10000)
     },
@@ -319,7 +320,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
         chat={
           <>
             <ConversationHeader
-              title={project.title}
+              title={projectTitle(project)}
               stage={ready ? 3 : 2}
               busy={(active && run?.status !== 'waiting_user') || starting}
               error={!ready && !!runError}
@@ -417,7 +418,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
                 {page.versions.map((version, index) => <option key={version.id} value={version.id}>{index + 1}</option>)}
               </select>
             </label>
-          </div> : <p className="min-w-0 flex-1 truncate text-sm text-ink-soft">{project.title}</p>}
+          </div> : <p className="min-w-0 flex-1 truncate text-sm text-ink-soft">{projectTitle(project)}</p>}
           {page?.id === state?.sample_id && (
             <span className="shrink-0 rounded-md bg-accent/8 px-2 py-1 text-accent">代表样张</span>
           )}

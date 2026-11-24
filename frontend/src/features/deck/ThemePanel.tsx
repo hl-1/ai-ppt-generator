@@ -1,3 +1,4 @@
+import { projectTitle } from '@/features/projects/title'
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, RotateCcw } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -170,7 +171,7 @@ export function ThemePanel({
                 'disabled:opacity-50',
               )}
             >
-              <ThemeCover theme={theme} title={project.title} />
+              <ThemeCover theme={theme} title={projectTitle(project)} />
               <div className="flex items-center gap-2 px-3 py-2">
                 <span className="flex-1 truncate text-[13px] font-medium">{theme.name}</span>
                 {theme.id === themeId && <Check className="size-3.5 shrink-0 text-accent" />}

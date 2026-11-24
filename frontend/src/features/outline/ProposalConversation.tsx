@@ -1,3 +1,4 @@
+import { projectTitle } from '@/features/projects/title'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, Loader2, Monitor } from 'lucide-react'
@@ -107,7 +108,7 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
       chat={
         <>
           <ConversationHeader
-            title={project.title}
+            title={projectTitle(project)}
             stage={0}
             busy={busy || launching}
             error={!!error || plan?.status === 'failed'}
@@ -279,12 +280,12 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
         <div className="w-full max-w-5xl">
           {project.generation_method === 'native' ? (
             <div className="overflow-hidden rounded-md shadow-slide">
-              <ThemeCover theme={getTheme(project.theme_id)} title={project.title} />
+              <ThemeCover theme={getTheme(project.theme_id)} title={projectTitle(project)} />
             </div>
           ) : (
             <div className="grid aspect-video place-items-center rounded-md border border-line bg-surface-soft p-8 text-center">
               <div>
-                <p className="text-2xl font-semibold">{project.title}</p>
+                <p className="text-2xl font-semibold">{projectTitle(project)}</p>
                 <p className="mt-4 text-sm text-ink-muted">先在对话中确认制作方案</p>
               </div>
             </div>

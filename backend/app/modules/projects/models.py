@@ -24,6 +24,32 @@ class Project(Base):
         index=True,
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
+    title_state: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+    @property
+    def display_title(self) -> str:
+        from app.modules.projects.titles import project_display_title
+
+        return project_display_title(self)
+
+    @property
+    def title_status(self) -> str:
+        from app.modules.projects.titles import title_status
+
+        return title_status(self)
+
+    @property
+    def needs_title_generation(self) -> bool:
+        from app.modules.projects.titles import needs_title_generation
+
+        return needs_title_generation(self)
+
+    @property
+    def title_generation_key(self) -> str:
+        from app.modules.projects.titles import title_input_hash
+
+        return title_input_hash(self) + ":" + (self.title_state or {}).get("job_id", "")
+
     audience: Mapped[str | None] = mapped_column(String(100))
     tone: Mapped[str] = mapped_column(String(32), nullable=False)
     page_count: Mapped[int] = mapped_column(Integer, nullable=False)

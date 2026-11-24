@@ -1,3 +1,4 @@
+import { projectTitle } from '@/features/projects/title'
 import { MoreHorizontal, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -92,17 +93,17 @@ function ProjectCard({
       >
         <div className="border-b border-line">
           {project.generation_method === 'native' ? (
-            <ThemeCover theme={theme} title={project.title} />
+            <ThemeCover theme={theme} title={projectTitle(project)} />
           ) : (
             <div className="flex aspect-video flex-col justify-center bg-surface-soft px-6 text-center">
               <p className="text-xs text-accent">{METHOD_NAMES[project.generation_method]}</p>
-              <p className="mt-3 line-clamp-2 text-lg font-semibold">{project.title}</p>
+              <p className="mt-3 line-clamp-2 text-lg font-semibold">{projectTitle(project)}</p>
               <p className="mt-2 text-xs text-ink-muted">{project.skill_style} · 图片式页面</p>
             </div>
           )}
         </div>
         <div className="flex flex-col gap-2.5 px-4 py-3.5">
-          <p className="truncate pr-8 text-[15px] font-semibold tracking-tight">{project.title}</p>
+          <p className="truncate pr-8 text-[15px] font-semibold tracking-tight">{projectTitle(project)}</p>
           {project.generation_method !== 'native' && (
             <p className="text-xs text-ink-muted">
               {METHOD_NAMES[project.generation_method]} · {project.skill_style}

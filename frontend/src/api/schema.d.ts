@@ -218,6 +218,23 @@ export interface paths {
         patch: operations["update_project_api_v1_projects__project_id__patch"];
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/conversation-title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Name Project */
+        post: operations["name_project_api_v1_projects__project_id__conversation_title_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/theme": {
         parameters: {
             query?: never;
@@ -3608,6 +3625,11 @@ export interface components {
         /** ProjectCreate */
         ProjectCreate: {
             /**
+             * Auto Title
+             * @default false
+             */
+            auto_title: boolean;
+            /**
              * Discuss Before Outline
              * @default false
              */
@@ -3663,6 +3685,26 @@ export interface components {
         };
         /** ProjectDetail */
         ProjectDetail: {
+            /**
+             * Display Title
+             * @default
+             */
+            display_title: string;
+            /**
+             * Title Status
+             * @default idle
+             */
+            title_status: string;
+            /**
+             * Needs Title Generation
+             * @default false
+             */
+            needs_title_generation: boolean;
+            /**
+             * Title Generation Key
+             * @default
+             */
+            title_generation_key: string;
             /**
              * Generation Method
              * @default native
@@ -3733,6 +3775,26 @@ export interface components {
         };
         /** ProjectPublic */
         ProjectPublic: {
+            /**
+             * Display Title
+             * @default
+             */
+            display_title: string;
+            /**
+             * Title Status
+             * @default idle
+             */
+            title_status: string;
+            /**
+             * Needs Title Generation
+             * @default false
+             */
+            needs_title_generation: boolean;
+            /**
+             * Title Generation Key
+             * @default
+             */
+            title_generation_key: string;
             /**
              * Generation Method
              * @default native
@@ -6153,6 +6215,37 @@ export interface operations {
                 "application/json": components["schemas"]["ProjectUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    name_project_api_v1_projects__project_id__conversation_title_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

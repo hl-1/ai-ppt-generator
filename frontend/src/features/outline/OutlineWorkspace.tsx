@@ -1,3 +1,4 @@
+import { projectTitle } from '@/features/projects/title'
 import { Check, GripVertical, Loader2, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import {
   type ReactNode,
@@ -61,7 +62,7 @@ export function OutlineWorkspace({
 
   if (outlineQuery.isPending) {
     return (
-      <Shell title={project.title}>
+      <Shell title={projectTitle(project)}>
         <CenterCard>
           <Loader2 className="mx-auto size-5 animate-spin text-ink-muted" />
           <p className="mt-4 text-[15px] text-ink-muted">正在读取大纲…</p>
@@ -87,7 +88,7 @@ export function OutlineWorkspace({
         </div>
       )}
       {showExecution && (
-        <Shell title={project.title} plain>
+        <Shell title={projectTitle(project)} plain>
           <OutlineExecutionView
             project={project}
             outline={outline}
@@ -245,7 +246,7 @@ function OutlineEditor({
 
   return (
     <Shell
-      title={project.title}
+      title={projectTitle(project)}
       meta={
         <span
           className={cn(
@@ -493,7 +494,7 @@ function OutlineEditor({
                       : 'border-line hover:border-line-strong hover:shadow-card',
                   )}
                 >
-                  <ThemeCover theme={theme} title={project.title} />
+                  <ThemeCover theme={theme} title={projectTitle(project)} />
                   <div className="flex items-center gap-2 px-3 py-2.5">
                     <span className="flex-1 truncate text-[15px] font-medium">{theme.name}</span>
                     {theme.id === themeId && <Check className="size-3.5 shrink-0 text-accent" />}

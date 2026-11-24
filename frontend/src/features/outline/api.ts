@@ -16,6 +16,7 @@ export function useOutline(projectId: string) {
         if (outline.status === 'draft' || outline.status === 'confirmed') {
           // 自动规划会在保存大纲时同步项目页数；轮询也要更新，兼容 SSE 断线。
           void queryClient.invalidateQueries({ queryKey: projectKey(projectId), exact: true })
+          void queryClient.invalidateQueries({ queryKey: projectListKey, exact: true })
         }
         return outline
       } catch (error) {

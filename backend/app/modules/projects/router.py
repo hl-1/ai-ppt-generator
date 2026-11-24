@@ -1,11 +1,12 @@
 import uuid
 from typing import Annotated
 
+from arq.connections import ArqRedis
 from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_queue
 from app.engine.layout.theme import (
     Theme,
     dump_overrides,
@@ -39,6 +40,7 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+QueueDep = Annotated[ArqRedis, Depends(get_queue)]
 
 
 def _ensure_known_theme(theme_id: str | None) -> None:
@@ -99,9 +101,10 @@ async def create_project(
     else:
         body.skill_style = None
 
-    data = body.model_dump(mode="json", exclude={"discuss_before_outline"})
+    data = body.model_dump(mode="json", exclude={"discuss_before_outline", "auto_title"})
     project = Project(
         user_id=current_user.id,
+        title_state={"automatic": body.auto_title},
         outline_proposal={"required": True}
         if body.discuss_before_outline and body.page_count_mode == "auto"
         else {},
@@ -126,6 +129,13 @@ async def list_projects(session: SessionDep, current_user: CurrentUser) -> list[
 @router.get("/{project_id}", response_model=ProjectDetail)
 async def get_project(project: OwnedProject) -> Project:
     return project
+
+
+@router.post("/{project_id}/conversation-title", response_model=ProjectDetail)
+async def name_project(project: OwnedProject, session: SessionDep, queue: QueueDep) -> Project:
+    from app.modules.projects.naming import enqueue_project_title
+
+    return await enqueue_project_title(session, project, queue)
 
 
 @router.patch("/{project_id}", response_model=ProjectDetail)
@@ -174,6 +184,8 @@ async def update_project(
         project.theme_overrides = empty_overrides()
     for field, value in data.items():
         setattr(project, field, value)
+    if "title" in data:
+        project.title_state = {"automatic": False}
 
     if "theme_id" in data:
         await _refresh_theme_slides(session, project, previous_theme)

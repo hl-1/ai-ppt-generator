@@ -1,3 +1,4 @@
+import { projectTitle } from '@/features/projects/title'
 import {
   AlertCircle,
   FolderOpen,
@@ -128,7 +129,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const groups = groupProjects(
     (projects.data ?? []).filter((project) =>
-      project.title.toLowerCase().includes(search.trim().toLowerCase()),
+      [projectTitle(project), project.title].some((title) => title.toLowerCase().includes(search.trim().toLowerCase())),
     ),
   )
 
@@ -224,17 +225,17 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Link
                     key={project.id}
                     to={`/projects/${project.id}`}
-                    title={project.title}
+                    title={projectTitle(project)}
                     aria-current={
                       location.pathname === `/projects/${project.id}` ? 'page' : undefined
                     }
                     className={cn(
-                      'mb-0.5 flex h-11 items-center gap-2.5 rounded-lg px-3 text-[15px] transition-colors hover:bg-black/4',
+                      'mb-0.5 flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2.5 text-[15px] transition-colors hover:bg-black/4',
                       location.pathname === `/projects/${project.id}` && 'bg-black/6 font-medium',
                     )}
                   >
                     <MessageSquare className="size-3.5 shrink-0 text-ink-soft" />
-                    <span className="min-w-0 flex-1 truncate">{project.title}</span>
+                    <span className="min-w-0 flex-1 break-words leading-5">{projectTitle(project)}</span>
                     {project.status === 'generating' && (
                       <span
                         title="正在生成"

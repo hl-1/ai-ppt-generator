@@ -32,6 +32,7 @@ GenerationMethod = Literal["native", "baoyu-slide-deck", "codex-ppt"]
 
 
 class ProjectCreate(BaseModel):
+    auto_title: bool = False
     discuss_before_outline: bool = False
     generation_method: GenerationMethod = "native"
     skill_style: str | None = Field(default=None, max_length=100)
@@ -84,6 +85,10 @@ class SourcePublic(BaseModel):
 
 
 class ProjectPublic(BaseModel):
+    display_title: str = ""
+    title_status: str = "idle"
+    needs_title_generation: bool = False
+    title_generation_key: str = ""
     generation_method: GenerationMethod = "native"
     skill_style: str | None = None
     report_brief: ReportBrief = Field(default_factory=ReportBrief)

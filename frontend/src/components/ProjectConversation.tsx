@@ -1,3 +1,4 @@
+import { projectTitle } from '@/features/projects/title'
 import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Loader2, Monitor } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
@@ -66,7 +67,7 @@ export function ProjectBrief({
                 {source.sections
                   .map((section) => section.text)
                   .join('\n')
-                  .slice(0, 600) || project.title}
+                  .slice(0, 600) || projectTitle(project)}
                 {source.char_count > 600 && <span className="text-ink-muted">…</span>}
               </p>
             )}
@@ -118,7 +119,7 @@ export function ProjectBrief({
                 <Monitor className="size-4" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-ink">{project.title}</p>
+                <p className="truncate text-sm font-medium text-ink">{projectTitle(project)}</p>
                 <p className="mt-0.5 text-[12px] text-ink-muted">
                   {project.page_count} 页 · 16:9 · 可编辑 PPTX
                 </p>
@@ -218,7 +219,7 @@ export function OutlineConversation({
   return (
     <>
       <ConversationHeader
-        title={project.title}
+        title={projectTitle(project)}
         stage={1}
         busy={busy || launching}
         error={outline?.status === 'failed' || update.isError || !!confirmError}

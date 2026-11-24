@@ -282,7 +282,7 @@ export function ConversationHeader({
     <>
       <header className="workspace-panel-header">
         <SidebarToggle />
-        <h1 className="min-w-0 flex-1 truncate text-base font-semibold" title={title}>
+        <h1 className="min-w-0 flex-1 break-words text-base font-semibold leading-5" title={title}>
           {title}
         </h1>
         <span className="rounded-md bg-surface-soft px-1.5 py-1 text-[12px] text-ink-muted">

@@ -1,3 +1,4 @@
+import { projectTitle } from '@/features/projects/title'
 import {
   AlertTriangle,
   Image as ImageIcon,
@@ -150,7 +151,7 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
       chat={
         <>
           <ConversationHeader
-            title={project.title}
+            title={projectTitle(project)}
             stage={generating ? 2 : deck?.status === 'ready' ? 3 : 2}
             busy={generating || generate.isPending}
             error={!generating && failed > 0}

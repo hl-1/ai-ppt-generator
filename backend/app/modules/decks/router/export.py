@@ -100,7 +100,7 @@ async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingRe
             },
         )
 
-    filename = quote(f"{project.title}.pptx")
+    filename = quote(f"{project.display_title}.pptx")
     return StreamingResponse(
         BytesIO(payload),
         media_type=PPTX_MEDIA_TYPE,

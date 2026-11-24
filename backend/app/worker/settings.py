@@ -16,6 +16,7 @@ from app.modules.image_decks.preparation_jobs import (
 from app.modules.media.tasks import generate_slide_images
 from app.modules.outlines.proposal import generate_outline_proposal
 from app.modules.outlines.tasks import generate_outline
+from app.modules.projects.naming import generate_project_title
 from app.modules.travel.research import generate_travel_research
 from app.worker.context import shutdown, startup
 from app.worker.retry import MAX_TRIES
@@ -23,6 +24,7 @@ from app.worker.retry import MAX_TRIES
 
 class WorkerSettings:
     functions = [
+        func(generate_project_title, timeout=60, max_tries=1),
         func(
             execute_multi_agent_run,
             timeout=max(

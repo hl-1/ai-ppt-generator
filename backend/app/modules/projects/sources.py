@@ -10,6 +10,7 @@ from app.modules.projects.ingest.registry import parser_for
 from app.modules.projects.ingest.upload import validate_upload
 from app.modules.projects.models import Project, ProjectSource
 from app.modules.projects.schemas import TextSourceCreate
+from app.modules.projects.titles import refresh_draft_title
 from app.modules.projects.web_sources import resolve_web_sources
 
 
@@ -32,6 +33,7 @@ def refresh_topic_sources(project: Project) -> None:
 async def prepare_outline_sources(project: Project) -> None:
     refresh_topic_sources(project)
     await resolve_web_sources(project)
+    refresh_draft_title(project)
 
 
 async def add_text_source(

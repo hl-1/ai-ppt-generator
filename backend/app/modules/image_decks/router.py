@@ -290,7 +290,7 @@ def export_images(project, format):
                 media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
                 headers={
                     "Content-Disposition": (
-                        f"attachment; filename*=UTF-8''{quote(project.title)}.pptx"
+                        f"attachment; filename*=UTF-8''{quote(project.display_title)}.pptx"
                     )
                 },
             )
@@ -336,7 +336,9 @@ def export_images(project, format):
         buffer,
         media_type=media_type,
         headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(project.title)}.{format}"
+            "Content-Disposition": (
+                f"attachment; filename*=UTF-8''{quote(project.display_title)}.{format}"
+            )
         },
     )
 

@@ -23,6 +23,7 @@ import { getTheme, themeList } from '@/render/design'
 import { ThemeCover } from '@/render/ThemeCover'
 import { PillSelect } from '@/components/ui/PillSelect'
 import { type DraftMode, useCreateDraft } from '@/features/projects/api'
+import { draftTitle } from '@/features/projects/title'
 import { DEFAULT_THEME_ID, PAGE_COUNT_OPTIONS, TONE_OPTIONS } from '@/features/projects/options'
 import { ACCEPTED_UPLOAD, type ReportScenario, type Tone } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
@@ -55,21 +56,6 @@ const MODES: Array<{
     icon: FileUp,
   },
 ]
-
-const TITLE_MAX = 60
-
-/** 标题由输入内容推出来，用户不必先给文件起名；生成大纲期间可再改 */
-function deriveTitle(mode: DraftMode, content: string, files: File[]): string {
-  if (mode === 'document') {
-    const first = files[0]?.name ?? ''
-    return first.replace(/\.[^.]+$/, '').slice(0, TITLE_MAX) || '未命名 PPT'
-  }
-  const line = content
-    .split('\n')
-    .map((item) => item.trim())
-    .find((item) => item.length > 0)
-  return (line ?? '').slice(0, TITLE_MAX) || '未命名 PPT'
-}
 
 export default function CreatePage() {
   const navigate = useNavigate()
@@ -152,7 +138,7 @@ export default function CreatePage() {
         mode,
         content: content.trim(),
         files,
-        title: deriveTitle(mode, content, files),
+        title: draftTitle(mode, content, files),
         audience: audience.trim() || null,
         tone,
         pageCount: travelPlanning ? Math.max(pageCount, travelMinimum) : pageCount,
@@ -469,7 +455,7 @@ export default function CreatePage() {
               {generationMethod === 'native' ? (
                 <ThemeCover
                   theme={getTheme(themeId)}
-                  title={content.trim().split('\n')[0]?.slice(0, 60) || '让想法，跃然纸上'}
+                  title={content.trim() || files.length ? draftTitle(mode, content, files) : '让想法，跃然纸上'}
                 />
               ) : (
                 <div className="grid aspect-video place-items-center bg-slate-50 p-8 text-center">
