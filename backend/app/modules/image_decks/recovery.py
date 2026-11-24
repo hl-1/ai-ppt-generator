@@ -38,6 +38,7 @@ def _repair_lineage(page, version, repairs, allow_edits=False):
     else:
         return None
     current, seen, latest_job = version, set(), None
+    review_erase_regions = None
     while current.get("repair", {}).get("method") in {
         "local-citation-removal-v1",
         "local-citation-removal-v2",
@@ -97,6 +98,13 @@ def _repair_lineage(page, version, repairs, allow_edits=False):
         )
         if not job or repair.get("outside_pixels_unchanged") is not True:
             return None
+        if latest_job is None and chat_edit:
+            review_erase_regions = [
+                region
+                for op in edit_preview(job)["operations"]
+                if not op.get("replacement_text")
+                for region in op["regions"]
+            ]
         latest_job = latest_job or job
         original = original_for(job)
         expected_text = repaired_visible_text(
@@ -127,16 +135,25 @@ def _repair_lineage(page, version, repairs, allow_edits=False):
             return None
     except (ValueError, OSError):
         return None
-    return {"original": current, "versions": seen | {current["id"]}, "run_id": str(latest_job.id)}
+    return {
+        "original": current,
+        "versions": seen | {current["id"]},
+        "run_id": str(latest_job.id),
+        "review_erase_regions": review_erase_regions,
+    }
 
 
-def _legacy_review_copy(page, version):
+def _legacy_review_copy(page, version, erase_regions=None):
     """Derive old cleaned copy from verified original pixels and recorded erase boxes."""
     from app.infrastructure.ocr import recognize_slide
-    from app.modules.image_decks.local_repair import erased_line_texts
+    from app.modules.image_decks.local_repair import covered_line_texts, erased_line_texts
 
     repair = version.get("repair", {})
-    if repair.get("method") != "local-citation-removal-v2" or "removed_texts" in repair:
+    chat_erase = repair.get("method") == "local-chat-edit-v2" and bool(erase_regions)
+    legacy_cleanup = (
+        repair.get("method") == "local-citation-removal-v2" and "removed_texts" not in repair
+    )
+    if not chat_erase and not legacy_cleanup:
         return version["visible_text"]
     original = next(
         (v for v in page["versions"] if v["id"] == repair.get("original_version")), None
@@ -146,9 +163,16 @@ def _legacy_review_copy(page, version):
     data = load_image(media_key_from_url(original["url"]) or "")
     if hashlib.sha256(data).hexdigest() != original.get("sha256"):
         raise ValueError("清理前图片校验不一致，不能调整复核文案")
-    removed = erased_line_texts(
-        recognize_slide(data), (original["width"], original["height"]), repair.get("regions", [])
-    )
+    lines = recognize_slide(data)
+    size = (original["width"], original["height"])
+    if chat_erase:
+        from app.modules.image_decks.edit_apply import edited_visible_text
+
+        removed = covered_line_texts(lines, size, erase_regions)
+        return edited_visible_text(
+            version, [{"original_texts": removed, "replacement_text": ""}], False
+        )
+    removed = erased_line_texts(lines, size, repair.get("regions", []))
     return repaired_visible_text(version["visible_text"], removed)
 
 
@@ -235,7 +259,7 @@ async def saved_candidates(session, project, state, targets, sample_version, *, 
         restored["speaker_notes"] = page.get("speaker_notes", restored["speaker_notes"])
         if review_only and lineage:
             restored["review_visible_text"] = await asyncio.to_thread(
-                _legacy_review_copy, page, version
+                _legacy_review_copy, page, version, lineage.get("review_erase_regions")
             )
         result[page["id"]] = {"version": restored, "artifact_id": str(artifact.id)}
         if lineage:

@@ -9,7 +9,7 @@ from langchain_core.tools import tool
 from app.infrastructure.ocr import recognize_slide
 from app.infrastructure.storage.media import load_image, media_key_from_url, media_url, store_image
 from app.modules.agents.runtime import execution_context
-from app.modules.image_decks.local_repair import edit_regions
+from app.modules.image_decks.local_repair import covered_line_texts, edit_regions
 
 
 def selection_box(selection, size):
@@ -184,6 +184,17 @@ def build_page_edit_tools(run, candidate=None):
         if sum((b[2] - b[0]) * (b[3] - b[1]) for b in unique) > size[0] * size[1] * 0.15:
             return {"ok": False, "message": "本次修改总面积过大，请分批修改较小区域"}
         data = load_image(media_key_from_url(original["url"]) or "")
+        if any(key in selected_regions for key in region_ids):
+            if "ocr" not in candidate:
+                candidate["ocr"] = await asyncio.to_thread(recognize_slide, data)
+            operation["original_texts"] = list(
+                dict.fromkeys(
+                    [
+                        *operation["original_texts"],
+                        *covered_line_texts(candidate["ocr"], size, regions),
+                    ]
+                )
+            )
         try:
             output = await asyncio.to_thread(render_operations, data, operations)
         except (ValueError, OSError) as error:

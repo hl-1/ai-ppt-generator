@@ -159,6 +159,8 @@ async def test_design_agent_preview_then_versioned_idempotent_save(client, monke
         assert job.status == "completed", job.error
         assert job.agent_role == "design" and job.agent_spec["role"] == "design"
         assert job.result["local_edit"] and job.result["preview_url"]
+        if selection:
+            assert "[S1:3]" in job.result["operations"][0]["original_texts"]
         assert set(job.state["image_edit_batch"]["pages"][run["input"]["slide_id"]]["regions"]) >= (
             {"selection"} if selection else {"text-0-0-0-6"}
         )

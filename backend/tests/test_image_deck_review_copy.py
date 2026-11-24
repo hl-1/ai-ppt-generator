@@ -144,3 +144,26 @@ def test_cleanup_recovers_confirmed_partial_edit_without_losing_provenance(monke
     assert _repair_lineage(page, cleaned, [tampered, edit], allow_edits=True) is None
     partial["repair"]["confirmed_by_user"] = False
     assert _repair_lineage(page, cleaned, [cleanup, edit], allow_edits=True) is None
+
+
+@pytest.mark.parametrize("fully_erased", [True, False])
+def test_selection_review_removes_only_fully_covered_original_text(monkeypatch, fully_erased):
+    data, _ = footer_fixture()
+    original = {
+        "id": "original",
+        "url": "/api/v1/media/media/original.png",
+        "width": 1280,
+        "height": 720,
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    version = {
+        "visible_text": ["Body", "来源：（表格，行45）；《设计理念》"],
+        "repair": {"method": "local-chat-edit-v2", "original_version": "original"},
+    }
+    line = {"text": "（表格，行45）；", "box": [0.1, 0.9, 0.2, 0.95]}
+    monkeypatch.setattr("app.modules.image_decks.recovery.load_image", lambda _: data)
+    monkeypatch.setattr("app.infrastructure.ocr.recognize_slide", lambda _: [line])
+    regions = [[120, 640, 260 if fully_erased else 190, 690]]
+    assert _legacy_review_copy({"versions": [original]}, version, regions) == (
+        ["Body", "来源：《设计理念》"] if fully_erased else version["visible_text"]
+    )

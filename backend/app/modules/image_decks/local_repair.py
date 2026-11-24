@@ -122,14 +122,12 @@ def citation_regions(lines: list[dict], size: tuple[int, int]) -> list[tuple[int
     return regions
 
 
-def erased_line_texts(lines, size, regions):
-    """Record fully erased OCR lines so later reviews use the actual remaining copy."""
+def covered_line_texts(lines, size, regions):
+    """Return OCR lines fully contained in the actual edit rectangles."""
     width, height = size
     removed = []
     for line in lines:
         text = "".join(c["text"] for c in line.get("characters", [])) or line["text"]
-        if repair_spans(text, line["box"]) != [(0, len(text))]:
-            continue
         left, top, right, bottom = line["box"]
         if any(
             x0 <= left * width
@@ -140,6 +138,16 @@ def erased_line_texts(lines, size, regions):
         ):
             removed.append(text)
     return removed
+
+
+def erased_line_texts(lines, size, regions):
+    """Record fully erased citation lines for later reviews."""
+    citations = []
+    for line in lines:
+        text = "".join(c["text"] for c in line.get("characters", [])) or line["text"]
+        if repair_spans(text, line["box"]) == [(0, len(text))]:
+            citations.append(line)
+    return covered_line_texts(citations, size, regions)
 
 
 def _infer_background(pixels: list[tuple[int, ...]]) -> tuple[int, ...]:
