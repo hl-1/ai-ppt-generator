@@ -6,7 +6,7 @@ import { agentRunsKey, runIsActive, type AgentRun } from './api'
 import { reviewReasons } from '@/features/image-decks/reviewReasons'
 
 const roles: Record<string, string> = { coordinator: '总控', researcher: '资料', content: '内容', design: '设计', reviewer: '审核' }
-const stages: Record<string, string> = { saved_review: '复核已有图片', plan: '确认计划', sample_bundle: '规划代表样张', sample_review: '检查已有样张', evidence: '核对资料', content: '撰写内容', content_review: '生图前校验来源', design: '页面布局', assets: '候选配图', visual_system: '统一视觉方案', visual_plan: '图片设计', image: '生成图片', review_image: '检查图片', review: '汇总检查结果' }
+const stages: Record<string, string> = { content_research: '补充当前分片证据', content_baseline: '共享内容与整稿审核', content_batch: '分片文案与构图', content_batch_review: '分片内容审核', approved_content: '读取审核定稿', saved_review: '复核已有图片', plan: '确认计划', sample_bundle: '规划代表样张', sample_review: '检查已有样张', evidence: '核对资料', content: '撰写内容', content_review: '生图前校验来源', design: '页面布局', assets: '候选配图', visual_system: '统一视觉方案', visual_plan: '图片设计', image: '生成图片', review_image: '检查图片', review: '汇总检查结果' }
 const statuses: Record<string, string> = { pending: '等待前序结果', queued: '排队中', running: '处理中', completed: '已完成', failed: '失败', blocked: '前序失败，未执行', cancelled: '已取消', budget_exhausted: '预算已用尽', superseded: '输入已失效', waiting_user: '等待确认' }
 
 interface Artifact { id: string; kind: string; data: { payload?: { page_position?: number; issues?: { message: string; severity: string; page_id?: string; acceptance?: string }[]; entries?: { ref: string; heading?: string; locator?: string; url?: string }[]; gaps?: string[] } } }
@@ -56,7 +56,8 @@ export function AgentRunDetails({ projectId, run }: { projectId: string; run: Ag
           {(child.error || blocked) && <div className={status === 'blocked' ? 'text-ink-muted' : 'text-negative'}>{reviewReasons([child.error ?? '前序检查失败，本页未执行']).map((reason) => <p key={reason}>{reason}</p>)}</div>}
           {child.status === 'waiting_user' && <div><p>请求可能已计费，确认重发可能再次计费。</p><button type="button" disabled={pending} onClick={() => void resend(child)} className="text-accent disabled:opacity-40">确认重发这次请求</button></div>}
         </div>})}
-        {artifacts.data?.filter((a) => ['review', 'content_review', 'sample_review', 'saved_review', 'evidence'].includes(a.kind)).map((a) => <div key={a.id}>
+        {artifacts.data?.filter((a) => ['review', 'content_review', 'content_batch_review', 'sample_review', 'saved_review', 'evidence'].includes(a.kind)).map((a) => <div key={a.id}>
+          {a.kind === 'content_batch_review' && <p className="font-medium">分片内容审核</p>}
           {a.kind === 'content_review' && <p className="font-medium">生图前来源校验</p>}
           {a.kind === 'saved_review' && <p className="font-medium">第 {a.data.payload?.page_position ?? '?'} 页复核记录</p>}
           {a.kind === 'review' && <p className="font-medium">审核记录</p>}

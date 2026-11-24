@@ -3276,6 +3276,34 @@ export interface components {
             /** Speaker Notes */
             speaker_notes: string;
         };
+        /** OutlineContentPreparation */
+        OutlineContentPreparation: {
+            /**
+             * Status
+             * @default idle
+             * @enum {string}
+             */
+            status: "idle" | "preparing" | "ready" | "stale" | "failed";
+            /**
+             * Prepared Pages
+             * @default 0
+             */
+            prepared_pages: number;
+            /**
+             * Groups
+             * @default 0
+             */
+            groups: number;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Pages */
+            pages?: {
+                [key: string]: components["schemas"]["PreparedOutlinePage"];
+            };
+        };
         /** OutlineExecution */
         OutlineExecution: {
             /** Job Id */
@@ -3388,6 +3416,11 @@ export interface components {
         };
         /** OutlinePage */
         OutlinePage: {
+            /**
+             * Review With
+             * @description 需要共同核对的其他页面序号，从1开始；只记录计算、对比或推导等强依赖
+             */
+            review_with?: number[];
             travel_page?: components["schemas"]["TravelPageSpec"] | null;
             /** Title */
             title: string;
@@ -3433,6 +3466,7 @@ export interface components {
         };
         /** OutlinePublic */
         OutlinePublic: {
+            content_preparation?: components["schemas"]["OutlineContentPreparation"];
             blueprint?: components["schemas"]["DeckBlueprint"];
             /**
              * Id
@@ -3559,6 +3593,17 @@ export interface components {
             line?: string | null;
             /** Line Strong */
             line_strong?: string | null;
+        };
+        /** PreparedOutlinePage */
+        PreparedOutlinePage: {
+            /** Visible Text */
+            visible_text: string[];
+            /** Speaker Notes */
+            speaker_notes: string;
+            /** Composition */
+            composition: string;
+            /** Input Hash */
+            input_hash: string;
         };
         /** ProjectCreate */
         ProjectCreate: {

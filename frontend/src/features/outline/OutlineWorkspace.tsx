@@ -397,11 +397,25 @@ function OutlineEditor({
             </section>
           )}
 
+          {skillMode && outline.content_preparation?.status && (
+            <p role="status" className="mb-3 text-sm text-ink-muted">
+              {dirty
+                ? '大纲已修改，保存后会重新检查相关文案。'
+                : outline.content_preparation.status === 'ready'
+                  ? `已审核 ${outline.content_preparation.prepared_pages} 页文案与讲稿，确认后逐页生成图片。`
+                  : outline.content_preparation.status === 'preparing'
+                    ? '正在更新文案与讲稿，已完成内容会保留。'
+                    : '文案与讲稿仍待检查，生成图片前会继续审核。'}
+            </p>
+          )}
+
           <ol className="flex flex-col gap-3">
             {pages.map((page, index) => (
               <PageCard
                 key={page.id}
                 page={page}
+                preparation={!dirty && outline.content_preparation?.status === 'ready'
+                  ? outline.content_preparation.pages?.[page.id] : undefined}
                 skillMode={skillMode}
                 index={index}
                 dragProps={drag.itemProps(index)}
@@ -501,6 +515,7 @@ function OutlineEditor({
 
 function PageCard({
   page,
+  preparation,
   skillMode,
   index,
   dragProps,
@@ -511,6 +526,7 @@ function PageCard({
   onRemove,
 }: {
   page: OutlinePage
+  preparation?: { visible_text: string[]; speaker_notes: string }
   skillMode: boolean
   index: number
   dragProps: Record<string, unknown>
@@ -545,6 +561,15 @@ function PageCard({
         </span>
 
         <div className="min-w-0 flex-1">
+          {skillMode && preparation && (
+            <details className="mb-3 rounded-lg bg-surface-soft p-3 text-sm">
+              <summary className="cursor-pointer text-accent">查看已审核文案与讲稿</summary>
+              <div className="mt-2 space-y-1 text-ink">
+                {preparation.visible_text.map((text, i) => <p key={i}>{text}</p>)}
+                <p className="mt-3 whitespace-pre-wrap text-ink-muted">{preparation.speaker_notes}</p>
+              </div>
+            </details>
+          )}
           <input
             aria-label={`第 ${index + 1} 页标题`}
             value={page.title}

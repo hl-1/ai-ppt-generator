@@ -24,7 +24,10 @@ export function useOutline(projectId: string) {
       }
     },
     retry: false,
-    refetchInterval: (query) => (query.state.data?.status === 'generating' ? 2500 : false),
+    refetchInterval: (query) => (
+      query.state.data?.status === 'generating' ||
+      query.state.data?.content_preparation?.status === 'preparing' ? 2500 : false
+    ),
   })
 }
 
