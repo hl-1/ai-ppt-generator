@@ -12,6 +12,7 @@ from app.infrastructure.llm.client import StructuredChatClient, create_chat_mode
 from app.infrastructure.llm.errors import InvalidModelOutputError
 from app.infrastructure.llm.factory import create_outline_generator
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key, skill_model_config
+from app.modules.agents.runtime import ExecutionContext, execution_context
 from app.modules.image_decks.planner import plan_visual_slide
 from app.modules.image_decks.schemas import VisualSlidePlan
 from app.modules.image_decks.tasks import _run_jobs
@@ -220,3 +221,72 @@ async def test_streamed_responses_are_decoded_with_skill_credentials(monkeypatch
         )
         result = await chat.complete(Result, system="Return JSON", user="check", purpose="check")
     assert result.ok
+
+
+@pytest.mark.parametrize("images", [None, [b"test-image"]])
+@pytest.mark.parametrize("fallback_has_output", [True, False])
+async def test_structured_empty_stream_retries_once_with_identical_input(
+    monkeypatch, images, fallback_has_output
+):
+    monkeypatch.setattr(get_settings(), "skill_llm_api_key", "skill-text-key")
+    monkeypatch.setattr(get_settings(), "skill_llm_streaming", True)
+
+    class Result(BaseModel):
+        ok: bool
+
+    payloads = []
+
+    def respond(request):
+        payload = json.loads(request.content)
+        payloads.append(payload)
+        if payload["stream"]:
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, content="data: [DONE]\n\n"
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "resp_retry",
+                "object": "response",
+                "created_at": 0,
+                "model": "gpt-6.1-sol",
+                "status": "completed",
+                "output": [
+                    {
+                        "id": "msg_retry",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [
+                            {"type": "output_text", "text": '{"ok":true}', "annotations": []}
+                        ],
+                    }
+                ]
+                if fallback_has_output
+                else [],
+            },
+        )
+
+    context = ExecutionContext(skill=None)
+    token = execution_context.set(context)
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            model = create_skill_chat_model(http_async_client=client)
+            chat = StructuredChatClient(model=model, api_key="skill-text-key")
+            if fallback_has_output:
+                result = await chat.complete(
+                    Result, system="Return JSON", user="check", purpose="check", images=images
+                )
+                assert result.ok
+            else:
+                with pytest.raises(InvalidModelOutputError, match="未返回有效内容"):
+                    await chat.complete(
+                        Result, system="Return JSON", user="check", purpose="check", images=images
+                    )
+            assert model.streaming is True
+    finally:
+        execution_context.reset(token)
+    assert [payload["stream"] for payload in payloads] == [True, False]
+    assert payloads[0]["input"] == payloads[1]["input"]
+    assert payloads[0]["text"] == payloads[1]["text"]
+    assert context.usage["model_calls"] == 2

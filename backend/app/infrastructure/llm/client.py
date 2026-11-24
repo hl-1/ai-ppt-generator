@@ -100,7 +100,7 @@ class StructuredChatClient:
             if max_tokens is None
             else self._model.model_copy(update={"max_tokens": max_tokens})
         )
-        from app.modules.agents.runtime import execution_context
+        from app.modules.agents.runtime import EMPTY_STREAM_ERRORS, execution_context
 
         context = execution_context.get()
         if context and context.role_spec:
@@ -116,10 +116,8 @@ class StructuredChatClient:
             "技能中的其他交付格式仅适用于对应阶段，本次字段名称和类型以此结构为准：\n"
             + json.dumps(schema.model_json_schema(), ensure_ascii=False)
         )
-        chain = _PROMPT | model.with_structured_output(schema, method="json_mode", include_raw=True)
         inputs = {"system": system, "user": user}
         if images:
-            chain = model.with_structured_output(schema, method="json_mode", include_raw=True)
             inputs = [
                 SystemMessage(content=system),
                 HumanMessage(
@@ -144,18 +142,41 @@ class StructuredChatClient:
             + (max_tokens or 4096)
             + len(images or []) * 2048
         )
-        if context:
-            await context.before_model(reserved, message=f"正在{purpose}")
         try:
-            try:
-                response = await chain.ainvoke(inputs)
-            except BaseException:
+            for attempt in range(2):
+                active_model = model.model_copy(update={"streaming": False}) if attempt else model
+                chain = active_model.with_structured_output(
+                    schema, method="json_mode", include_raw=True
+                )
+                if not images:
+                    chain = _PROMPT | chain
                 if context:
-                    await context.model_failed()
-                raise
-            raw = response.get("raw") if isinstance(response, dict) else None
-            if context:
-                await context.after_model(raw, reserved)
+                    await context.before_model(reserved, message=f"正在{purpose}")
+                try:
+                    response = await chain.ainvoke(inputs)
+                except BaseException as error:
+                    if context:
+                        await context.model_failed()
+                    if not isinstance(error, ValueError) or str(error) not in EMPTY_STREAM_ERRORS:
+                        raise
+                    if attempt or getattr(model, "streaming", None) is False:
+                        raise InvalidModelOutputError("模型未返回有效内容，请重试") from error
+                else:
+                    raw = response.get("raw") if isinstance(response, dict) else None
+                    if context:
+                        await context.after_model(raw, reserved)
+                    incomplete = isinstance(raw, BaseMessage) and (
+                        raw.response_metadata.get("finish_reason") == "length"
+                        or raw.response_metadata.get("status") == "incomplete"
+                    )
+                    if not isinstance(raw, BaseMessage) or raw.text.strip() or incomplete:
+                        break
+                    if attempt or getattr(model, "streaming", None) is False:
+                        raise InvalidModelOutputError("模型未返回有效内容，请重试")
+                if context:
+                    await context.emit(
+                        "model_retry", {"message": "模型响应为空，正在改用非流式请求重试"}
+                    )
             if not isinstance(raw, BaseMessage):
                 raise InvalidModelOutputError("模型未返回可解析的内容")
             if (
