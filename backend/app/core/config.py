@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     agent_runs_enabled: bool = True
     multi_agent_enabled: bool = True
+    image_content_pipeline_enabled: bool = True
     redis_prefix: str = "aippt:"
     agent_timeout_seconds: int = 900
     # 整稿基础额度覆盖统筹、视觉系统与审核；页面额度只按本次目标页计算。

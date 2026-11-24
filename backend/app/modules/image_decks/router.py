@@ -280,6 +280,20 @@ def export_images(project, format):
         raise HTTPException(409, "请先完成所有页面，再导出")
     if project.generation_method == "codex-ppt" and not state.get("sample_approved"):
         raise HTTPException(409, "请先确认当前样张")
+    if format == "pptx":
+        from app.modules.image_decks.delivery import cached_pptx
+
+        cached = cached_pptx(state)
+        if cached is not None:
+            return StreamingResponse(
+                BytesIO(cached),
+                media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                headers={
+                    "Content-Disposition": (
+                        f"attachment; filename*=UTF-8''{quote(project.title)}.pptx"
+                    )
+                },
+            )
     images = []
     for page in pages:
         key = media_key_from_url(page.get("url", ""))

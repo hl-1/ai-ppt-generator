@@ -18,6 +18,12 @@ client = test_outlines_api.client
 queue = test_outlines_api.queue
 
 
+@pytest.fixture(autouse=True)
+def legacy_outline_preparation(monkeypatch):
+    # This module tests proposal admission; v5 preparation is covered separately.
+    monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", False)
+
+
 class ProposalChat:
     def __init__(self, count=6):
         self.count = count

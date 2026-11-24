@@ -83,6 +83,8 @@ class ImageDeckOutlineGenerator:
             )
         allowed_refs = {section.ref for section in payload.sections}
         for index, page in enumerate(draft.pages, 1):
+            if any(position < 1 or position > count for position in page.review_with):
+                raise InvalidOutlineOutputError(f"第 {index} 页包含无效的审核依赖")
             if any(ref not in allowed_refs for ref in page.source_refs):
                 raise InvalidOutlineOutputError(f"第 {index} 页包含未知来源引用")
 
@@ -95,6 +97,8 @@ class ImageDeckOutlineGenerator:
             "首末页分别为 cover 与 summary；中间按语义规划内容页。"
             "封面只定义一个核心主张和一个主视觉，具体解释放到内容页。"
             "每页有一个核心判断、2–5条简洁要点、来源编号和一个视觉构想；"
+            "用review_with声明计算、对比、前提推导等必须共同核对的页面序号；"
+            "从1开始，普通引用同一来源无需绑定。"
             "不要把大纲写成密集的最终上屏正文。各页图形与构图应有节奏变化。"
             "source_refs 只能使用输入中的 ref，所有事实都应能在这些原文中找到。"
             "字段长度限制：title 不超过100字符，objective 不超过300字符，"

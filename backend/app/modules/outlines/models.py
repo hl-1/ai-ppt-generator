@@ -25,6 +25,7 @@ class ProjectOutline(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="generating")
     pages: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, default=list)
     blueprint: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    content_preparation: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     job_id: Mapped[str | None] = mapped_column(String(100))
     execution: Mapped[dict | None] = mapped_column(JSONB)

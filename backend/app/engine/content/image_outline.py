@@ -10,6 +10,11 @@ IMAGE_OUTLINE_CONTRACT = "skill-content-v1"
 
 
 class ImageOutlinePageDraft(BaseModel):
+    review_with: list[int] = Field(
+        default_factory=list,
+        max_length=100,
+        description="需要共同核对的其他页面序号，从1开始；普通共用来源无需绑定",
+    )
     title: str = Field(min_length=1, max_length=100)
     objective: str = Field(min_length=1, max_length=300)
     key_message: str = Field(default="", max_length=200)

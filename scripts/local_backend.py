@@ -87,13 +87,19 @@ def main():
             from arq.jobs import Job
 
             jobs = await queue.zrange(redis_key("arq:queue"), 0, -1)
+            maintenance = {
+                "cron:reconcile_agent_runs",
+                "cron:reconcile_content_preparation",
+            }
             pending = []
             for job_id in jobs:
                 job = await Job(job_id.decode(), queue).info()
-                if job is None or job.function != "cron:reconcile_agent_runs":
+                if job is None or job.function not in maintenance:
                     pending.append(job_id)
             # ARQ keeps cron in-progress markers for 60s after completion.
-            cron_prefix = redis_key("arq:in-progress:cron:reconcile_agent_runs:").encode()
+            cron_prefix = tuple(
+                redis_key(f"arq:in-progress:{name}:").encode() for name in maintenance
+            )
             active = [
                 k
                 async for k in queue.scan_iter(match=redis_key("arq:in-progress:*"))

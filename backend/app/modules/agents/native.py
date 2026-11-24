@@ -157,7 +157,14 @@ async def draft_design(chat, payload, content, slide_id, theme, feedback=None):
 
 
 async def review_candidates(
-    chat, candidates, sources, *, model_review=True, assess_legacy_gaps=False, content_only=False
+    chat,
+    candidates,
+    sources,
+    *,
+    model_review=True,
+    assess_legacy_gaps=False,
+    content_only=False,
+    review_context=None,
 ):
     manifest_hash = fingerprint(candidates)
     report = ReviewReport()
@@ -230,7 +237,14 @@ async def review_candidates(
                     else ""
                 )
             ),
-            user=json.dumps({"candidates": candidates, "sources": sources}, ensure_ascii=False),
+            user=json.dumps(
+                {
+                    "candidates": candidates,
+                    "sources": sources,
+                    **({"context": review_context} if review_context else {}),
+                },
+                ensure_ascii=False,
+            ),
             purpose="核对文案与来源" if content_only else "审核候选整稿",
             max_tokens=6000,
         )

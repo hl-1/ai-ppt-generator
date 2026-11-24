@@ -1,0 +1,101 @@
+"""Build and read back an image PPTX before declaring the complete deck ready."""
+
+import hashlib
+from io import BytesIO
+
+from pptx import Presentation
+from pptx.util import Pt
+
+from app.infrastructure.storage.media import load_image, media_key_from_url, store_image
+from app.modules.agents.contracts import fingerprint
+from app.modules.image_decks.citations import without_internal_refs
+from app.modules.image_decks.provider import validate_image
+
+
+def manifest(state):
+    return fingerprint(
+        [
+            {
+                "id": p["id"],
+                "position": p["position"],
+                "url": p.get("url"),
+                "version": p.get("selected_version"),
+                "notes": p.get("speaker_notes", ""),
+            }
+            for p in state.get("pages", [])
+        ]
+    )
+
+
+def cached_pptx(state):
+    artifact = state.get("delivery", {})
+    if artifact.get("manifest") != manifest(state):
+        return None
+    try:
+        data = load_image(artifact["key"])
+    except (KeyError, FileNotFoundError):
+        return None
+    if hashlib.sha256(data).hexdigest() != artifact.get("sha256"):
+        return None
+    return data
+
+
+def prepare_delivery(project, state):
+    if cached_pptx(state) is not None:
+        return
+    pages = state.get("pages", [])
+    if not pages or any(p["status"] != "ready" for p in pages):
+        raise ValueError("全部页面合格后才能装配交付文件")
+    if [p["position"] for p in pages] != list(range(1, len(pages) + 1)):
+        raise ValueError("页面顺序不完整，不能交付")
+    if len({p["id"] for p in pages}) != len(pages):
+        raise ValueError("页面标识重复，不能交付")
+    ppt = Presentation()
+    ppt.slide_width, ppt.slide_height = Pt(960), Pt(540)
+    image_hashes = []
+    for page in pages:
+        key = media_key_from_url(page.get("url", ""))
+        if not key:
+            raise ValueError("页面图片不存在，不能交付")
+        data = load_image(key)
+        validate_image(data)
+        version = next(
+            (
+                v
+                for v in page.get("versions", [])
+                if v["id"] == page.get("selected_version") and v["url"] == page["url"]
+            ),
+            None,
+        )
+        if version is None or not version.get("review", {}).get("acceptable"):
+            raise ValueError("图片缺少已通过的版本审核，不能交付")
+        image_hashes.append(hashlib.sha256(data).hexdigest())
+        if version.get("sha256") and hashlib.sha256(data).hexdigest() != version["sha256"]:
+            raise ValueError("页面图片与已审核文件不一致")
+        slide = ppt.slides.add_slide(ppt.slide_layouts[6])
+        slide.shapes.add_picture(
+            BytesIO(data), 0, 0, width=ppt.slide_width, height=ppt.slide_height
+        )
+        slide.notes_slide.notes_text_frame.text = without_internal_refs(
+            page.get("speaker_notes", "")
+        )
+    buffer = BytesIO()
+    ppt.save(buffer)
+    data = buffer.getvalue()
+    reopened = Presentation(BytesIO(data))
+    if len(reopened.slides) != len(pages) or any(len(s.shapes) != 1 for s in reopened.slides):
+        raise ValueError("PPTX装配回读检查失败")
+    for slide, page, expected in zip(reopened.slides, pages, image_hashes, strict=True):
+        if hashlib.sha256(slide.shapes[0].image.blob).hexdigest() != expected:
+            raise ValueError("PPTX图片回读检查失败")
+        if slide.notes_slide.notes_text_frame.text != without_internal_refs(
+            page.get("speaker_notes", "")
+        ):
+            raise ValueError("PPTX讲稿回读检查失败")
+    key = store_image(user_id=project.user_id, project_id=project.id, data=data, extension=".pptx")
+    state["delivery"] = {
+        "key": key,
+        "manifest": manifest(state),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "pages": len(pages),
+    }

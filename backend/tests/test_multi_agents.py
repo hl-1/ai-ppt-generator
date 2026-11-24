@@ -214,6 +214,7 @@ async def client(monkeypatch):
     for key, value in {
         "agent_runs_enabled": True,
         "multi_agent_enabled": True,
+        "image_content_pipeline_enabled": False,
         "llm_api_key": "test",
         "skill_llm_api_key": "test",
         "skill_image_api_key": "test",

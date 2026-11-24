@@ -216,6 +216,26 @@ async def content_page(chat, snapshot, page, feedback):
 
 async def plan_page(chat, snapshot, page, design, content, instruction):
     design = DeckDesignPlan.model_validate(design)
+    if snapshot.get("image_pipeline_version", 1) >= 5:
+        plan = VisualSlidePlan(
+            prompt=(
+                "Canvas: 16:9 slide.\nLayout and visual relationships:\n"
+                + content["composition"]
+                + "\nRender the exact approved text below; do not invent data or relationships."
+            ),
+            visible_text=content["visible_text"],
+            speaker_notes=content["speaker_notes"],
+        )
+        return {
+            **finalized_plan(snapshot, design, plan, content),
+            **{k: content[k] for k in ("composition", "approval_key", "approval_hash")},
+            "direction": {
+                "page_id": page["id"],
+                "role": page.get("page_role", "content"),
+                "key_message": page.get("key_message") or page["title"],
+                "composition": content["composition"],
+            },
+        }
     direction = next((d for d in design.slides if d.page_id == page["id"]), None)
     if snapshot.get("image_pipeline_version", 1) >= 3:
         prompt = await plan_page_design(
@@ -300,6 +320,11 @@ def finalized_plan(snapshot, design, plan, content):
         "warnings": content.get("warnings", []),
         "gap_policy_version": content.get("gap_policy_version", 1),
         "source_entries": content.get("source_entries", []),
+        **(
+            {"evidence": content.get("evidence", [])}
+            if snapshot.get("image_pipeline_version", 1) >= 5
+            else {}
+        ),
     }
 
 
@@ -357,10 +382,17 @@ async def approved_source_review(run, root, plan):
     if root.input.get("image_pipeline_version", 1) < 4:
         return None
     async with async_session_factory() as session:
-        preflight = await session.get(AgentRun, uuid.UUID(root.state["preflight_task"]))
+        streaming = root.input.get("image_pipeline_version", 1) >= 5
+        approval_id = (
+            root.state["preflight_tasks"][run.input["page_id"]]
+            if streaming
+            else root.state["preflight_task"]
+        )
+        preflight = await session.get(AgentRun, uuid.UUID(approval_id))
         if (
             preflight.status != "completed"
-            or preflight.result.get("content_run_ids") != root.state["content"]
+            or (not streaming and preflight.result.get("content_run_ids") != root.state["content"])
+            or (streaming and not preflight.result.get("acceptable"))
             or any(i["severity"] == "error" for i in preflight.result["issues"])
         ):
             raise ValueError("当前文案尚未通过来源校验，未发送生图请求")
@@ -369,6 +401,19 @@ async def approved_source_review(run, root, plan):
         )
         if plan["visible_text"] != content.result["visible_text"]:
             raise ValueError("生图文案与已审核版本不一致，未发送生图请求")
+        if streaming:
+            from app.modules.agents.contracts import fingerprint
+
+            approved = preflight.result["pages"][run.input["page_id"]]
+            if (
+                fingerprint(preflight.result["pages"]) != preflight.result["content_hash"]
+                or content.result["visible_text"] != approved["visible_text"]
+                or plan["speaker_notes"] != approved["speaker_notes"]
+                or plan.get("composition") != approved["composition"]
+                or plan.get("approval_hash") != preflight.result["content_hash"]
+                or plan.get("approval_key") != preflight.result["key"]
+            ):
+                raise ValueError("分片定稿或讲稿与审核版本不一致，未发送生图请求")
         return {
             "acceptable": True,
             "run_id": str(preflight.id),
@@ -381,6 +426,7 @@ async def approved_source_review(run, root, plan):
 async def generate_image(run, root, plan, worker, feedback=None):
     if root.input.get("image_action") == "review":
         raise ValueError("复核发现图片需要修改，原图已保留；请按审核意见单独修复")
+    source_review = await approved_source_review(run, root, plan)
     # A completed operation is reusable even if the process died before publishing its artifact.
     async with async_session_factory() as session:
         cached = await session.scalar(
@@ -396,7 +442,6 @@ async def generate_image(run, root, plan, worker, feedback=None):
             if image_has_internal_refs(cached.data["result"]):
                 raise ValueError("已保存图片含内部来源编号，请重新生成本页")
             return cached.data["result"]
-    source_review = await approved_source_review(run, root, plan)
     if root.input.get("image_action") == "all" and not root.input.get("regenerate_all"):
         from app.modules.image_decks.recovery import assert_no_uncertain_images
 
@@ -442,6 +487,11 @@ async def generate_image(run, root, plan, worker, feedback=None):
         "gap_policy_version": plan.get("gap_policy_version", 1),
         "source_review": source_review,
         "source_entries": plan.get("source_entries", []),
+        **(
+            {"composition": plan["composition"], "evidence": plan.get("evidence", [])}
+            if root.input.get("image_pipeline_version", 1) >= 5
+            else {}
+        ),
     }
     await budgets.settle(run, call_id, data=result)
     await execution_context.get().emit("image_saved", {"message": "图片候选已保存，等待独立审核"})

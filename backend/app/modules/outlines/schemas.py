@@ -79,7 +79,25 @@ class OutlineExecution(BaseModel):
     history: list[OutlineHistoryEntry] = Field(default_factory=list)
 
 
+class PreparedOutlinePage(BaseModel):
+    visible_text: list[str]
+    speaker_notes: str
+    composition: str
+    input_hash: str
+
+
+class OutlineContentPreparation(BaseModel):
+    status: Literal["idle", "preparing", "ready", "stale", "failed"] = "idle"
+    prepared_pages: int = 0
+    groups: int = 0
+    message: str = ""
+    pages: dict[str, PreparedOutlinePage] = Field(default_factory=dict)
+
+
 class OutlinePublic(BaseModel):
+    content_preparation: OutlineContentPreparation = Field(
+        default_factory=OutlineContentPreparation
+    )
     blueprint: DeckBlueprint = Field(default_factory=DeckBlueprint)
     model_config = ConfigDict(from_attributes=True)
 

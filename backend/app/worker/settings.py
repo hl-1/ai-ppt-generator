@@ -9,6 +9,10 @@ from app.modules.agents.multi_tasks import execute_multi_agent_run
 from app.modules.agents.tasks import execute_agent_run, reconcile_agent_runs
 from app.modules.decks.preview_tasks import generate_preview
 from app.modules.decks.tasks import generate_deck
+from app.modules.image_decks.preparation_jobs import (
+    prepare_outline_content,
+    reconcile_content_preparation,
+)
 from app.modules.media.tasks import generate_slide_images
 from app.modules.outlines.proposal import generate_outline_proposal
 from app.modules.outlines.tasks import generate_outline
@@ -26,7 +30,8 @@ class WorkerSettings:
             )
             + 30,
         ),
-        generate_outline,
+        func(generate_outline, timeout=max(900, get_settings().skill_deck_timeout_seconds) + 30),
+        func(prepare_outline_content, timeout=get_settings().skill_deck_timeout_seconds + 30),
         func(generate_outline_proposal, timeout=100, max_tries=1),
         generate_deck,
         generate_preview,
@@ -55,6 +60,9 @@ class WorkerSettings:
     max_tries = MAX_TRIES
     allow_abort_jobs = True
     queue_name = redis_key("arq:queue")
-    cron_jobs = [cron(reconcile_agent_runs, second={0, 30}, run_at_startup=True)]
+    cron_jobs = [
+        cron(reconcile_agent_runs, second={0, 30}, run_at_startup=True),
+        cron(reconcile_content_preparation, second={15, 45}, run_at_startup=True),
+    ]
     job_completion_wait = 15
     log_results = False

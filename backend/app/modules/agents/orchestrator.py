@@ -100,6 +100,22 @@ def configure(run, project):
         },
         **({"image_pipeline_version": 4} if run.skill_name in IMAGE_METHODS else {}),
     }
+    if (
+        run.skill_name in IMAGE_METHODS
+        and cfg.image_content_pipeline_enabled
+        and run.input.get("image_action") in {"sample", "all", "slide"}
+    ):
+        from app.modules.image_decks.content_center import project_context
+
+        run.input["image_pipeline_version"] = 5
+        run.input["content_context"] = project_context(project)
+        run.input["content_context"]["text_model_config"] = run.input["text_model_config"]
+        run.input["content_context"]["role_specs"] = {
+            r: run.input["role_specs"][r]
+            for r in ("coordinator", "content", "reviewer", "researcher")
+        }
+        if run.instruction.strip():
+            run.input["content_context"]["instructions"].append(run.instruction.strip())
     pages = max(1, run.input.get("page_count", project.page_count))
     timeout = (
         cfg.skill_deck_timeout_seconds
@@ -236,6 +252,12 @@ async def initialize(run):
             from app.modules.image_decks.review_jobs import initialize_reviews
 
             await initialize_reviews(session, root)
+            await session.commit()
+            return
+        if root.input.get("image_pipeline_version", 1) >= 5:
+            from app.modules.image_decks.content_pipeline import initialize_content_graph
+
+            await initialize_content_graph(session, root)
             await session.commit()
             return
         plan = await node(session, root, "plan", "coordinator", "plan", {})
@@ -546,6 +568,11 @@ async def advance(root_id):
         root.status = "waiting_dependencies"
         running = next((c for c in children if c.status in {"queued", "running"}), None)
         root.stage = running.stage if running else "review"
+        if state.get("content_groups"):
+            from app.modules.image_decks.content_pipeline import advance_content_groups
+
+            await advance_content_groups(session, root, state, children)
+            by_id = {str(c.id): c for c in children}
         if root.input.get("image_action") == "review" and state.get("review_pipeline_version") == 2:
             from app.modules.image_decks.review_jobs import advance_reviews
 
@@ -682,6 +709,7 @@ async def advance(root_id):
             )
         ).all()
         await block_dependents(session, root, children, deps)
+        failed = [c for c in children if c.status in {"failed", "budget_exhausted", "superseded"}]
         cfg = get_settings()
         limits = (
             {
@@ -738,8 +766,8 @@ async def advance(root_id):
                 ),
             )
             parents = [d for d in deps if d.downstream_id == child.id]
-            if any(
-                by_id[str(d.upstream_id)].stage == "content_review"
+            if child.stage not in {"content_batch", "content_research"} and any(
+                by_id[str(d.upstream_id)].stage in {"content_review", "content_batch_review"}
                 and any(
                     i["severity"] == "error" for i in by_id[str(d.upstream_id)].result["issues"]
                 )
@@ -1031,4 +1059,23 @@ async def commit_results(session, project, root, state, by_id, report):
             ),
             "review": report.result,
         }
+        if (
+            root.input.get("image_pipeline_version", 1) >= 5
+            and all(p["status"] == "ready" for p in project.image_deck.get("pages", []))
+            and (
+                project.generation_method != "codex-ppt"
+                or project.image_deck.get("sample_approved")
+            )
+        ):
+            from app.modules.image_decks.delivery import prepare_delivery
+
+            delivery_state = copy.deepcopy(project.image_deck)
+            try:
+                prepare_delivery(project, delivery_state)
+            except (ValueError, FileNotFoundError, OSError) as error:
+                await finish_root(
+                    session, project, root, "failed", f"页面已保留，交付文件校验失败：{error}"
+                )
+                return
+            project.image_deck = delivery_state
     await finish_root(session, project, root, "completed")

@@ -116,6 +116,9 @@ class BrokenGenerator:
 
 @pytest.mark.parametrize("method", ["baoyu-slide-deck", "codex-ppt"])
 async def test_skill_outline_edit_and_confirm_skip_native_rules(client, queue, method, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", False)
     headers = await _sign_up(client)
     project = await _project(client, headers)
     base = f"/api/v1/projects/{project['id']}"
@@ -177,7 +180,12 @@ class FakeGenerator:
 
 
 @pytest.mark.parametrize("method", ["native", "baoyu-slide-deck", "codex-ppt"])
-async def test_auto_page_count_persists_proposal_and_waits_for_confirmation(client, queue, method):
+async def test_auto_page_count_persists_proposal_and_waits_for_confirmation(
+    client, queue, method, monkeypatch
+):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", False)
     from app.engine.content.outline import DeckBlueprint
 
     class ProposalGenerator:

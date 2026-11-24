@@ -95,7 +95,9 @@ def public_deck(project) -> dict:
     state["image_configured"] = bool(api_key())
     state["text_configured"] = bool(skill_api_key())
     state["configured"] = state["image_configured"] and state["text_configured"]
-    state["fast_sample_available"] = get_settings().multi_agent_enabled
+    state["fast_sample_available"] = (
+        get_settings().multi_agent_enabled and not get_settings().image_content_pipeline_enabled
+    )
     state["text_model"] = (project.image_deck or {}).get("text_model_config", {}).get("model")
     state["model"] = (project.image_deck or {}).get("model_config", model_config())["model"]
     state["stale"] = bool(state.get("signature") and state["signature"] != signature(project))
@@ -109,6 +111,7 @@ def public_deck(project) -> dict:
 
 
 async def create_image_run(session, project, body):
+    from app.core.config import get_settings
     from app.modules.agents.orchestrator import configure, enabled
     from app.modules.agents.registry import load_agent
 
@@ -226,7 +229,7 @@ async def create_image_run(session, project, body):
         if (
             not targets
             and body.image_action != "review"
-            and enabled(body)
+            and (enabled(body) or get_settings().image_content_pipeline_enabled)
             and state.get("workflow_review", {}).get("status") not in {None, "completed"}
         ):
             targets = [p["id"] for p in state["pages"]]
@@ -239,7 +242,11 @@ async def create_image_run(session, project, body):
     if not targets:
         raise HTTPException(409, "所有页面均已就绪")
     saved = {}
-    if enabled(body) and body.image_action in {"all", "review"} and not body.regenerate_all:
+    if (
+        (enabled(body) or get_settings().image_content_pipeline_enabled)
+        and body.image_action in {"all", "review"}
+        and not body.regenerate_all
+    ):
         from app.modules.image_decks.recovery import assert_no_uncertain_images, saved_candidates
 
         saved = await saved_candidates(
@@ -332,6 +339,21 @@ async def create_image_run(session, project, body):
         run.input["pages"] = [
             {**page, "position": i} for i, page in enumerate(run.input["pages"], 1)
         ]
+    elif get_settings().image_content_pipeline_enabled and body.image_action in {
+        "sample",
+        "all",
+        "slide",
+    }:
+        from app.modules.image_decks.content_center import project_context
+
+        run.input["image_pipeline_version"] = 5
+        run.input["content_context"] = project_context(project)
+        run.input["content_context"]["text_model_config"] = text_config
+        if run.instruction:
+            run.input["content_context"]["instructions"].append(run.instruction)
+        run.input["pages"] = [
+            {**page, "position": i} for i, page in enumerate(run.input["pages"], 1)
+        ]
     state.update(
         phase="generating", active_run_id=str(run.id), revision=state.get("revision", 0) + 1
     )
@@ -376,6 +398,8 @@ async def finish_image_run(session, project, run, status, error):
     if state.get("active_run_id") != str(run.id):
         return
     state.pop("active_run_id", None)
+    if run.input.get("image_pipeline_version", 1) >= 5:
+        state["workflow_review"] = {"run_id": str(run.id), "status": status, "error": error}
     if run.input.get("image_action") == "edit":
         # Preview runs never change page pixels, statuses, approvals or review gates.
         state["phase"] = run.input.get("previous_phase", "partial")

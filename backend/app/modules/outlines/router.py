@@ -104,6 +104,8 @@ async def _validate_pages(project: Project, pages: list, session: AsyncSession) 
             if problems:
                 raise HTTPException(422, "；".join(problems))
     for page in pages:
+        if skill_mode and any(i < 1 or i > len(pages) for i in page.review_with):
+            raise HTTPException(422, f"{page.title}：审核依赖指向不存在的页面")
         if any(ref not in sources for ref in page.source_refs):
             raise HTTPException(status_code=422, detail=f"{page.title}：引用的来源不存在")
         for item in page.evidence if not skill_mode else []:
@@ -339,10 +341,22 @@ async def update_outline(
     body: OutlineUpdate,
     project: OwnedProject,
     session: SessionDep,
+    queue: QueueDep,
 ) -> ProjectOutline:
     outline = _outline_or_404(project)
     _ensure_draft(outline)
     _ensure_revision(outline, body.revision)
+    if project.generation_method in SKILL_METHODS:
+        old_pages = {str(page["id"]): page for page in outline.pages}
+        positions = {str(page.id): i for i, page in enumerate(body.pages, 1)}
+        for page in body.pages:
+            old = old_pages.get(str(page.id))
+            if old and page.review_with == old.get("review_with", []):
+                page.review_with = [
+                    positions[str(outline.pages[i - 1]["id"])]
+                    for i in page.review_with
+                    if 1 <= i <= len(outline.pages) and str(outline.pages[i - 1]["id"]) in positions
+                ]
     await _validate_pages(project, body.pages, session)
 
     sources = {
@@ -369,7 +383,27 @@ async def update_outline(
     if body.blueprint is not None:
         outline.blueprint = body.blueprint.model_dump(mode="json")
     outline.revision += 1
+    from app.core.config import get_settings
+
+    prepare = (
+        project.generation_method in SKILL_METHODS and get_settings().image_content_pipeline_enabled
+    )
+    if prepare:
+        outline.content_preparation = {"status": "preparing", "prepared_pages": 0}
     await session.commit()
+    if prepare:
+        try:
+            job = await queue.enqueue_job(
+                "prepare_outline_content",
+                str(project.id),
+                outline.revision,
+                _job_id=f"content-prepare-{project.id}-{outline.revision}",
+            )
+            if job is None:
+                raise RuntimeError("content preparation was not queued")
+        except Exception:
+            outline.content_preparation = {"status": "stale", "prepared_pages": 0}
+            await session.commit()
     await session.refresh(outline)
     return outline
 

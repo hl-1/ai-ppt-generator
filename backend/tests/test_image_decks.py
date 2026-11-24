@@ -88,6 +88,7 @@ async def client(monkeypatch):
 
 @pytest.fixture
 def planner(monkeypatch):
+    monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", False)
     calls = []
 
     async def complete(self, schema, **kwargs):
@@ -808,7 +809,10 @@ async def test_fatal_error_cancels_other_page_writers_before_finishing(client, p
 
 
 @pytest.mark.parametrize("repairable", [True, False])
-async def test_visual_planning_contract_and_repair_before_image_calls(client, repairable):
+async def test_visual_planning_contract_and_repair_before_image_calls(
+    client, repairable, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", False)
     headers = await _sign_up(client)
     base = await project(client, headers, "baoyu-slide-deck")
     run, _ = await launch(client, base, headers)
@@ -883,7 +887,10 @@ async def test_visual_planning_contract_and_repair_before_image_calls(client, re
 
 
 @pytest.mark.parametrize("method", ["native", "baoyu-slide-deck", "codex-ppt"])
-async def test_outline_routes_by_project_method_without_using_the_other_model(client, method):
+async def test_outline_routes_by_project_method_without_using_the_other_model(
+    client, method, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", False)
     headers = await _sign_up(client)
     base = await project(client, headers, method)
     project_id = uuid.UUID(base.rsplit("/", 1)[1])

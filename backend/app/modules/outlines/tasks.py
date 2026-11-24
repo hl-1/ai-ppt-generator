@@ -134,6 +134,9 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
             attempt=attempt,
         )
         generator: OutlineGenerator
+        preparation = {}
+        seed = None
+        seed_key = None
         if payload.generation_method in SKILL_METHODS:
             generator = ctx.get("skill_outline_generator") or create_outline_generator(
                 ctx.get("skill_chat_model"), generation_method=payload.generation_method
@@ -141,7 +144,23 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
         else:
             generator = ctx["outline_generator"]
         workflow = build_outline_workflow(generator)
-        draft = await run_outline_workflow(workflow, payload)
+        from app.core.config import get_settings
+
+        if (
+            payload.generation_method in SKILL_METHODS
+            and get_settings().image_content_pipeline_enabled
+        ):
+            from app.modules.agents.contracts import fingerprint
+            from app.modules.image_decks import content_center
+
+            seed_key = fingerprint({"job": job_id, "input": input_signature})
+            seed = await content_center.read(project_uuid, "outline_seed", seed_key)
+        if seed:
+            from app.engine.content.outline import OutlineDraft
+
+            draft = OutlineDraft.model_validate(seed)
+        else:
+            draft = await run_outline_workflow(workflow, payload)
         await _stage_succeeded(
             project_uuid,
             job_id,
@@ -161,7 +180,56 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
             "正在校验大纲结构",
             attempt=attempt,
         )
-        pages = [OutlinePage(**page.model_dump()) for page in draft.pages]
+        pages = (
+            [OutlinePage(**page) for page in seed["pages"]]
+            if seed
+            else [OutlinePage(**page.model_dump()) for page in draft.pages]
+        )
+        if (
+            payload.generation_method in SKILL_METHODS
+            and get_settings().image_content_pipeline_enabled
+        ):
+            from app.modules.image_decks import content_center
+
+            if not seed:
+                await content_center.save(
+                    project_uuid,
+                    "outline_seed",
+                    seed_key,
+                    {
+                        "pages": [p.model_dump(mode="json") for p in pages],
+                        "blueprint": draft.blueprint.model_dump(mode="json"),
+                    },
+                )
+            async with async_session_factory() as session:
+                project = await session.scalar(
+                    select(Project)
+                    .where(Project.id == project_uuid)
+                    .options(selectinload(Project.sources), selectinload(Project.outline))
+                )
+                context = content_center.project_context(
+                    project,
+                    pages=[p.model_dump(mode="json") for p in pages],
+                    blueprint=draft.blueprint.model_dump(mode="json"),
+                )
+
+            async def checkpoint():
+                await _progress(
+                    project_uuid,
+                    job_id,
+                    84,
+                    "正在分片定稿文案、讲稿并独立审核",
+                    stage="validate",
+                    stage_status="started",
+                    attempt=attempt,
+                )
+
+            preparation = await content_center.prepare_outline(
+                project_uuid,
+                context,
+                content_center.chat(ctx.get("skill_chat_model")),
+                checkpoint,
+            )
         await _stage_succeeded(
             project_uuid,
             job_id,
@@ -188,6 +256,7 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
             input_signature,
             expected_revision,
             blueprint=draft.blueprint.model_dump(mode="json"),
+            content_preparation=preparation,
             travel_research_id=uuid.UUID(payload.travel_context["research_id"])
             if payload.travel_context
             else None,
@@ -426,6 +495,7 @@ async def _save_completed(
     expected_revision: int,
     *,
     blueprint: dict | None = None,
+    content_preparation: dict | None = None,
     travel_research_id: uuid.UUID | None = None,
     attempt: int = 1,
 ) -> int | None:
@@ -461,6 +531,7 @@ async def _save_completed(
         if travel_research_id or project.page_count_mode == "auto":
             project.page_count = len(pages)
         outline.blueprint = blueprint or {}
+        outline.content_preparation = content_preparation or {}
         outline.input_signature = input_signature
         outline.travel_research_id = travel_research_id
         outline.status = "draft"

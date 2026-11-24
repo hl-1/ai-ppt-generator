@@ -225,17 +225,43 @@ async def saved_candidates(session, project, state, targets, sample_version, *, 
     if not candidates:
         return {}
     root = aliased(AgentRun)
-    rows = await session.execute(
-        select(AgentArtifact, AgentRun.input, root.input)
+    rows = list(
+        await session.execute(
+            select(AgentArtifact, AgentRun.input, root.input)
+            .join(AgentRun, AgentRun.id == AgentArtifact.run_id)
+            .join(root, root.id == AgentRun.root_run_id)
+            .where(
+                root.project_id == project.id,
+                root.skill_name == project.generation_method,
+                AgentArtifact.kind == "image",
+                AgentArtifact.data["payload"]["id"].astext.in_(candidates),
+            )
+            .order_by(AgentArtifact.created_at.desc())
+        )
+    )
+    single = await session.execute(
+        select(AgentArtifact, AgentRun.input)
         .join(AgentRun, AgentRun.id == AgentArtifact.run_id)
-        .join(root, root.id == AgentRun.root_run_id)
         .where(
-            root.project_id == project.id,
-            root.skill_name == project.generation_method,
+            AgentRun.project_id == project.id,
+            AgentRun.skill_name == project.generation_method,
+            AgentRun.execution_mode == "single",
+            AgentRun.input["image_pipeline_version"].as_integer() == 5,
             AgentArtifact.kind == "image",
             AgentArtifact.data["payload"]["id"].astext.in_(candidates),
         )
         .order_by(AgentArtifact.created_at.desc())
+    )
+    rows.extend(
+        (
+            artifact,
+            {"page_id": artifact.data["page_id"]},
+            {
+                **snapshot,
+                "sample_version": artifact.data.get("sample_version"),
+            },
+        )
+        for artifact, snapshot in single
     )
     result = {}
     for artifact, child_input, producer_input in rows:

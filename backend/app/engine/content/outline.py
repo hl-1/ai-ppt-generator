@@ -79,6 +79,11 @@ class TravelPageSpec(BaseModel):
 
 
 class OutlinePageDraft(BaseModel):
+    review_with: list[int] = Field(
+        default_factory=list,
+        max_length=100,
+        description="需要共同核对的其他页面序号，从1开始；只记录计算、对比或推导等强依赖",
+    )
     travel_page: TravelPageSpec | None = None
     title: str = Field(min_length=1, max_length=100)
     objective: str = Field(min_length=1, max_length=300)
