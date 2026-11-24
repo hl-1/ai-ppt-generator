@@ -1,15 +1,18 @@
 import { projectTitle } from '@/features/projects/title'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronLeft, ChevronRight, Image as ImageIcon, Loader2, Scan } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Loader2, Maximize2, Minimize2, Scan, StickyNote } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { request, requestBinary } from '@/api/client'
-import { ConversationHeader, PreviewToggle, WorkspaceLayout } from '@/components/WorkspaceLayout'
+import { WorkspaceLayout } from '@/components/WorkspaceLayout'
 import { Dialog } from '@/components/ui/Dialog'
+import { ImageDeckNotes } from './ImageDeckNotes'
+import { ImageDeckFilmstrip } from './ImageDeckFilmstrip'
+import { ImageDeckPagePicker } from './ImageDeckPagePicker'
+import { ImageDeckProjectHeader } from './ImageDeckProjectHeader'
 import { cancelAgentRun, useAgentRuns } from '@/features/agents/api'
 import { useOutline, useUnconfirmOutline } from '@/features/outline/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
-import { cn } from '@/lib/utils'
 import { ImageDeckHeaderActions, type ImageDeckAction } from './ImageDeckHeaderActions'
 import { ImageDeckConversation } from './ImageDeckConversation'
 import { ImageDeckCanvas } from './ImageDeckCanvas'
@@ -36,6 +39,10 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const cache = useQueryClient()
   const [selected, setSelected] = useState<string | null>(null)
   const [showGenerationInfo, setShowGenerationInfo] = useState(false)
+  const [showNotes, setShowNotes] = useState(false)
+  const [showVersions, setShowVersions] = useState(false)
+  const [showPageInfo, setShowPageInfo] = useState(false)
+  const [fullscreen, setFullscreen] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [notesDrafts, setNotesDrafts] = useState<Record<string, string>>({})
   const [selecting, setSelecting] = useState(false)
@@ -44,7 +51,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const toggleSelecting = () => { setSelecting(!selecting); showPane(selecting ? 'chat' : 'preview') }
   const [selections, setSelections] = useState<ImageEditSelection[]>([])
   const [selectionError, setSelectionError] = useState<string>()
-  const selectedThumbnail = useRef<HTMLButtonElement>(null)
   const state = deck.data
   const pages: ImagePage[] = state?.pages.length
     ? state.pages
@@ -86,8 +92,10 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const now = useImageRunClock(active)
   const starting = generation?.status === 'pending'
   useEffect(() => {
-    selectedThumbnail.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [page?.id])
+    const update = () => setFullscreen(document.fullscreenElement?.id === 'workspace-preview')
+    document.addEventListener('fullscreenchange', update)
+    return () => document.removeEventListener('fullscreenchange', update)
+  }, [])
   const refresh = () => refreshImageDeck(cache, project.id)
   const action = useMutation({
     mutationFn: ({
@@ -307,192 +315,146 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     moreActions.push({
       label: '生成信息',
       hint: '查看本页实际使用的模型和提示词',
-      onSelect: () => setShowGenerationInfo(true),
+      onSelect: () => void showDialog(setShowGenerationInfo),
     })
   }
+
+  const canSaveNotes = !!page && !busy && hasStarted && notes !== page.speaker_notes && !state?.stale
+  const saveNotes = () => {
+    if (!page) return
+    action.mutate({
+      path: `/pages/${page.id}/notes`, method: 'PATCH',
+      body: { revision: state?.revision, speaker_notes: notes },
+    }, {
+      onSuccess: () => setNotesDrafts((drafts) => {
+        const next = { ...drafts }
+        delete next[notesKey]
+        return next
+      }),
+    })
+  }
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else await document.getElementById('workspace-preview')?.requestFullscreen()
+    } catch (cause) { setSelectionError(errorMessage(cause)) }
+  }
+  const showDialog = async (setOpen: (value: boolean) => void) => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      setOpen(true)
+    } catch (cause) { setSelectionError(errorMessage(cause)) }
+  }
+  const pageActionLabels = new Set(['重新生成本页', '生成信息'])
+  const taskNeedsAttention = !!(error || runError || repairCount || awaitingReview || state?.stale ||
+    state?.text_configured === false || state?.image_configured === false || !reviewPassed)
+  const detail = ready ? `已生成 ${pages.length} 页，可以预览和导出`
+    : statusText ?? (runError ? '生成失败，可查看原因后重试' : `已生成 ${completed} / ${pages.length} 页`)
 
   return (
     <>
       <WorkspaceLayout
         initialPane="preview"
         paneRequest={paneRequest}
-        chatLabel="编辑"
+        chatLabel="对话"
+        header={
+          <ImageDeckProjectHeader project={project} title={projectTitle(project)} ready={ready}
+            busy={(active && run?.status !== 'waiting_user') || starting} needsAttention={taskNeedsAttention}
+            detail={detail} primary={primary} secondary={secondary}
+            moreActions={moreActions.filter((item) => !pageActionLabels.has(item.label))}
+            runs={(runs.data ?? []).filter((item) => item.skill_name === project.generation_method)}
+            taskDetails={<>
+              <p className="text-xs leading-6 text-ink-muted">已保存 {saved} / {pages.length || project.page_count} 页 · 已通过 {completed} 页</p>
+              {active && run?.status === 'waiting_user' && <p className="text-xs text-accent">任务已暂停，等待确认</p>}
+              {(page?.error || awaitingReview || previousReviewIssues.length > 0) && <button type="button"
+                className="text-xs text-accent hover:underline" onClick={() => void showDialog(setShowPageInfo)}>查看第 {page?.position} 页审核信息</button>}
+              {(error ||
+                runError ||
+                (!active && !!state?.repair_page_ids?.length) ||
+                state?.stale ||
+                state?.text_configured === false ||
+                state?.image_configured === false) && (
+                <div className="space-y-2 text-xs leading-6">
+                  {state?.text_configured === false && (
+                    <p role="alert" className="text-negative">
+                      Skill 文本模型尚未配置，请配置 SKILL_LLM_API_KEY 后重启 API 和 Worker。
+                    </p>
+                  )}
+                  {state?.image_configured === false && (
+                    <p role="alert" className="text-negative">
+                      整页生图尚未配置，请配置 SKILL_IMAGE_API_KEY 后重启 API 和 Worker。
+                    </p>
+                  )}
+                  {state?.stale && <p className="text-warning">大纲或风格已更新，需重新生成页面。</p>}
+                  {!active && !!state?.repair_page_ids?.length && (
+                    <p role="alert" className="text-warning">
+                      第 {pages.filter((item) => item.requires_regeneration).map((item) => item.position).join('、')} 页需要检查内部编号，可批量修复。也可框选内容，在聊天框告诉 Agent 删除或替换，检查预览后保存。
+                      {state?.local_repair_available === false && ' 本地文字识别尚未安装，暂无法自动修复。'}
+                    </p>
+                  )}
+                  {error && (
+                    <p role="alert" className="text-negative">
+                      {errorMessage(error)}
+                    </p>
+                  )}
+                  {runError && (
+                    <p role="alert" className="text-negative">
+                      {runError.length > 100 ? '上次任务未通过，详细原因见左侧任务记录。' : runError}
+                    </p>
+                  )}
+                </div>
+              )}
+            </>}
+          />
+        }
         chat={
-          <>
-            <ConversationHeader
-              title={projectTitle(project)}
-              stage={ready ? 3 : 2}
-              busy={(active && run?.status !== 'waiting_user') || starting}
-              error={!ready && !!runError}
-              detail={
-                ready
-                  ? `已生成 ${pages.length} 页，可以预览和导出`
-                  : statusText ?? (runError ? '生成失败，可查看原因后重试' : `已生成 ${completed} / ${pages.length} 页`)
-              }
-            />
-            <ImageDeckConversation
-              project={project}
-              pages={pages}
-              page={page}
-              runs={runs.data ?? []}
-              now={now}
-              ready={ready}
-              busy={busy}
-              starting={starting}
-              error={selectionError ?? (staleSelections ? '部分选区对应的页面版本已更新，请移除这些选区后重新框选。' : error ? errorMessage(error) : undefined)}
-              canRegenerate={(!!selections.length || !!page?.url) && !staleSelections && !busy && !!instruction.trim() && !!state?.text_configured && !state.stale}
-              selections={selections}
-              selecting={selecting}
-              onToggleSelect={toggleSelecting}
-              onRemoveSelection={removeSelection}
-              onClearSelections={() => { setSelections([]); setSelectionError(undefined) }}
-              onApplyEdit={(item) => action.mutate({ path: item.input.edit_targets?.length ? '/apply-edits' : `/pages/${item.input.slide_id}/apply-edit`, body: { revision: state?.revision, run_id: item.id } })}
-              onFixPage={(id) => { setSelected(id); setSelecting(true); showPane('preview') }}
-              canSaveNotes={
-                !!page && !busy && hasStarted && notes !== page.speaker_notes && !state?.stale
-              }
-              instruction={instruction}
-              notes={notes}
-              onSelectPage={setSelected}
-              onInstructionChange={setInstruction}
-              onNotesChange={(value) =>
-                setNotesDrafts((drafts) => ({ ...drafts, [notesKey]: value }))
-              }
-              onRegenerate={() => launch('edit')}
-              onSaveNotes={() => {
-                if (!page) return
-                action.mutate(
-                  {
-                    path: `/pages/${page.id}/notes`,
-                    method: 'PATCH',
-                    body: { revision: state?.revision, speaker_notes: notes },
-                  },
-                  {
-                    onSuccess: () =>
-                      setNotesDrafts((drafts) => {
-                        const next = { ...drafts }
-                        delete next[notesKey]
-                        return next
-                      }),
-                  },
-                )
-              }}
-            />
-          </>
+          <ImageDeckConversation
+            project={project} pages={pages} page={page} runs={runs.data ?? []} now={now}
+            ready={ready} busy={busy} starting={starting}
+            error={selectionError ?? (staleSelections ? '部分选区对应的页面版本已更新，请移除这些选区后重新框选。' : error ? errorMessage(error) : undefined)}
+            canRegenerate={(!!selections.length || !!page?.url) && !staleSelections && !busy && !!instruction.trim() && !!state?.text_configured && !state.stale}
+            selections={selections} selecting={selecting} onToggleSelect={toggleSelecting}
+            onRemoveSelection={removeSelection} onClearSelections={() => { setSelections([]); setSelectionError(undefined) }}
+            onApplyEdit={(item) => action.mutate({ path: item.input.edit_targets?.length ? '/apply-edits' : `/pages/${item.input.slide_id}/apply-edit`, body: { revision: state?.revision, run_id: item.id } })}
+            onFixPage={(id) => { setSelected(id); setSelecting(true); showPane('preview') }}
+            instruction={instruction} onSelectPage={setSelected} onInstructionChange={setInstruction}
+            onRegenerate={() => launch('edit')}
+          />
         }
       >
-        <header className="workspace-panel-header image-deck-header">
-          <ImageIcon className="size-4 shrink-0 text-accent" />
-          <h2 className="min-w-0 flex-1 truncate text-base font-semibold">页面预览</h2>
-          {page?.url && <button type="button" disabled={busy} aria-pressed={selecting}
-            aria-label={selecting ? "完成框选" : "框选修改内容"} title={selecting ? "完成框选" : "框选修改内容"}
-            className="workspace-icon-button disabled:opacity-40"
-            onClick={toggleSelecting}><Scan className="size-4" /></button>}
-          <ImageDeckHeaderActions
-            primary={primary}
-            secondary={secondary}
-            exportDisabled={!ready || busy || exporter.isPending}
-            exporting={exporter.isPending}
-            onExport={(format) => exporter.mutate(format)}
-            moreActions={moreActions}
-          />
-          <PreviewToggle placement="preview" />
+        <header className="image-deck-preview-toolbar">
+          <h2 className="sr-only">页面预览</h2>
+          <div className="flex shrink-0 items-center">
+            <button type="button" aria-label="上一页" title="上一页" className="workspace-icon-button disabled:opacity-30"
+              disabled={pageIndex <= 0} onClick={() => setSelected(pages[pageIndex - 1].id)}><ArrowLeft className="size-4" /></button>
+            <button type="button" aria-label="下一页" title="下一页" className="workspace-icon-button disabled:opacity-30"
+              disabled={pageIndex < 0 || pageIndex >= pages.length - 1} onClick={() => setSelected(pages[pageIndex + 1].id)}><ArrowRight className="size-4" /></button>
+          </div>
+          <ImageDeckPagePicker pages={pages} page={page} selections={selections} onSelect={setSelected} />
+          <div className="flex shrink-0 items-center gap-1">
+            <button type="button" disabled={busy || !page?.url} aria-pressed={selecting}
+              aria-label={selecting ? '完成框选' : '框选修改内容'} title={selecting ? '完成框选' : '框选修改内容'}
+              className="workspace-icon-button disabled:opacity-35" onClick={toggleSelecting}><Scan className="size-4" /></button>
+            <ImageDeckHeaderActions
+              exportDisabled={!ready || busy || exporter.isPending} exporting={exporter.isPending}
+              onExport={(format) => exporter.mutate(format)} moreActions={moreActions.filter((item) => pageActionLabels.has(item.label))}
+              notesOpen={showNotes} notesDisabled={!page || !hasStarted} onToggleNotes={() => setShowNotes(!showNotes)}
+              versionLabel={currentVersion ? `当前版本 ${page!.versions.findIndex((version) => version.id === currentVersion.id) + 1}` : undefined}
+              versionsDisabled={!page?.versions.length} onShowVersions={() => void showDialog(setShowVersions)} onShowPageInfo={() => void showDialog(setShowPageInfo)}
+            />
+          </div>
         </header>
-        <div className="image-deck-context flex min-h-11 shrink-0 items-center gap-x-3 gap-y-1 border-b border-line bg-surface/60 px-5 py-2 text-xs">
-          {page ? <div className="flex min-w-0 flex-1 basis-full items-center gap-3">
-            <select
-              aria-label="编辑页面"
-              title={`${page.position}. ${page.title}`}
-              value={page.id}
-              onChange={(event) => setSelected(event.target.value)}
-              className="min-w-0 flex-1 truncate rounded-md border-0 bg-transparent py-1.5 pr-2 text-sm text-ink-soft focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              {pages.map((item) => <option key={item.id} value={item.id}>{item.position}. {item.title}</option>)}
-            </select>
-            <label className="flex shrink-0 items-center gap-1.5 border-l border-line pl-3 text-xs text-ink-muted">
-              版本
-              <select aria-label="页面版本" value={currentVersion?.id ?? ''} disabled={busy || state?.stale || !page.versions.length}
-                onChange={(event) => action.mutate({ path: `/pages/${page.id}/version`, body: { revision: state?.revision, version_id: event.target.value } })}
-                className="max-w-16 rounded-md bg-transparent py-1.5 pr-1 text-xs disabled:opacity-40">
-                {!page.versions.length && <option value="">暂无</option>}
-                {page.versions.map((version, index) => <option key={version.id} value={version.id}>{index + 1}</option>)}
-              </select>
-            </label>
-          </div> : <p className="min-w-0 flex-1 truncate text-sm text-ink-soft">{projectTitle(project)}</p>}
-          {page?.id === state?.sample_id && (
-            <span className="shrink-0 rounded-md bg-accent/8 px-2 py-1 text-accent">代表样张</span>
-          )}
-          {active && run?.status === 'waiting_user' && <span className="shrink-0 text-accent">任务已暂停，等待确认</span>}
-          {sourceReview?.acceptable && <span className="image-deck-source-status shrink-0 text-positive">来源校验已通过</span>}
-          {awaitingReview && <span className="shrink-0 text-warning">待复核</span>}
-          {active && run?.status !== 'waiting_user' && page?.stage && page.stage !== 'ready' && page.stage !== 'failed' && (
-            <span className="shrink-0 text-ink-muted">
-              {page.stage === 'planning'
-                ? '正在编排本页'
-                : page.stage === 'repairing'
-                  ? '正在本地清除编号'
-                : page.stage === 'image'
-                  ? '正在生成本页'
-                  : '图片已生成，正在检查'}
-            </span>
-          )}
-          <span
-            className={cn(
-              'flex shrink-0 items-center gap-1 text-ink-muted',
-              ready && 'text-positive',
-            )}
-          >
-            {ready && <Check className="size-3.5" />}
-            {ready ? `${completed} / ${pages.length} 页已就绪` : `已保存 ${saved} / ${pages.length || project.page_count} 页 · 已通过 ${completed} 页`}
-          </span>
-        </div>
         {(selecting || !!selections.length) && <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent/5 px-5 py-2 text-xs text-accent">
           <span className="min-w-0 flex-1">{selections.length ? `已选 ${editTargets.length} 页 · ${selections.length} 处，可继续框选或切页添加，然后在聊天框输入修改要求。` : '拖动框选内容，可连续选择多处，也可切页继续添加。'}</span>
           {!!currentSelections.length && <button type="button" disabled={busy} onClick={() => { setSelections((items) => items.filter((item) => item.pageId !== page?.id)); setSelectionError(undefined) }}>清除本页</button>}
           {!!selections.length && <button type="button" disabled={busy} onClick={() => { setSelections([]); setSelectionError(undefined) }}>清空全部</button>}
           {selectionError && <p role="alert" className="w-full text-negative">{selectionError}</p>}
         </div>}
-        {(error ||
-          runError ||
-          (!active && !!state?.repair_page_ids?.length) ||
-          state?.stale ||
-          state?.text_configured === false ||
-          state?.image_configured === false) && (
-          <div className="image-deck-notices shrink-0 border-b border-line bg-surface px-5 py-3 text-xs leading-6">
-            {state?.text_configured === false && (
-              <p role="alert" className="text-negative">
-                Skill 文本模型尚未配置，请配置 SKILL_LLM_API_KEY 后重启 API 和 Worker。
-              </p>
-            )}
-            {state?.image_configured === false && (
-              <p role="alert" className="text-negative">
-                整页生图尚未配置，请配置 SKILL_IMAGE_API_KEY 后重启 API 和 Worker。
-              </p>
-            )}
-            {state?.stale && <p className="text-warning">大纲或风格已更新，需重新生成页面。</p>}
-            {!active && !!state?.repair_page_ids?.length && (
-              <p role="alert" className="text-warning">
-                第 {pages.filter((item) => item.requires_regeneration).map((item) => item.position).join('、')} 页需要检查内部编号，可批量修复。也可框选内容，在聊天框告诉 Agent 删除或替换，检查预览后保存。
-                {state?.local_repair_available === false && ' 本地文字识别尚未安装，暂无法自动修复。'}
-              </p>
-            )}
-            {error && (
-              <p role="alert" className="text-negative">
-                {errorMessage(error)}
-              </p>
-            )}
-            {runError && (
-              <p role="alert" className="text-negative">
-                {runError.length > 100 ? '上次任务未通过，详细原因见左侧任务记录。' : runError}
-              </p>
-            )}
-          </div>
-        )}
         <div className="image-deck-stage">
           {deck.isPending ? (
             <Loader2 aria-label="正在加载页面" className="size-6 animate-spin text-ink-muted" />
           ) : page ? (
-            <div className="image-deck-frame overflow-hidden rounded-lg border border-line bg-white shadow-slide">
+            <div className="image-deck-frame overflow-hidden rounded-sm bg-white shadow-slide">
               {page.url ? (
                 <ImageDeckCanvas key={page.url} url={page.url} title={page.title} selecting={selecting && !busy} selections={currentSelections}
                   disabled={busy} onRemove={removeSelection}
@@ -519,7 +481,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
                           ? '正在启动生成…'
                           : activeProgress
                         : page.status === 'failed'
-                          ? '本页生成失败，可在左侧重新生成。'
+                          ? '本页生成失败，可在更多操作中重新生成。'
                           : '页面尚未生成'}
                     </p>
                   </div>
@@ -538,14 +500,50 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
             </div>
           )}
         </div>
+        {showNotes && page && <ImageDeckNotes page={page} notes={notes} disabled={busy || !page.versions.length}
+          canSave={canSaveNotes} saving={action.isPending} onChange={(value) => setNotesDrafts((drafts) => ({ ...drafts, [notesKey]: value }))}
+          onSave={saveNotes} onClose={() => setShowNotes(false)} />}
+        {!!pages.length && <ImageDeckFilmstrip pages={pages} page={page} selections={selections} onSelect={setSelected} />}
+        <footer className="image-deck-preview-footer">
+          <button type="button" disabled={!page || !hasStarted} aria-label="演讲备注" aria-expanded={showNotes} aria-controls={showNotes ? 'image-deck-notes' : undefined}
+            onClick={() => setShowNotes(!showNotes)} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-ink-muted hover:bg-surface-soft disabled:opacity-35">
+            <StickyNote className="size-3.5" />备注{page && notes !== page.speaker_notes && <span aria-label="有未保存的备注" className="size-1.5 rounded-full bg-accent" />}
+          </button>
+          <span aria-label="当前页码" className="image-deck-page-count">{pageIndex >= 0 ? pageIndex + 1 : 0} / {pages.length}</span>
+          <button type="button" aria-label={fullscreen ? '退出全屏预览' : '全屏预览'} title={fullscreen ? '退出全屏预览' : '全屏预览'}
+            className="workspace-icon-button ml-auto" onClick={() => void toggleFullscreen()}>
+            {fullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+          </button>
+        </footer>
+      </WorkspaceLayout>
+      {showVersions && page && <Dialog title="历史版本" description={`第 ${page.position} 页 · ${page.title}`} onClose={() => setShowVersions(false)}>
+        {action.error && <p role="alert" className="mb-3 text-sm text-negative">{errorMessage(action.error)}</p>}
+        <div className="space-y-3">
+          {page.versions.map((version, index) => ({ version, number: index + 1 })).reverse().map(({ version, number }) => (
+            <button type="button" key={version.id} disabled={busy || state?.stale || currentVersion?.id === version.id} aria-pressed={currentVersion?.id === version.id}
+              onClick={() => action.mutate({ path: `/pages/${page.id}/version`, body: { revision: state?.revision, version_id: version.id } }, { onSuccess: () => setShowVersions(false) })}
+              className="flex w-full items-center gap-4 rounded-xl border border-line p-3 text-left hover:bg-surface-soft disabled:opacity-40">
+              <img src={version.url} alt={`版本 ${number} 预览`} className="aspect-video w-28 rounded border border-line object-contain" />
+              <span className="flex-1 text-sm">版本 {number}</span>
+              {currentVersion?.id === version.id && <span className="flex items-center gap-1 text-xs text-positive"><Check className="size-3.5" />当前版本</span>}
+            </button>
+          ))}
+        </div>
+      </Dialog>}
+      {showPageInfo && <Dialog title="页面信息与审核" description={page ? `第 ${page.position} 页 · ${page.title}` : '页面尚未生成'} onClose={() => setShowPageInfo(false)}>
+        <div className="mb-4 space-y-2 text-xs leading-6 text-ink-muted">
+          {page?.id === state?.sample_id && <p>代表样张</p>}
+          {sourceReview?.acceptable && <p className="text-positive">来源校验已通过</p>}
+          {page && <p>{page.status === 'ready' ? '本页已就绪' : page.status === 'generating' ? '正在生成本页' : page.status === 'awaiting_review' ? '待复核' : page.status === 'failed' ? '本页需要处理' : '等待生成'}</p>}
+        </div>
         {page?.error && (
-          page.error.length > 100 ? <details className="shrink-0 px-5 pb-3 text-xs leading-6 text-ink-muted">
+          page.error.length > 100 ? <details className="mb-3 text-xs leading-6 text-ink-muted">
             <summary className="cursor-pointer">本页审核需处理，查看原因</summary>
             <div className="max-h-24 overflow-auto">{reviewReasons([page.error]).map((reason) => <p key={reason}>{reason}</p>)}</div>
-          </details> : <p role="alert" className="shrink-0 px-5 pb-3 text-xs leading-6 text-negative">{page.error}</p>
+          </details> : <p role="alert" className="mb-3 text-xs leading-6 text-negative">{page.error}</p>
         )}
         {(cleanupComplete || awaitingReview) && (
-          <div role="status" className="shrink-0 px-5 pb-3 text-xs leading-6">
+          <div role="status" className="mb-3 text-xs leading-6">
             <p className="text-positive">{cleanupComplete ? '编号清理完成' : currentVersion?.repair ? '局部修改已保存' : '图片已保存'}</p>
             {awaitingReview && (
               <>
@@ -567,103 +565,19 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           </div>
         )}
         {!!previousReviewIssues.length && !awaitingReview && (
-          <details className="shrink-0 px-5 pb-3 text-xs leading-6 text-ink-muted">
+          <details className="mb-3 text-xs leading-6 text-ink-muted">
             <summary className="cursor-pointer">审核意见（{previousReviewIssues.length} 项）</summary>
             <div className="max-h-24 overflow-auto">{[...new Set(previousReviewIssues)].map((issue, index) => <p key={index}>{issue}</p>)}</div>
           </details>
         )}
         {sourceReview?.acceptable && sourceReview.issues.some((issue) => issue.severity === 'warning') && (
-          <details className="shrink-0 px-5 pb-3 text-xs leading-6 text-ink-muted">
+          <details className="mb-3 text-xs leading-6 text-ink-muted">
             <summary className="cursor-pointer">资料补充提示（不影响本页生成）</summary>
             <div className="max-h-24 overflow-auto">{sourceReview.issues.filter((issue) => issue.severity === 'warning').map((issue, index) => <p key={index}>{issue.message}</p>)}</div>
           </details>
         )}
-        {!!pages.length && (
-          <>
-            <div className="flex h-9 shrink-0 items-center justify-center gap-3 text-xs text-ink-muted">
-              <button
-                type="button"
-                aria-label="上一页"
-                className="workspace-icon-button disabled:opacity-30"
-                disabled={pageIndex <= 0}
-                onClick={() => setSelected(pages[pageIndex - 1].id)}
-              >
-                <ChevronLeft className="size-4" />
-              </button>
-              <span>
-                {pageIndex + 1} / {pages.length}
-                <span className="ml-3 text-ink-muted/70">16:9 · 图片页面</span>
-              </span>
-              <button
-                type="button"
-                aria-label="下一页"
-                className="workspace-icon-button disabled:opacity-30"
-                disabled={pageIndex >= pages.length - 1}
-                onClick={() => setSelected(pages[pageIndex + 1].id)}
-              >
-                <ChevronRight className="size-4" />
-              </button>
-            </div>
-            <nav aria-label="幻灯片缩略图" className="preview-filmstrip image-deck-filmstrip">
-              {pages.map((item) => (
-                <button
-                  key={item.id}
-                  ref={page?.id === item.id ? selectedThumbnail : undefined}
-                  type="button"
-                  aria-label={`第 ${item.position} 页：${item.title}`}
-                  aria-current={page?.id === item.id ? 'page' : undefined}
-                  className="image-deck-thumbnail shrink-0 text-left"
-                  onClick={() => setSelected(item.id)}
-                >
-                  <div
-                    className={cn(
-                      'relative overflow-hidden rounded-md border bg-white transition-colors',
-                      page?.id === item.id
-                        ? 'border-accent ring-2 ring-accent/20'
-                        : 'border-line hover:border-ink-muted',
-                    )}
-                  >
-                    {item.url ? (
-                      <img src={item.url} alt="" className="aspect-video w-full object-contain" />
-                    ) : (
-                      <div className="grid aspect-video place-items-center text-xs text-ink-muted">
-                        {item.status === 'generating' ? (
-                          <Loader2 className="size-4 animate-spin" />
-                        ) : item.status === 'failed' ? (
-                          '需要重试'
-                        ) : (
-                          '等待生成'
-                        )}
-                      </div>
-                    )}
-                    <span className="absolute bottom-1 left-1 rounded bg-ink/70 px-1.5 py-0.5 text-[10px] text-white">
-                      {item.position}
-                    </span>
-                    {selections.some((rect) => rect.pageId === item.id) && <span className="absolute left-1 top-1 rounded bg-accent px-1.5 py-0.5 text-[10px] text-white">{selections.filter((rect) => rect.pageId === item.id).length} 处选区</span>}
-                    {item.status === 'failed' && (
-                      <span
-                        className="absolute right-1 top-1 size-2 rounded-full bg-negative"
-                        aria-label="生成失败"
-                      />
-                    )}
-                    {item.status === 'awaiting_review' && (
-                      <span className="absolute right-1 top-1 rounded bg-warning/90 px-1.5 py-0.5 text-[10px] text-white">待复核</span>
-                    )}
-                  </div>
-                  <p
-                    className={cn(
-                      'mt-1.5 truncate text-[11px]',
-                      page?.id === item.id ? 'font-medium text-accent' : 'text-ink-muted',
-                    )}
-                  >
-                    {item.title}
-                  </p>
-                </button>
-              ))}
-            </nav>
-          </>
-        )}
-      </WorkspaceLayout>
+      </Dialog>}
+
       {showGenerationInfo && page && (
         <Dialog
           title="生成信息"

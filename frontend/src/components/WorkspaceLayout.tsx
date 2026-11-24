@@ -19,21 +19,23 @@ const WorkspaceContext = createContext<{ previewOpen: boolean; togglePreview: ()
   null,
 )
 
-export function PreviewToggle({ placement = 'chat' }: { placement?: 'chat' | 'preview' }) {
+export function PreviewToggle({ placement = 'chat', showLabel = false, onToggle }: { placement?: 'chat' | 'preview'; showLabel?: boolean; onToggle?: () => void }) {
   const workspace = useContext(WorkspaceContext)
   if (!workspace || (placement === 'chat' && workspace.previewOpen)) return null
   const label = workspace.previewOpen ? '收起预览' : '展开预览'
   return (
     <button
       type="button"
-      className="workspace-icon-button workspace-preview-toggle"
+      className={cn('workspace-preview-toggle', showLabel ? 'workspace-preview-menu-toggle' : 'workspace-icon-button')}
       aria-label={label}
+      role={showLabel ? 'menuitem' : undefined}
       title={label}
       aria-expanded={workspace.previewOpen}
       aria-controls="workspace-preview"
-      onClick={workspace.togglePreview}
+      onClick={() => { workspace.togglePreview(); onToggle?.() }}
     >
       <PanelRight className="size-4.5" />
+      {showLabel && label}
     </button>
   )
 }
@@ -51,12 +53,14 @@ function clampWidth(width: number, total: number) {
 export function WorkspaceLayout({
   chat,
   children,
+  header,
   initialPane = 'chat',
   chatLabel = '对话',
   paneRequest,
 }: {
   chat: ReactNode
   children: ReactNode
+  header?: ReactNode
   initialPane?: 'chat' | 'preview'
   chatLabel?: string
   paneRequest?: { pane: 'chat' | 'preview'; key: number }
@@ -101,7 +105,7 @@ export function WorkspaceLayout({
       focusPreviewToggle.current = false
       layoutRef.current
         ?.querySelector<HTMLButtonElement>(
-          `${previewOpen ? '.workspace-preview' : '.workspace-chat'} .workspace-preview-toggle`,
+          `.workspace-topbar .workspace-preview-toggle, ${previewOpen ? '.workspace-preview' : '.workspace-chat'} .workspace-preview-toggle, .workspace-preview .image-deck-page-trigger`,
         )
         ?.focus()
     }
@@ -206,14 +210,15 @@ export function WorkspaceLayout({
     >
       <div
         ref={layoutRef}
-        className="workspace-layout"
+        className={cn('workspace-layout', header && 'workspace-layout-with-header')}
         data-mobile-pane={pane}
         data-preview-open={previewOpen}
         data-resizing={resizing || undefined}
         style={style}
       >
+        {header && <div className="workspace-topbar">{header}</div>}
         <div className="workspace-mobile-tabs">
-          <SidebarToggle />
+          {!header && <SidebarToggle />}
           <button type="button" aria-pressed={pane === 'chat'} onClick={() => setPane('chat')}>
             <PanelLeftOpen className="size-3.5" />
             {chatLabel}

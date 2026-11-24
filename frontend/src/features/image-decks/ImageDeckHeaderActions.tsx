@@ -1,13 +1,5 @@
-import {
-  ChevronDown,
-  Download,
-  FileText,
-  Loader2,
-  MoreHorizontal,
-  Presentation,
-  Square,
-} from 'lucide-react'
-import { Button } from '@/components/ui/Button'
+import { Download, FileText, History, Info, Loader2, MoreHorizontal, Presentation, StickyNote } from 'lucide-react'
+import { PreviewToggle } from '@/components/WorkspaceLayout'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
 
 export interface ImageDeckAction {
@@ -20,114 +12,44 @@ export interface ImageDeckAction {
 }
 
 export function ImageDeckHeaderActions({
-  primary,
-  secondary,
-  exportDisabled,
-  exporting,
-  onExport,
-  moreActions,
+  exportDisabled, exporting, onExport, moreActions, notesOpen, notesDisabled, onToggleNotes, versionLabel, versionsDisabled, onShowVersions, onShowPageInfo,
 }: {
-  primary?: ImageDeckAction
-  secondary?: ImageDeckAction
   exportDisabled: boolean
   exporting: boolean
   onExport: (format: 'pptx' | 'pdf') => void
   moreActions: ImageDeckAction[]
+  notesOpen: boolean
+  notesDisabled: boolean
+  onToggleNotes: () => void
+  versionLabel?: string
+  versionsDisabled: boolean
+  onShowVersions: () => void
+  onShowPageInfo: () => void
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-2">
-      {primary?.pending ? <span role="status" className="inline-flex max-w-36 items-center gap-1.5 text-xs text-ink-muted">
-        <Loader2 className="size-3.5 shrink-0 animate-spin" /><span className="truncate">{primary.label}</span>
-      </span> : primary && (
-        <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
-          {primary.pending && <Loader2 className="size-3.5 animate-spin" />}
-          {primary.label}
-        </Button>
-      )}
-      {secondary?.kind === 'cancel' && <button type="button" aria-label="停止当前任务" title="停止当前任务" disabled={secondary.disabled}
-        onClick={secondary.onSelect} className="workspace-icon-button disabled:opacity-40">
-        {secondary.pending ? <Loader2 className="size-4 animate-spin" /> : <Square className="size-3.5" />}
-      </button>}
-      {(!exportDisabled || exporting) && <MenuPopover
-        label="导出演示文稿"
-        className="w-64"
-        trigger={({ open, toggle }) => (
-          <Button
-            size="sm"
-            variant={primary ? 'ghost' : 'primary'}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            disabled={exportDisabled}
-            onClick={toggle}
-          >
-            {exporting ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Download className="size-4" />
-            )}
-            导出
-            <ChevronDown className="size-3.5" />
-          </Button>
-        )}
-      >
-        {({ close }) => (
-          <>
-            <MenuItem
-              icon={Presentation}
-              disabled={exportDisabled}
-              hint="包含完整页面图片与演讲备注"
-              onSelect={() => {
-                close()
-                onExport('pptx')
-              }}
-            >
-              PowerPoint（.pptx）
-            </MenuItem>
-            <MenuItem
-              icon={FileText}
-              disabled={exportDisabled}
-              hint="适合阅读与分享"
-              onSelect={() => {
-                close()
-                onExport('pdf')
-              }}
-            >
-              PDF 文档（.pdf）
-            </MenuItem>
-          </>
-        )}
-      </MenuPopover>}
-      <MenuPopover
-        label="更多操作"
-        className="w-64"
-        trigger={({ open, toggle }) => (
-          <button
-            type="button"
-            aria-label="更多操作"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onClick={toggle}
-            className="workspace-icon-button"
-          >
-            <MoreHorizontal className="size-4.5" />
-          </button>
-        )}
-      >
-        {({ close }) =>
-          [...(secondary && secondary.kind !== 'cancel' ? [secondary] : []), ...moreActions].map((action) => (
-            <MenuItem
-              key={action.label}
-              disabled={action.disabled}
-              hint={action.hint}
-              onSelect={() => {
-                close()
-                action.onSelect()
-              }}
-            >
-              {action.label}
-            </MenuItem>
-          ))
-        }
+    <div className="flex shrink-0 items-center gap-1">
+      <MenuPopover label="导出演示文稿" className="image-deck-export-menu w-64"
+        trigger={({ open, toggle }) => <button type="button" aria-label="导出演示文稿" title="导出演示文稿" aria-haspopup="menu" aria-expanded={open}
+          disabled={exportDisabled} onClick={toggle} className="workspace-icon-button disabled:opacity-35">
+          {exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+        </button>}>
+        {({ close }) => <>
+          <MenuItem icon={Presentation} disabled={exportDisabled} hint="包含页面图片与演讲备注" onSelect={() => { close(); onExport('pptx') }}>PowerPoint（.pptx）</MenuItem>
+          <MenuItem icon={FileText} disabled={exportDisabled} hint="适合阅读与分享" onSelect={() => { close(); onExport('pdf') }}>PDF 文档（.pdf）</MenuItem>
+        </>}
+      </MenuPopover>
+      <MenuPopover label="预览更多操作" className="image-deck-preview-menu w-64"
+        trigger={({ open, toggle }) => <button type="button" aria-label="预览更多操作" title="更多操作" aria-haspopup="menu" aria-expanded={open}
+          onClick={toggle} className="workspace-icon-button"><MoreHorizontal className="size-4.5" /></button>}>
+        {({ close }) => <>
+          <MenuItem icon={StickyNote} disabled={notesDisabled} onSelect={() => { close(); onToggleNotes() }}>{notesOpen ? '收起演讲备注' : '演讲备注'}</MenuItem>
+          <MenuItem icon={History} disabled={versionsDisabled} hint={versionLabel} onSelect={() => { close(); onShowVersions() }}>历史版本</MenuItem>
+          <MenuItem icon={Info} onSelect={() => { close(); onShowPageInfo() }}>页面信息与审核</MenuItem>
+          <div role="separator" className="my-1 border-t border-line" />
+          {moreActions.map((item) => <MenuItem key={item.label} disabled={item.disabled} hint={item.hint}
+            onSelect={() => { close(); item.onSelect() }}>{item.label}</MenuItem>)}
+          <PreviewToggle placement="preview" showLabel onToggle={close} />
+        </>}
       </MenuPopover>
     </div>
   )

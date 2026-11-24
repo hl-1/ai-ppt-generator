@@ -13,12 +13,14 @@ export function MenuPopover({
   align = 'right',
   className,
   label,
+  panelRole = 'menu',
 }: {
   trigger: (props: { open: boolean; toggle: () => void }) => ReactNode
   children: (props: { close: () => void }) => ReactNode
   align?: 'left' | 'right'
   className?: string
   label?: string
+  panelRole?: 'menu' | 'dialog'
 }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -44,7 +46,7 @@ export function MenuPopover({
       {trigger({ open, toggle: () => setOpen((value) => !value) })}
       {open && (
         <div
-          role="menu"
+          role={panelRole}
           aria-label={label}
           className={cn(
             'absolute top-full z-40 mt-2 overflow-hidden rounded-2xl border border-line bg-surface shadow-pop',
