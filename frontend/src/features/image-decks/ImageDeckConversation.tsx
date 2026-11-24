@@ -206,7 +206,6 @@ export function ImageDeckConversation({
                         {!!run.input.edit_targets?.length && <p className="mt-1 text-xs text-ink-muted">附带 {run.input.edit_targets.length} 页 · {run.input.edit_targets.reduce((sum, target) => sum + target.selections.length, 0)} 个选区</p>}
                       </div>
                     </div>
-                    <AgentActivity key={run.id} projectId={project.id} run={run} defaultOpen={run.id === latest?.id} />
                     {!runIsActive(run) && <p
                       className={cn(
                         'flex items-start gap-2 text-sm leading-6',
@@ -226,7 +225,7 @@ export function ImageDeckConversation({
                         onSelect={() => { close(); const target = pages.find((p) => p.position === item.position); if (target) onFixPage(target.id) }}>框选修复第 {item.position} 页</MenuItem>)}
                     </MenuPopover>}
                     {edit && <RunEditPreviews run={run} busy={busy} onApply={() => onApplyEdit(run)} onSelectPage={onSelectPage} />}
-
+                    <AgentActivity key={run.id} projectId={project.id} run={run} />
                   </article>
                 )
               })}
