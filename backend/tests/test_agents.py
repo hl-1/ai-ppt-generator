@@ -62,7 +62,7 @@ def test_versioned_skills_and_path_restrictions():
         assert skill.version == {
             "slide-writing": "1.1.0",
             "slide-editing": "1.1.0",
-            "deck-review": "1.1.0",
+            "deck-review": "1.2.0",
             "outline-planning": "1.0.1",
         }.get(name, "1.0.0")
         assert len(skill.content_hash) == 64

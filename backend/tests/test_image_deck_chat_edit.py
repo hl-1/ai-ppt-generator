@@ -283,7 +283,7 @@ async def test_stale_apply_and_cancelled_agent_leave_original_untouched(client, 
         await release.wait()
         return function(*args, **kwargs)
 
-    monkeypatch.setattr(edit_tools.asyncio, "to_thread", controlled)
+    monkeypatch.setattr(edit_tools, "asyncio", SimpleNamespace(to_thread=controlled))
     second, _ = await launch(
         client,
         base,
