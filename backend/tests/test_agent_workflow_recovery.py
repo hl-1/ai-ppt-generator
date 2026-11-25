@@ -290,7 +290,7 @@ async def test_repeated_candidates_stop_even_with_new_task_ids(client, monkeypat
     from app.modules.agents.multi_tasks import execute_multi_agent_run
     from app.modules.agents.orchestrator import advance, node
 
-    _, _, run_id = await start_sample(client, monkeypatch)
+    headers, base, run_id = await start_sample(client, monkeypatch)
     await execute_multi_agent_run({}, run_id)
     for cycle in range(3):
         async with async_session_factory() as session:
@@ -320,6 +320,11 @@ async def test_repeated_candidates_stop_even_with_new_task_ids(client, monkeypat
         assert "未取得进展" in root.error
         assert root.state["react_cycle"] == 2
         assert root.state["usage"]["images"] == 0
+    assessment = (
+        await client.get(base + f"/agent-runs/{run_id}/recovery", headers=headers)
+    ).json()
+    assert assessment["code"] == "needs_changes"
+    assert assessment["action"] == "none"
 
 
 async def test_recovery_rejects_input_changes_quota_and_uncertain_images(client, monkeypatch):

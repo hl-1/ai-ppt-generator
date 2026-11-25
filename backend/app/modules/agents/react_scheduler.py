@@ -639,6 +639,7 @@ async def advance_react_graph(session, project, root, state, children, now):
         )
         state["observation_hash"] = observation_hash
         if state["idle_cycles"] >= 2:
+            root.state = copy.deepcopy(state)
             await finish_root(
                 session,
                 project,

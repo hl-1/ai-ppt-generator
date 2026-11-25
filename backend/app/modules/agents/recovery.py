@@ -121,6 +121,17 @@ async def recovery_plan(session, project, root):
     if uncertain:
         return blocked("confirmation_required", "存在结果不确定的生图请求，请先确认是否重发")
     if not failed:
+        coordinator = next(
+            (r for r in rows if str(r.id) == root.state.get("coordinator_task")), None
+        )
+        if root.executor_version == "multi-react-v1" and (
+            root.state.get("idle_cycles", 0) >= 2
+            or (coordinator and (coordinator.result or {}).get("action") == "blocked")
+        ):
+            return blocked(
+                "needs_changes",
+                "自动修复已停止，请先调整大纲、资料或制作要求，再发起任务；已完成成果保留",
+            )
         return blocked("no_failed_work", "没有可接续的失败子任务，请重新发起", "restart")
     usage = root.state.get("usage", {})
     requested = max(
