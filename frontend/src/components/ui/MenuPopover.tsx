@@ -11,6 +11,7 @@ export function MenuPopover({
   trigger,
   children,
   align = 'right',
+  side = 'bottom',
   className,
   label,
   panelRole = 'menu',
@@ -18,6 +19,7 @@ export function MenuPopover({
   trigger: (props: { open: boolean; toggle: () => void }) => ReactNode
   children: (props: { close: () => void }) => ReactNode
   align?: 'left' | 'right'
+  side?: 'top' | 'bottom'
   className?: string
   label?: string
   panelRole?: 'menu' | 'dialog'
@@ -31,7 +33,10 @@ export function MenuPopover({
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape') {
+        setOpen(false)
+        rootRef.current?.querySelector('button')?.focus()
+      }
     }
     document.addEventListener('mousedown', onPointer)
     document.addEventListener('keydown', onKeyDown)
@@ -49,12 +54,16 @@ export function MenuPopover({
           role={panelRole}
           aria-label={label}
           className={cn(
-            'absolute top-full z-40 mt-2 overflow-hidden rounded-2xl border border-line bg-surface shadow-pop',
+            'absolute z-40 overflow-hidden rounded-2xl border border-line bg-surface shadow-pop',
+            side === 'top' ? 'bottom-full mb-2' : 'top-full mt-2',
             align === 'right' ? 'right-0' : 'left-0',
             className,
           )}
         >
-          {children({ close: () => setOpen(false) })}
+          {children({ close: () => {
+            setOpen(false)
+            rootRef.current?.querySelector('button')?.focus()
+          } })}
         </div>
       )}
     </div>

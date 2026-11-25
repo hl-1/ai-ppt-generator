@@ -1,4 +1,6 @@
-import { ChevronDown, Image, Layers, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import { Check, ChevronDown, Image, Layers, Loader2, Palette, RefreshCw, Sparkles } from 'lucide-react'
+import { MenuPopover } from '@/components/ui/MenuPopover'
+import { getTheme, themeList } from '@/render/design'
 import { cn } from '@/lib/utils'
 import { type GenerationMethod, useGenerationMethods } from './api'
 
@@ -6,140 +8,126 @@ const METHODS = [
   {
     id: 'native',
     label: '可编辑',
-    name: '标准可编辑',
-    hint: '自由编辑内容',
+    hint: '内容可自由编辑',
     icon: Layers,
+    color: 'text-accent',
   },
   {
     id: 'baoyu-slide-deck',
     label: 'Baoyu',
-    name: 'Baoyu 幻灯片',
-    hint: '17 种视觉风格',
+    hint: '丰富的视觉风格',
     icon: Image,
+    color: 'text-ink-muted',
   },
   {
     id: 'codex-ppt',
     label: 'Codex PPT',
-    name: 'Codex 图片 PPT',
-    hint: '先确认样张',
+    hint: '先确认样张，再生成',
     icon: Sparkles,
+    color: 'text-violet-500/80',
   },
 ] as const
+
+function ThemeSwatch({ themeId }: { themeId: string }) {
+  const { palette } = getTheme(themeId)
+  return <span aria-hidden="true" className="create-theme-swatch">
+    {[palette.accent, palette.surface, palette.background].map((color, index) => (
+      <span key={index} style={{ backgroundColor: color }} />
+    ))}
+  </span>
+}
 
 export function GenerationPicker({
   method,
   style,
+  themeId,
+  onThemeChange,
   onChange,
   disabled = false,
 }: {
   method: GenerationMethod
   style: string | null
+  themeId: string
+  onThemeChange: (themeId: string) => void
   onChange: (method: GenerationMethod, style: string | null) => void
   disabled?: boolean
 }) {
   const options = useGenerationMethods()
   const current = options.data?.find((item) => item.id === method)
-  const unavailable = !current || !current.styles.length
+  const native = method === 'native'
+  const styles = native ? themeList : current?.styles ?? []
+  const unavailable = !native && !styles.length
+  const selectedStyle = styles.find((item) => item.id === (native ? themeId : style))
+  const styleLabel = unavailable
+    ? options.isPending ? '正在加载风格…' : '风格暂不可用'
+    : selectedStyle?.name ?? '选择风格'
+  const selectedMethod = METHODS.find((item) => item.id === method)!
+  const MethodIcon = selectedMethod.icon
 
-  return (
-    <section aria-label="生成方式与风格" className="space-y-2.5">
-      <div className="flex items-center gap-2.5">
-        <span className="shrink-0 text-[11px] font-medium text-ink-muted">生成方式</span>
-        <div
-          role="group"
-          aria-label="生成方式"
-          className="grid min-w-0 flex-1 grid-cols-3 gap-1 rounded-lg bg-surface-soft p-1"
-        >
-          {METHODS.map(({ id, label, name, hint, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={method === id}
-              aria-label={name}
-              title={`${name} · ${hint}`}
-              disabled={disabled}
+  return <div className="create-composer-pickers" aria-label="生成方式与风格">
+    <MenuPopover label="生成方式" align="left" side="top" className="create-picker-menu create-method-menu"
+      trigger={({ open, toggle }) => (
+        <button type="button" disabled={disabled} onClick={toggle}
+          aria-label={`生成方式：${selectedMethod.label}`} aria-haspopup="menu" aria-expanded={open}
+          className="create-composer-control" data-open={open || undefined}>
+          <MethodIcon aria-hidden="true" className={cn('size-4 shrink-0', selectedMethod.color)} />
+          <span className="truncate">{selectedMethod.label}</span>
+          <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-ink-muted" />
+        </button>
+      )}>
+      {({ close }) => <div className="p-1.5">
+        {METHODS.map(({ id, label, hint, icon: Icon, color }) => (
+          <button key={id} type="button" role="menuitemradio" aria-checked={method === id}
+            disabled={disabled} className="create-picker-option"
+            onClick={() => {
+              if (id !== method) onChange(id, id === 'native' ? null : id === 'baoyu-slide-deck' ? 'blueprint' : '清爽专业风')
+              close()
+            }}>
+            <Icon aria-hidden="true" className={cn('size-4.5 shrink-0', color)} />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium">{label}</span>
+              <span className="mt-0.5 block text-xs text-ink-muted">{hint}</span>
+            </span>
+            {method === id && <Check aria-hidden="true" className="size-4 shrink-0" />}
+          </button>
+        ))}
+      </div>}
+    </MenuPopover>
+    <MenuPopover key={method} label="页面风格" align="right" side="top" className="create-picker-menu create-style-menu"
+      trigger={({ open, toggle }) => (
+        <button type="button" disabled={disabled} onClick={toggle} title={styleLabel}
+          aria-label={`页面风格：${styleLabel}`} aria-haspopup="menu" aria-expanded={open}
+          aria-busy={!native && options.isFetching} className="create-composer-control create-style-control" data-open={open || undefined}>
+          {native ? <ThemeSwatch themeId={themeId} />
+            : options.isPending ? <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
+              : <Palette aria-hidden="true" className="size-4 shrink-0 text-ink-muted" />}
+          <span className="truncate">{styleLabel}</span>
+          <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-ink-muted" />
+        </button>
+      )}>
+      {({ close }) => <div className="p-1.5">
+        {unavailable ? <p role="status" className="px-3 py-4 text-xs text-ink-muted">{styleLabel}</p>
+          : styles.map((item) => (
+            <button key={item.id} type="button" role="menuitemradio" aria-checked={selectedStyle?.id === item.id}
+              disabled={disabled} className="create-picker-option"
               onClick={() => {
-                if (id === method) return
-                onChange(
-                  id,
-                  id === 'native' ? null : id === 'baoyu-slide-deck' ? 'blueprint' : '清爽专业风',
-                )
-              }}
-              className={cn(
-                'flex min-w-0 items-center justify-center gap-1 rounded-md border px-1 py-1.5 transition-colors disabled:opacity-50',
-                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
-                method === id
-                  ? 'border-accent/20 bg-white text-accent shadow-sm'
-                  : 'border-transparent text-ink-muted hover:text-ink',
-              )}
-            >
-              <Icon aria-hidden className="size-3 shrink-0" />
-              <span className="text-[11px] font-medium leading-5 whitespace-nowrap">{label}</span>
+                if (native) onThemeChange(item.id)
+                else onChange(method, item.id)
+                close()
+              }}>
+              {native && <ThemeSwatch themeId={item.id} />}
+              <span className="min-w-0 flex-1 text-[13px]">{item.name}</span>
+              {selectedStyle?.id === item.id && <Check aria-hidden="true" className="size-4 shrink-0" />}
             </button>
           ))}
-        </div>
-      </div>
-      {method !== 'native' && (
-        <div>
-          <div className="flex items-center gap-2.5">
-            <label
-              htmlFor="skill-style"
-              className="shrink-0 text-[11px] font-medium text-ink-muted"
-            >
-              页面风格
-            </label>
-            <div className="relative min-w-0 flex-1">
-              <select
-                id="skill-style"
-                aria-label="页面风格"
-                aria-busy={options.isFetching}
-                className="h-8 w-full appearance-none rounded-lg border border-line bg-surface py-1 pr-8 pl-2.5 text-xs text-ink disabled:text-ink-muted"
-                disabled={disabled || unavailable}
-                value={unavailable ? '' : (style ?? '')}
-                onChange={(event) => onChange(method, event.target.value)}
-              >
-                {unavailable ? (
-                  <option value="">{options.isPending ? '正在加载风格…' : '风格暂不可用'}</option>
-                ) : (
-                  current.styles.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.name}
-                    </option>
-                  ))
-                )}
-              </select>
-              {options.isFetching && unavailable ? (
-                <Loader2
-                  aria-hidden
-                  className="pointer-events-none absolute top-2.5 right-2.5 size-3 animate-spin text-ink-muted"
-                />
-              ) : (
-                <ChevronDown
-                  aria-hidden
-                  className="pointer-events-none absolute top-2.5 right-2.5 size-3 text-ink-muted"
-                />
-              )}
-            </div>
-          </div>
-          {options.isError && (
-            <div
-              role="alert"
-              className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-negative/5 px-2.5 py-2 text-xs text-negative"
-            >
-              <span>风格加载失败，请重试。</span>
-              <button
-                type="button"
-                disabled={options.isFetching}
-                className="inline-flex shrink-0 items-center gap-1 font-medium disabled:opacity-50"
-                onClick={() => void options.refetch()}
-              >
-                <RefreshCw className={cn('size-3', options.isFetching && 'animate-spin')} />
-                重试
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </section>
-  )
+        {!native && options.isError && <div className="border-t border-line px-3 py-2 text-xs">
+          <p role="alert" className="mb-2 text-negative">风格加载失败，请重试。</p>
+          <button type="button" role="menuitem" disabled={disabled || options.isFetching}
+            onClick={() => void options.refetch()} className="flex items-center gap-1.5 text-ink-soft disabled:opacity-50">
+            <RefreshCw aria-hidden="true" className={cn('size-3', options.isFetching && 'animate-spin')} />重新加载风格
+          </button>
+        </div>}
+      </div>}
+    </MenuPopover>
+  </div>
 }

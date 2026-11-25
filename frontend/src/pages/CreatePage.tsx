@@ -293,7 +293,7 @@ export default function CreatePage() {
               error={create.isError}
               detail={busy ? step ?? (pageCountMode === 'auto' ? '正在准备讨论方案…' : '正在准备大纲…') : undefined}
             />
-            <div className="conversation-scroll">
+            <div className="conversation-scroll create-conversation-scroll">
               {create.isError && (
                 <p
                   role="alert"
@@ -317,13 +317,67 @@ export default function CreatePage() {
                   )}
                 </div>
               )}
+              {!busy && !create.isError && (
+                <div className="create-conversation-welcome">
+                  <h2>想做一份什么样的演示？</h2>
+                  <p>描述主题、粘贴文字，或上传文档</p>
+                </div>
+              )}
             </div>
-            <div className="conversation-composer">
-              <div className="composer-box">
-                <div className="mb-3 border-b border-line pb-3">
+            <div className="conversation-composer create-composer">
+              <div className="composer-box create-composer-box">
+                <div role="group" aria-label="输入方式" className="create-input-modes">
+                  {availableModes.map(({ mode: value, label, icon: Icon }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={value === mode}
+                      disabled={busy}
+                      onClick={() => setMode(value)}
+                      className={cn(
+                        'flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] transition-colors disabled:opacity-50',
+                        value === mode
+                          ? 'bg-surface-soft font-medium text-ink'
+                          : 'text-ink-muted hover:text-ink',
+                      )}
+                    >
+                      <Icon className="size-3.5 shrink-0" />
+                      {label === '从主题生成' ? '主题' : label === '粘贴文字' ? '文字' : '文档'}
+                    </button>
+                  ))}
+                </div>
+                {mode === 'document' ? (
+                  <div className="create-composer-upload scrollbar-slim">
+                    <FileDrop files={files} disabled={busy} onChange={setFiles} />
+                  </div>
+                ) : (
+                  <textarea
+                    aria-label="创作要求"
+                    value={content}
+                    disabled={busy}
+                    rows={mode === 'text' ? 5 : 3}
+                    placeholder={mode === 'text' ? '粘贴内容，或描述你的演示需求…' : '描述主题，或告诉我你想做的演示…'}
+                    maxLength={mode === 'text' ? 20000 : 500}
+                    onChange={(event) => setContent(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === 'Enter' &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault()
+                        submit()
+                      }
+                    }}
+                    className="create-composer-input"
+                  />
+                )}
+                <div className="create-composer-toolbar">
                   <GenerationPicker
                     method={generationMethod}
                     style={skillStyle}
+                    themeId={themeId}
+                    onThemeChange={setThemeId}
                     disabled={busy}
                     onChange={(method, style) => {
                       setGenerationMethod(method)
@@ -339,95 +393,26 @@ export default function CreatePage() {
                       if (method === 'baoyu-slide-deck' && pageCount > 30) setPageCount(30)
                     }}
                   />
-                  {generationMethod === 'native' && (
-                    <label className="mt-2.5 flex items-center gap-2.5">
-                      <span className="shrink-0 text-[11px] font-medium text-ink-muted">
-                        页面风格
-                      </span>
-                      <select
-                        aria-label="页面风格"
-                        value={themeId}
-                        disabled={busy}
-                        onChange={(event) => setThemeId(event.target.value)}
-                        className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-xs"
-                      >
-                        {themeList.map((theme) => (
-                          <option key={theme.id} value={theme.id}>
-                            {theme.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </div>
-                <div role="group" aria-label="输入方式" className="mb-2 flex gap-1">
-                  {availableModes.map(({ mode: value, label, icon: Icon }) => (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={value === mode}
-                      disabled={busy}
-                      onClick={() => setMode(value)}
-                      className={cn(
-                        'flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[13px] transition-colors',
-                        value === mode
-                          ? 'bg-surface-soft font-medium text-ink'
-                          : 'text-ink-muted hover:text-ink',
-                      )}
-                    >
-                      <Icon className="size-3.5 shrink-0" />
-                      {label === '从主题生成' ? '主题' : label === '粘贴文字' ? '文字' : '文档'}
-                    </button>
-                  ))}
-                </div>
-                {mode === 'document' ? (
-                  <div className="max-h-52 overflow-y-auto">
-                    <FileDrop files={files} disabled={busy} onChange={setFiles} />
-                  </div>
-                ) : (
-                  <textarea
-                    aria-label="创作要求"
-                    value={content}
+                  <button
+                    type="button"
                     disabled={busy}
-                    rows={mode === 'text' ? 5 : 3}
-                    maxLength={mode === 'text' ? 20000 : 500}
-                    onChange={(event) => setContent(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (
-                        event.key === 'Enter' &&
-                        !event.shiftKey &&
-                        !event.nativeEvent.isComposing
-                      ) {
-                        event.preventDefault()
-                        submit()
-                      }
-                    }}
-                    className="block max-h-52 min-h-20 w-full resize-none bg-transparent text-base leading-7 placeholder:text-ink-muted focus:outline-none"
-                  />
-                )}
-                <div className="mt-3 flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1 text-xs text-ink-muted">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setSettingsOpen(true)}
-                      className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-ink-soft hover:bg-surface-soft"
-                    >
-                      <SlidersHorizontal className="size-3.5" />
-                      设置
-                    </button>
-                    <span className="truncate">
-                      {pageCountMode === 'auto' ? 'AI 自动规划页数' : `${pageCount} 页`}
-                      <span className="mx-1 text-line-strong">·</span> 16:9
+                    onClick={() => setSettingsOpen(true)}
+                    aria-label="生成设置"
+                    className="create-composer-control create-composer-settings"
+                  >
+                    <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-ink-muted" />
+                    <span>设置</span>
+                    <span className="create-settings-summary">
+                      {pageCountMode === 'auto' ? '自动页数' : `${pageCount} 页`} · 16:9
                     </span>
-                  </div>
+                  </button>
                   <button
                     type="button"
                     aria-label={pageCountMode === 'auto' ? '讨论制作方案' : '生成大纲'}
                     title={pageCountMode === 'auto' ? '先讨论制作方案' : '生成大纲'}
                     disabled={!ready || busy}
                     onClick={submit}
-                    className="grid size-8 shrink-0 place-items-center rounded-full bg-ink text-white transition-opacity disabled:opacity-30"
+                    className="create-composer-submit grid size-9 shrink-0 place-items-center rounded-full bg-ink text-white transition-opacity disabled:opacity-30"
                   >
                     {busy ? (
                       <Loader2 className="size-4 animate-spin" />
