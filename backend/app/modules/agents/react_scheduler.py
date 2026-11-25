@@ -63,6 +63,39 @@ def related_pages(root, sid):
             return related
 
 
+def fast_sample(root):
+    return (
+        root.input.get("image_action") == "sample"
+        and root.input.get("sample_planning") == "combined"
+        and len(root.state.get("targets", [])) == 1
+    )
+
+
+async def plan_fast_sample(run, root):
+    """Queue the known sample dependencies once; Agents handle any required repairs."""
+    target = root.state["targets"][0]
+    scope = related_pages(root, target)
+    pages = [p["id"] for p in root.input["pages"] if p["id"] in scope]
+
+    async def task(stage, key, ids=(), deps=()):
+        return await delegate(run, stage, f"sample:{key}", list(ids), list(deps), "", [])
+
+    await task("content_baseline", "baseline")
+    await task("content_plan_review", "plan-review")
+    await task("visual_system", "visual")
+    for index in range(0, len(pages), 3):
+        group = pages[index : index + 3]
+        await task("content_batch", f"draft:{index}", group, ["sample:plan-review"])
+        await task("content_batch_review", f"content-review:{index}", group)
+    if len(scope) > 1:
+        await task("dependency_review", "dependencies", pages)
+    await task("approved_content", "approved", [target])
+    await task("visual_plan", "design", [target])
+    await task("image", "image", [target])
+    await task("review_image", "image-review", [target])
+    await task("review", "delivery")
+
+
 def valid_dependency_review(root, state, by_id, sid):
     scope = related_pages(root, sid)
     if len(scope) <= 1:
@@ -501,14 +534,22 @@ async def advance_react_graph(session, project, root, state, children, now):
             .where(AgentRun.root_run_id == root.id)
         )
     ).all()
-    for child in tasks:
-        if child.status == "pending" and any(
-            by_id[str(d.upstream_id)].status in TERMINAL - {"completed"}
-            for d in deps
-            if d.downstream_id == child.id
-        ):
-            child.status, child.finish_reason = "blocked", "blocked"
-            child.error = "前序任务未通过，等待协调 Agent 调整计划"
+
+    def block_descendants():
+        changed = True
+        while changed:
+            changed = False
+            for child in tasks:
+                if child.status == "pending" and any(
+                    by_id[str(d.upstream_id)].status in TERMINAL - {"completed"}
+                    for d in deps
+                    if d.downstream_id == child.id
+                ):
+                    child.status, child.finish_reason = "blocked", "blocked"
+                    child.error = "前序任务未通过，等待协调 Agent 调整计划"
+                    changed = True
+
+    block_descendants()
     active = [c for c in children if c.status in {"queued", "running"}]
     cfg = get_settings()
     limits = {
@@ -563,6 +604,9 @@ async def advance_react_graph(session, project, root, state, children, now):
         child.status = "queued"
         await outbox.enqueue(session, child)
         active.append(child)
+    # An approval can be rejected during admission above. Propagate immediately;
+    # otherwise its pending descendants have no running worker to wake this graph.
+    block_descendants()
     if coordinator.status == "completed" and not any(
         c.status in {"queued", "running", "pending"} for c in tasks
     ):

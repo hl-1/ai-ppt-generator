@@ -138,7 +138,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       }),
     onSuccess: refresh,
   })
-  const launch = (mode: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review', regenerateAll = false, samplePlanning: 'standard' | 'combined' = 'standard', reviewAll = false, targetPageId?: string) => {
+  const launch = (mode: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review', regenerateAll = false, samplePlanning: 'standard' | 'combined' = mode === 'sample' && state?.fast_sample_available ? 'combined' : 'standard', reviewAll = false, targetPageId?: string) => {
     const slideId = targetPageId ?? page?.id
     generate.mutate(
       {
@@ -219,7 +219,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     if (recovery.data.action === 'resume' && recovery.data.eligible) resume.mutate()
     else if (recovery.data.action === 'restart') {
       const mode = failedRun.input.image_action
-      launch(mode === 'sample' || mode === 'slide' || mode === 'review' ? mode : 'all', false, failedRun.input.sample_planning ?? 'standard', false, failedRun.input.slide_id)
+      launch(mode === 'sample' || mode === 'slide' || mode === 'review' ? mode : 'all', false, mode === 'sample' && state?.fast_sample_available ? 'combined' : failedRun.input.sample_planning ?? 'standard', false, failedRun.input.slide_id)
     }
   }
   const editOutline = () => {
@@ -326,14 +326,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   if (page?.url) {
     moreActions.unshift({ label: '重新生成本页', disabled: busy || !state?.configured || state?.stale,
       hint: '调用生图接口生成新图片', onSelect: () => launch('slide') })
-  }
-  if (project.generation_method === 'codex-ppt' && state?.fast_sample_available && sampleNeeded) {
-    moreActions.unshift({
-      label: '快速生成样张',
-      disabled: busy || !state.configured,
-      hint: '一次规划文案与设计，生成后仍需审核和确认',
-      onSelect: () => launch('sample', false, 'combined'),
-    })
   }
   if (project.generation_method === 'codex-ppt' && state?.sample_id) {
     moreActions.push({

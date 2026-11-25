@@ -89,3 +89,58 @@ async def lookup(run, root, refs):
     context.state["reused_artifact_id"] = str(artifact.id)
     await context.emit("cache_hit", {"message": "已复用同版本的规划结果"})
     return artifact.kind, copy.deepcopy(artifact.data["payload"])
+
+
+async def reusable_content_baseline(run, root):
+    """Adopt a frozen baseline from an interrupted root with the same user inputs.
+
+    Earlier coordinators added different scheduling hints to child instructions.
+    Those hints cannot add user requirements and must not force rebuilding the
+    shared facts. Only dependency-free baselines with identical contracts qualify.
+    """
+    from sqlalchemy.orm import aliased
+
+    from app.modules.image_decks import content_center as center
+
+    def identity(task, parent):
+        context = parent.input.get("content_context")
+        if not context:
+            return None
+        return fingerprint(
+            {
+                "contract": center.contract(context),
+                "pages": parent.input["pages"],
+                "sources": center.evidence_versions(parent.input["sources"]),
+                "instruction": parent.instruction,
+                "skill": task.skill,
+                "agent_spec": task.agent_spec,
+                "pipeline": parent.input.get("image_pipeline_version"),
+            }
+        )
+
+    expected = identity(run, root)
+    parent = aliased(AgentRun)
+    async with async_session_factory() as session:
+        rows = await session.execute(
+            select(AgentRun, parent, AgentArtifact)
+            .join(parent, AgentRun.root_run_id == parent.id)
+            .join(AgentArtifact, AgentArtifact.run_id == AgentRun.id)
+            .where(
+                AgentRun.project_id == root.project_id,
+                AgentRun.stage == "content_baseline",
+                AgentRun.status == "completed",
+                AgentArtifact.kind == "content_baseline",
+            )
+            .order_by(AgentArtifact.created_at.desc())
+        )
+        for task, previous, artifact in rows:
+            if artifact.data.get("artifact_refs") or identity(task, previous) != expected:
+                continue
+            payload = artifact.data["payload"]
+            if artifact.data.get("content_hash") != fingerprint(payload):
+                continue
+            value = center.ContentBaseline.model_validate(payload)
+            center.validate_evidence(value.facts, root.input["sources"])
+            execution_context.get().state["reused_artifact_id"] = str(artifact.id)
+            return {"kind": artifact.kind, "payload": copy.deepcopy(payload)}
+    return None

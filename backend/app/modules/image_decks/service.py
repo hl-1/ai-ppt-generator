@@ -95,8 +95,8 @@ def public_deck(project) -> dict:
     state["image_configured"] = bool(api_key())
     state["text_configured"] = bool(skill_api_key())
     state["configured"] = state["image_configured"] and state["text_configured"]
-    state["fast_sample_available"] = (
-        get_settings().multi_agent_enabled and not get_settings().image_content_pipeline_enabled
+    state["fast_sample_available"] = get_settings().multi_agent_enabled and (
+        not get_settings().image_content_pipeline_enabled or get_settings().agent_react_enabled
     )
     state["text_model"] = (project.image_deck or {}).get("text_model_config", {}).get("model")
     state["model"] = (project.image_deck or {}).get("model_config", model_config())["model"]

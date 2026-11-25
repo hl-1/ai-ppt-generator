@@ -153,7 +153,7 @@ class ReactModel(ContentModel):
         return super().with_structured_output(schema, **kwargs)
 
 
-async def start_sample(client, monkeypatch):
+async def start_sample(client, monkeypatch, *, sample_planning="standard", related_count=1):
     monkeypatch.setattr(get_settings(), "agent_react_enabled", True)
     monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", True)
     headers = await _sign_up(client)
@@ -169,11 +169,20 @@ async def start_sample(client, monkeypatch):
             }
             for i in range(15)
         ]
+        if related_count > 1:
+            pages = copy.deepcopy(row.outline.pages)
+            pages[1]["review_with"] = list(range(3, related_count + 2))
+            row.outline.pages = pages
         await session.commit()
     response = await client.post(
         base + "/image-deck/generate",
         headers=headers,
-        json={"request_key": "sample", "action": "sample", "revision": 0},
+        json={
+            "request_key": "sample",
+            "action": "sample",
+            "revision": 0,
+            "sample_planning": sample_planning,
+        },
     )
     assert response.status_code == 202, response.text
     return headers, base, response.json()["id"]
@@ -193,9 +202,7 @@ async def test_fifteen_page_sample_corrects_scope_and_finishes_one_image(client,
     assert len(images.calls) == 1
     deck = (await client.get(base + "/image-deck", headers=headers)).json()
     assert sum(p["status"] == "ready" for p in deck["pages"]) == 1
-    children = (
-        await client.get(base + f"/agent-runs/{run_id}/children", headers=headers)
-    ).json()
+    children = (await client.get(base + f"/agent-runs/{run_id}/children", headers=headers)).json()
     assert any(c["loaded_skills"] == ["slide-content"] for c in children)
     async with async_session_factory() as session:
         from app.modules.agents.models import AgentEvent
@@ -335,9 +342,7 @@ async def test_repeated_candidates_stop_even_with_new_task_ids(client, monkeypat
         assert "未取得进展" in root.error
         assert root.state["react_cycle"] == 2
         assert root.state["usage"]["images"] == 0
-    assessment = (
-        await client.get(base + f"/agent-runs/{run_id}/recovery", headers=headers)
-    ).json()
+    assessment = (await client.get(base + f"/agent-runs/{run_id}/recovery", headers=headers)).json()
     assert assessment["code"] == "needs_changes"
     assert assessment["action"] == "none"
 
