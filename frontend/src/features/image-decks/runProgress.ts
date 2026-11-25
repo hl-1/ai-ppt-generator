@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { type AgentRun, runIsActive } from '@/features/agents/api'
+import { type AgentRun } from '@/features/agents/api'
+import { runElapsedSeconds } from '@/features/agents/activity'
 
 export function useImageRunClock(active: boolean) {
   const [now, setNow] = useState(Date.now)
@@ -15,9 +16,7 @@ export function useImageRunClock(active: boolean) {
 
 export function imageRunProgress(run: AgentRun, now: number) {
   const paused = run.status === 'waiting_user'
-  const end = paused ? Date.parse(run.paused_at ?? run.updated_at)
-    : runIsActive(run) ? now : Date.parse(run.updated_at)
-  const seconds = Math.max(0, Math.floor((end - Date.parse(run.created_at)) / 1000 - (run.paused_seconds ?? 0)))
+  const seconds = runElapsedSeconds(run, now)
   const elapsed = Number.isFinite(seconds)
     ? ` · 已用 ${seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`}`
     : ''

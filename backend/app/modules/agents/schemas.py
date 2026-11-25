@@ -60,6 +60,7 @@ class RunPublic(BaseModel):
     attempt: int
     created_at: datetime
     updated_at: datetime
+    finished_at: datetime | None = None
     usage: dict = Field(default_factory=dict)
     limits: dict = Field(default_factory=dict)
     progress: str = ""

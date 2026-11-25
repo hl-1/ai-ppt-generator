@@ -825,7 +825,7 @@ async def execute_multi_agent_run(worker, run_id):
         async with async_session_factory() as session:
             parent_row = await session.get(AgentRun, root.id, with_for_update=True)
             row = await fenced(session, run.id, run.lease_owner, run.fencing_token)
-            if parent_row.cancel_requested:
+            if parent_row.cancel_requested or parent_row.status in TERMINAL:
                 raise RunCancelled()
             row.state = copy.deepcopy(current)
             row.state["elapsed_seconds"] = context.elapsed

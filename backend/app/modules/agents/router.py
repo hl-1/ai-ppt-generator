@@ -35,6 +35,7 @@ from app.modules.agents.service import (
     create_run,
     dispatch,
     public_run,
+    public_runs,
 )
 from app.modules.decks.models import Slide
 from app.modules.decks.router._shared import QueueDep, SessionDep, _ensure_editable
@@ -69,12 +70,13 @@ async def list_runs(project: OwnedProject, session: SessionDep):
         .order_by(AgentRun.created_at.desc())
         .limit(100)
     )
-    return [public_run(row) for row in rows]
+    return await public_runs(session, rows)
 
 
 @router.get("/agent-runs/{run_id}", response_model=RunPublic)
 async def get_run(run_id: uuid.UUID, project: OwnedProject, session: SessionDep):
-    return public_run(await owned_run(session, project, run_id))
+    return (await public_runs(session, [await owned_run(session, project, run_id)]))[0]
+
 
 
 @router.post("/agent-runs/{run_id}/cancel", response_model=RunPublic)
@@ -216,7 +218,7 @@ async def children(
         .offset(max(0, offset))
         .limit(min(500, max(1, limit)))
     )
-    return [public_run(row) for row in rows]
+    return await public_runs(session, rows)
 
 
 @router.get("/agent-runs/{run_id}/artifacts")

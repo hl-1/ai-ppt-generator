@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -61,12 +61,36 @@ def public_run(run: AgentRun) -> RunPublic:
         datetime.fromisoformat(run.state["paused_at"]) if run.state.get("paused_at") else None
     )
     result.paused_seconds = run.state.get("paused_seconds", 0)
+    result.finished_at = (
+        datetime.fromisoformat(run.state["finished_at"]) if run.state.get("finished_at") else None
+    )
     return result
 
 
 async def add_event(session: AsyncSession, run: AgentRun, kind: str, data: dict):
+    if kind in TERMINAL:
+        run.state = {**run.state, "finished_at": datetime.now(UTC).isoformat()}
     run.event_seq += 1
     session.add(AgentEvent(run_id=run.id, seq=run.event_seq, kind=kind, data=copy.deepcopy(data)))
+
+
+async def public_runs(session, rows):
+    rows = list(rows)
+    legacy = [r.id for r in rows if r.status in TERMINAL and not r.state.get("finished_at")]
+    ends = {}
+    if legacy:
+        events = await session.execute(
+            select(AgentEvent.run_id, AgentEvent.created_at)
+            .where(AgentEvent.run_id.in_(legacy), AgentEvent.kind.in_(TERMINAL))
+            .distinct(AgentEvent.run_id)
+            .order_by(AgentEvent.run_id, AgentEvent.seq.desc())
+        )
+        ends = dict(events.all())
+    result = [public_run(row) for row in rows]
+    for run in result:
+        if run.id in ends:
+            run.finished_at = ends[run.id]
+    return result
 
 
 async def conversation(session: AsyncSession, project: Project) -> AgentConversation:

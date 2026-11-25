@@ -43,8 +43,15 @@ export const toolLabels: Record<string, string> = {
   repair_slide_citations: '清理内部编号', validate_slide: '检查页面', review_deck: '检查整稿',
 }
 
+export function runElapsedSeconds(run: AgentRun, now = Date.now()) {
+  const end = run.status === 'waiting_user' ? run.paused_at ?? run.updated_at
+    : ['pending', 'queued', 'running', 'waiting_dependencies'].includes(run.status) ? now
+    : run.finished_at ?? run.updated_at
+  return Math.max(0, Math.floor(((typeof end === 'number' ? end : Date.parse(end)) - Date.parse(run.created_at)) / 1000 - (run.paused_seconds ?? 0)))
+}
+
 export function runDuration(run: AgentRun) {
-  const seconds = Math.max(0, Math.round((Date.parse(run.updated_at) - Date.parse(run.created_at)) / 1000 - (run.paused_seconds ?? 0)))
+  const seconds = runElapsedSeconds(run)
   if (!Number.isFinite(seconds)) return ''
   return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分${seconds % 60 ? ` ${seconds % 60} 秒` : ''}`
 }

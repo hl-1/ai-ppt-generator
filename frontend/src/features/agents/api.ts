@@ -49,6 +49,7 @@ export interface AgentRun {
   event_seq: number
   created_at: string
   updated_at: string
+  finished_at?: string | null
   progress: string
   paused_at?: string | null
   paused_seconds?: number

@@ -5,6 +5,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from sqlalchemy import select
@@ -22,6 +23,40 @@ from tests.test_multi_agents import drain
 from tests.test_slide_ai_edit_api import _sign_up
 
 pytest_plugins = ["tests.test_multi_agents"]
+
+
+async def test_terminal_timing_stops_workers_and_legacy_clock_uses_terminal_event(
+    client, monkeypatch
+):
+    from app.modules.agents.leases import renew
+    from app.modules.agents.orchestrator import finish_root, node
+    from app.modules.agents.runtime import RunCancelled
+
+    headers, base, run_id = await start_sample(client, monkeypatch)
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, uuid.UUID(run_id))
+        child = await node(session, root, "live", "content", "content_batch", {})
+        child.status = "running"
+        child.lease_owner, child.fencing_token = "test-worker", 1
+        child.lease_until = datetime.now(UTC) + timedelta(minutes=1)
+        project_row = await session.get(Project, root.project_id)
+        await finish_root(session, project_row, root, "failed", "阶段失败")
+        await session.commit()
+        assert child.status == "cancelled"
+        assert child.finish_reason == "root_stopped"
+        assert root.state["finished_at"]
+        child_id = child.id
+        # Simulate a historical root whose updated_at drifted after failure.
+        root.state = {k: v for k, v in root.state.items() if k != "finished_at"}
+        root.updated_at = datetime.now(UTC) + timedelta(hours=1)
+        await session.commit()
+    with pytest.raises(RunCancelled):
+        await renew(child_id, "test-worker", 1)
+    response = await client.get(base + f"/agent-runs/{run_id}", headers=headers)
+    body = response.json()
+    assert body["finished_at"] < body["updated_at"]
+    listed = (await client.get(base + "/agent-runs", headers=headers)).json()
+    assert listed[0]["finished_at"] == body["finished_at"]
 
 
 class ReactModel(ContentModel):

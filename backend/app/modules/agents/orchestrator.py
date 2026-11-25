@@ -441,6 +441,20 @@ async def initialize(run):
 
 
 async def finish_root(session, project, root, status, error=None):
+    # Fence live workers before publishing a terminal root. Pending nodes remain
+    # available to explicit recovery, but no worker may keep updating its clock.
+    live = (
+        await session.scalars(
+            select(AgentRun).where(
+                AgentRun.root_run_id == root.id, AgentRun.status.in_(["queued", "running"])
+            ).with_for_update()
+        )
+    ).all()
+    for child in live:
+        child.status, child.finish_reason = "cancelled", "root_stopped"
+        child.fencing_token += 1
+        child.lease_owner, child.lease_until = None, None
+        await add_event(session, child, "cancelled", {"message": "根任务已结束，停止当前阶段"})
     root.status, root.finish_reason, root.error = status, status, error
     root.lease_owner, root.lease_until = None, None
     if root.input.get("preparation_only"):

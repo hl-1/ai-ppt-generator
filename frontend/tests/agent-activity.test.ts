@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activityEntries, parseActivityFrames, skillExecutionStatus } from '../src/features/agents/activity.ts'
+import { activityEntries, parseActivityFrames, runElapsedSeconds, skillExecutionStatus } from '../src/features/agents/activity.ts'
+import type { AgentRun } from '../src/features/agents/api.ts'
+
+test('finished clocks ignore later updates and exclude pauses across recovery', () => {
+  const run = { status: 'failed', created_at: '2026-11-25T00:00:00Z', finished_at: '2026-11-25T00:02:00Z', updated_at: '2026-11-25T01:00:00Z', paused_seconds: 30 } as AgentRun
+  assert.equal(runElapsedSeconds(run, Date.parse('2026-11-26T00:00:00Z')), 90)
+  assert.equal(runElapsedSeconds({ ...run, status: 'waiting_user', paused_at: '2026-11-25T00:01:00Z' }), 30)
+  assert.equal(runElapsedSeconds({ ...run, status: 'running', finished_at: null }, Date.parse('2026-11-25T00:03:00Z')), 150)
+})
 
 test('interleaved tool calls are paired by call id and retain their actual outcome', () => {
   const rows = activityEntries([

@@ -64,7 +64,9 @@ async def renew(run_id, owner, token):
     async with async_session_factory() as session:
         row = await fenced(session, run_id, owner, token)
         root = await session.get(AgentRun, row.root_run_id) if row.root_run_id else row
-        if root.cancel_requested:
+        from app.modules.agents.service import TERMINAL
+
+        if root.cancel_requested or root.status in TERMINAL:
             raise RunCancelled()
         row.lease_until = datetime.now(UTC) + timedelta(seconds=LEASE_SECONDS)
         await session.commit()
