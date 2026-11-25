@@ -128,6 +128,24 @@ def normalize_tool_result(value: Any) -> ToolResult:
     return ToolResult(ok=True, data=value)
 
 
+async def invoke_direct_tool(context: ExecutionContext, tool: Any) -> Any:
+    """Record both sides of a domain tool call; interrupted calls stay unfinished."""
+    context.usage["tool_calls"] += 1
+    await context.emit("tool_started", {"tool": tool.name, "message": "正在执行生成流程"})
+    value = await tool.ainvoke({})
+    result = normalize_tool_result(value)
+    await context.emit(
+        "tool_completed",
+        {
+            "tool": tool.name,
+            "ok": result.ok,
+            "code": result.code,
+            "message": result.message[:300],
+        },
+    )
+    return value
+
+
 async def tool_loop(
     *,
     model: Any,

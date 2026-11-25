@@ -26,6 +26,7 @@ from app.modules.agents.runtime import (
     RunCancelled,
     ToolResult,
     execution_context,
+    invoke_direct_tool,
     tool_loop,
 )
 from app.modules.agents.service import TERMINAL, add_event
@@ -254,11 +255,7 @@ async def _execute(worker, run, connection):
                         "slide-writing": "generate_deck",
                         "travel-planning": "research_travel",
                     }[skill.name]
-                    context.usage["tool_calls"] += 1
-                    await context.emit(
-                        "tool_started", {"tool": name, "message": "正在执行生成流程"}
-                    )
-                    await next(t for t in tools if t.name == name).ainvoke({})
+                    await invoke_direct_tool(context, next(t for t in tools if t.name == name))
                 else:
                     await tool_loop(
                         model=model,
