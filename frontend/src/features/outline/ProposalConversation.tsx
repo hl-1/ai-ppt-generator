@@ -20,6 +20,7 @@ import { ThemeCover } from '@/render/ThemeCover'
 import { useAgentRuns } from '@/features/agents/api'
 import { AgentActivity } from '@/features/agents/AgentActivity'
 import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
+import { ConversationLog } from '@/components/ConversationLog'
 
 type Proposal = components['schemas']['ProposalPublic']
 type ProposalRequest = components['schemas']['ProposalRequest']
@@ -31,7 +32,6 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
   const path = `/projects/${project.id}/outline/proposal`
   const [draft, setDraft] = useState('')
   const composer = useRef<HTMLTextAreaElement>(null)
-  const scroll = useRef<HTMLDivElement>(null)
   const started = useRef(false)
   const confirming = useRef(false)
   const pendingRequest = useRef<ProposalRequest | null>(null)
@@ -84,9 +84,6 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
   const launching = confirm.isPending
   const ready = plan?.status === 'draft' && !plan.stale
   const error = propose.error || confirm.error || cancel.error || proposal.error
-  useEffect(() => {
-    scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' })
-  }, [plan?.status, plan?.revision, error])
 
   const submit = (instruction = draft.trim()) => {
     if (busy || launching) return
@@ -125,8 +122,9 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                   : '等待确认制作方案'
             }
           />
-          <div ref={scroll} className="conversation-scroll space-y-5 py-5">
-            <ProjectBrief project={project} showAssistant={false} />
+          <ConversationLog projectId={project.id} className="py-5">
+            <ProjectBrief project={project} showAssistant={false} currentJobId={plan?.job_id} />
+            <div data-conversation-entry={preparation ? `run:${preparation.id}` : undefined}>
             <AssistantMessage>
               {busy ? (
                 <div role="status">
@@ -236,12 +234,13 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                 )}
             </AssistantMessage>
             {preparation && <AgentActivity projectId={project.id} run={preparation} />}
+            </div>
             {error && (
               <p role="alert" className="rounded-lg bg-negative/8 p-3 text-sm text-negative">
                 {errorMessage(error, '暂未完成，请重试；材料已保留')}
               </p>
             )}
-          </div>
+          </ConversationLog>
           <div className="conversation-composer">
             <div className="composer-box">
               <textarea

@@ -88,7 +88,15 @@ export function useAgentRuns(projectId: string) {
   return useQuery({
     enabled: AGENT_UI_ENABLED,
     queryKey: agentRunsKey(projectId),
-    queryFn: () => request<AgentRun[]>(`/projects/${projectId}/agent-runs`),
+    queryFn: async () => {
+      const rows = new Map<string, AgentRun>()
+      for (let offset = 0; ; offset += 100) {
+        const page = await request<AgentRun[]>(`/projects/${projectId}/agent-runs?offset=${offset}&limit=100`)
+        const previousSize = rows.size
+        for (const run of page) rows.set(run.id, run)
+        if (page.length < 100 || rows.size === previousSize) return Array.from(rows.values())
+      }
+    },
     refetchInterval: (query) => (query.state.data?.some(runIsActive) ? 1500 : 5000),
   })
 }

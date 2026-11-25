@@ -1,6 +1,7 @@
 import { ArrowUp, Loader2, MessageSquare, Monitor } from 'lucide-react'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AssistantMessage } from '@/components/WorkspaceLayout'
+import { ConversationLog } from '@/components/ConversationLog'
 import { useAuthStore } from '@/features/auth/store'
 import { ApiError, request } from '@/api/client'
 import { Button } from '@/components/ui/Button'
@@ -58,7 +59,6 @@ function readHistory(key: string): ChatTurn[] {
           typeof turn.instruction === 'string' &&
           typeof turn.slideId === 'string',
       )
-      .slice(-100)
       .map((turn) => ({
         id: turn.id,
         instruction: turn.instruction,
@@ -92,7 +92,6 @@ export function AiEditPanel({
   currentSlide.current = slide
   const titleId = useId()
   const inputId = useId()
-  const listRef = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>(() => readHistory(historyKey))
   const [storageError, setStorageError] = useState(false)
@@ -150,7 +149,7 @@ export function AiEditPanel({
           : run.status === 'cancelled' ? '本次修改已取消'
           : run.result ? `已生成 ${run.result.operations?.length ?? 0} 处修改建议` : null,
       }))
-      return [...local, ...server].slice(-100)
+      return [...local, ...server]
     })
   }, [runs.data, slide.id, slide.revision])
 
@@ -166,7 +165,7 @@ export function AiEditPanel({
     try {
       localStorage.setItem(
         historyKey,
-        JSON.stringify(turns.slice(-100).map(({ proposal: _proposal, ...turn }) => turn)),
+        JSON.stringify(turns.map(({ proposal: _proposal, ...turn }) => turn)),
       )
       setStorageError(false)
     } catch {
@@ -174,11 +173,6 @@ export function AiEditPanel({
     }
   }, [turns, historyKey])
 
-  useEffect(() => {
-    const node = listRef.current
-    if (!node) return
-    node.scrollTop = node.scrollHeight
-  }, [turns, propose.isPending])
 
   const clearProposalSegments = () => {
     if (latestProposal?.proposal_id) {
@@ -317,7 +311,7 @@ export function AiEditPanel({
       <h3 id={titleId} className="sr-only">
         与 AI PPT 对话
       </h3>
-      <div ref={listRef} className="conversation-scroll space-y-5">
+      <ConversationLog projectId={projectId}>
         {intro}
         <AgentTaskCenter projectId={projectId} />
         {!intro && (
@@ -331,7 +325,7 @@ export function AiEditPanel({
           </p>
         )}
         {turns.map((turn) => (
-          <div key={turn.id} className="space-y-3">
+          <div key={turn.id} data-conversation-entry={`edit:${turn.id}`} className="space-y-3">
             <div className="flex justify-end">
               <div className="max-w-[94%] rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">
                 <button
@@ -397,7 +391,7 @@ export function AiEditPanel({
             }}>取消</button>
           </p>
         )}
-      </div>
+      </ConversationLog>
       <div className="conversation-composer">
         <span className="mb-2 inline-flex max-w-full items-center gap-1.5 rounded-md border border-line px-2 py-1 text-[12px] text-ink-soft">
           <Monitor className="size-3 shrink-0" />

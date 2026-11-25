@@ -47,6 +47,37 @@ async def client(monkeypatch):
     app.dependency_overrides.pop(get_queue, None)
 
 
+async def test_project_run_history_paginates_without_losing_older_attempts(client):
+    headers = await _sign_up(client)
+    project, _ = await _project_with_slide(client, headers)
+    base = f"/api/v1/projects/{project['id']}/agent-runs"
+    ids = []
+    for index in range(3):
+        response = await client.post(
+            base,
+            headers=headers,
+            json={
+                "skill": "deck-review",
+                "execution_mode": "single",
+                "request_key": str(index),
+            },
+        )
+        assert response.status_code == 202, response.text
+        ids.append(response.json()["id"])
+        async with async_session_factory() as session:
+            row = await session.get(AgentRun, uuid.UUID(ids[-1]))
+            row.status = "cancelled"
+            await session.commit()
+    pages = [
+        (await client.get(base, headers=headers, params={"offset": i, "limit": 1})).json()
+        for i in range(4)
+    ]
+    assert [row["id"] for page in pages for row in page] == list(reversed(ids))
+    assert pages[-1] == []
+    other = await _sign_up(client)
+    assert (await client.get(base, headers=other)).status_code == 404
+
+
 def test_versioned_skills_and_path_restrictions():
     for name in [
         "outline-planning",

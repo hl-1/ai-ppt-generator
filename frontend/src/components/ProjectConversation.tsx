@@ -13,6 +13,8 @@ import { sourceMessageText } from '@/features/projects/sourceMessages'
 import { OutlineExecutionActivity } from '@/features/outline/OutlineExecutionActivity'
 import { SkillTranscript } from '@/features/agents/SkillSessionConversation'
 import { skillSession } from '@/features/agents/skillCommands'
+import { ProjectPlanningHistory } from '@/features/agents/ProjectPlanningHistory'
+import { ConversationLog } from '@/components/ConversationLog'
 
 export function ProjectBrief({
   project,
@@ -21,6 +23,7 @@ export function ProjectBrief({
   showAssistant = true,
   planning = false,
   activity,
+  currentJobId,
 }: {
   project: ProjectDetail
   outline?: Outline | null
@@ -28,6 +31,7 @@ export function ProjectBrief({
   showAssistant?: boolean
   planning?: boolean
   activity?: ReactNode
+  currentJobId?: string | null
 }) {
   const instructions = useQuery({
     queryKey: ['projects', project.id, 'instructions'],
@@ -63,7 +67,7 @@ export function ProjectBrief({
       {project.sources.filter((source) => !skillSession(project) || source.kind === 'document').map((source) => {
         const message = sourceMessageText(source)
         return source.kind !== 'document' && !message ? null : (
-        <div key={source.id} className="flex justify-end">
+        <div key={source.id} data-conversation-entry={`source:${source.id}`} className="flex justify-end">
           <div className="max-w-[94%] rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6 text-ink">
             {source.kind === 'document' ? (
               <span className="flex items-center gap-2">
@@ -71,22 +75,22 @@ export function ProjectBrief({
                 {source.filename}
               </span>
             ) : (
-              <p className="whitespace-pre-wrap break-words">
-                {message.slice(0, 600)}
-                {message.length > 600 && <span className="text-ink-muted">…</span>}
-              </p>
+              <div className="whitespace-pre-wrap break-words">
+                {message.length <= 600 ? message : <details><summary className="cursor-pointer">{message.slice(0, 200)}… 查看完整材料</summary><span className="mt-2 block">{message}</span></details>}
+              </div>
             )}
           </div>
         </div>
       )})}
       {instructions.data?.map((instruction) => (
-        <div key={instruction.id} className="flex justify-end">
+        <div key={instruction.id} data-conversation-entry={`instruction:${instruction.id}`} className="flex justify-end">
           <div className="max-w-[94%] rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">
             <p className="mb-1 text-[12px] text-ink-muted">补充要求</p>
             <p className="whitespace-pre-wrap break-words">{instruction.content}</p>
           </div>
         </div>
       ))}
+      <ProjectPlanningHistory projectId={project.id} currentJobId={currentJobId} />
       {activity}
       {showAssistant && (
         <AssistantMessage>
@@ -157,7 +161,6 @@ export function OutlineConversation({
   const confirmingRef = useRef(false)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const proposalRef = useRef<HTMLDivElement>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
   const [savedSource, setSavedSource] = useState<{
     instruction: string
     id: string
@@ -188,13 +191,6 @@ export function OutlineConversation({
   const proposalKey = proposalReady ? outline.job_id ?? outline.id : null
   useEffect(() => {
     setConfirmError(null)
-    if (proposalKey) {
-      const scroll = scrollRef.current
-      const proposal = proposalRef.current
-      if (scroll && proposal) {
-        scroll.scrollTop += proposal.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 16
-      }
-    }
   }, [proposalKey])
 
   const send = () => {
@@ -247,11 +243,12 @@ export function OutlineConversation({
                     : '等待生成大纲'
         }
       />
-      <div ref={scrollRef} className="conversation-scroll">
+      <ConversationLog projectId={project.id}>
         <ProjectBrief project={project} outline={outline} showAssistant={!proposalReady && !outline?.execution} planning={busy}
+          currentJobId={outline?.job_id}
           activity={<OutlineExecutionActivity project={project} onContinue={() => proposalRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />} />
         {proposalReady && (
-          <div ref={proposalRef} className="mt-5">
+          <div ref={proposalRef} data-conversation-entry={outline?.job_id?.startsWith('outline-agent-') ? `run:${outline.job_id.slice('outline-agent-'.length)}` : undefined} className="mt-5">
             <AssistantMessage>
               <section aria-label="大纲方案确认" className="overflow-hidden rounded-xl border border-accent/25 bg-surface">
                 <div className="p-4">
@@ -323,7 +320,7 @@ export function OutlineConversation({
             {errorMessage(update.error)}
           </p>
         )}
-      </div>
+      </ConversationLog>
       <div className="conversation-composer">
         <p className="mb-2 text-[12px] leading-5 text-ink-muted">
           {launching

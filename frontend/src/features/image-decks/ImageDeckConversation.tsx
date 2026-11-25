@@ -1,5 +1,7 @@
 import { Check, ChevronDown, Image as ImageIcon, Loader2, Send, Scan, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { ConversationLog } from '@/components/ConversationLog'
+import { ProjectBrief } from '@/components/ProjectConversation'
 import { Button } from '@/components/ui/Button'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
 import { AgentActivity } from '@/features/agents/AgentActivity'
@@ -59,30 +61,16 @@ export function ImageDeckConversation({
   recoveryRunId?: string
   recoveryCard?: ReactNode
 }) {
-  const [historyLimit, setHistoryLimit] = useState(6)
-  const historyRef = useRef<HTMLDivElement>(null)
   const history = runs
     .filter((run) => run.skill_name === project.generation_method && !run.input.workflow_phase)
     .slice()
     .reverse()
-  const visibleHistory = history.slice(-historyLimit)
-  const latest = history.at(-1)
-  useEffect(() => {
-    const node = historyRef.current
-    if (node) node.scrollTop = node.scrollHeight
-  }, [latest?.id, latest?.status, starting, error])
 
   return (
     <div className="image-deck-editor flex min-h-0 flex-1 flex-col">
-      <div
-        ref={historyRef}
-        role="log"
-        aria-label="页面修改记录"
-        aria-live="polite"
-        aria-relevant="additions text"
-        className="conversation-scroll space-y-7"
-      >
-        {recoveryRunId && !visibleHistory.some((run) => run.id === recoveryRunId) && recoveryCard}
+      <ConversationLog projectId={project.id} className="space-y-7">
+        <ProjectBrief project={project} showAssistant={false} />
+        {recoveryRunId && !history.some((run) => run.id === recoveryRunId) && recoveryCard}
         {!history.length && <div className="text-sm leading-6 text-ink-soft">
           <p className="mb-2 flex items-center gap-2 font-medium text-ink">
             <ImageIcon className="size-4 text-accent" />
@@ -94,11 +82,7 @@ export function ImageDeckConversation({
               : '生成进度和修改记录会显示在这里，右侧可预览页面。'}
           </p>
         </div>}
-        {history.length > historyLimit && <button type="button" onClick={() => setHistoryLimit((value) => value + 10)}
-          className="mx-auto flex items-center gap-1.5 py-1 text-xs text-ink-muted hover:text-ink">
-          查看更早的 {history.length - historyLimit} 条记录
-        </button>}
-        {visibleHistory.map((run) => {
+        {history.map((run) => {
           const target = pages.find((item) => item.id === run.input.slide_id)
           const sample = run.input.image_action === 'sample'
           const slide = run.input.image_action === 'slide'
@@ -132,7 +116,7 @@ export function ImageDeckConversation({
                       : '本次页面生成已完成。'
                   : repair || edit ? '本次修改未完成，原图已保留。' : '本次生成未完成，请重试。')
           return (
-            <article key={run.id} className="space-y-3">
+            <article key={run.id} data-conversation-entry={`run:${run.id}`} className="space-y-3">
               <div className="flex justify-end">
                 <div className="max-w-[94%] rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-sm leading-6">
                   {target && (
@@ -184,7 +168,7 @@ export function ImageDeckConversation({
             {error}
           </p>
         )}
-      </div>
+      </ConversationLog>
       {page && (
         <div className="conversation-composer image-deck-composer">
           <div className="composer-box">

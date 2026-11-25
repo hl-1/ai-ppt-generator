@@ -5,7 +5,7 @@ import json
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -64,12 +64,18 @@ async def start_run(body: RunCreate, project: OwnedProject, session: SessionDep,
 
 
 @router.get("/agent-runs", response_model=list[RunPublic])
-async def list_runs(project: OwnedProject, session: SessionDep):
+async def list_runs(
+    project: OwnedProject,
+    session: SessionDep,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+):
     rows = await session.scalars(
         select(AgentRun)
         .where(AgentRun.project_id == project.id, AgentRun.parent_run_id.is_(None))
-        .order_by(AgentRun.created_at.desc())
-        .limit(100)
+        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+        .offset(offset)
+        .limit(limit)
     )
     return await public_runs(session, rows)
 

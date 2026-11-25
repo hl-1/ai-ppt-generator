@@ -1,5 +1,5 @@
 import { ChevronDown, Layers, Loader2, Package, Sparkles } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { request } from '@/api/client'
 import { errorMessage } from '@/lib/errors'
@@ -86,11 +86,6 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
 export function AgentActivity({ projectId, run, defaultOpen = false }: { projectId: string; run: AgentRun; defaultOpen?: boolean }) {
   const active = runIsActive(run)
   const [expanded, setExpanded] = useState(defaultOpen || active)
-  const wasActive = useRef(active)
-  useEffect(() => {
-    if (wasActive.current && !active) setExpanded(false)
-    wasActive.current = active
-  }, [active])
   const open = expanded || run.status === 'waiting_user'
   const children = useQuery({
     queryKey: [...agentRunsKey(projectId), run.id, 'activity-children'],

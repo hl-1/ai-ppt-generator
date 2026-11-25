@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { ConversationLog } from '@/components/ConversationLog'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { FileText, X } from 'lucide-react'
 import { request } from '@/api/client'
@@ -17,8 +18,8 @@ export function SkillTranscript({ project, hideLastPrompt = false }: { project: 
   if (!session) return null
   const messages = hideLastPrompt ? session.messages.slice(0, -1) : session.messages
   return <>{messages.map((message) => message.role === 'user'
-    ? <div key={message.id} className="flex justify-end"><div className="max-w-[94%] whitespace-pre-wrap break-words rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{message.content}</div></div>
-    : <AssistantMessage key={message.id}><p className="whitespace-pre-wrap break-words">{message.content}</p></AssistantMessage>)}</>
+    ? <div key={message.id} data-conversation-entry={`skill:${message.id}`} className="flex justify-end"><div className="max-w-[94%] whitespace-pre-wrap break-words rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{message.content}</div></div>
+    : <div key={message.id} data-conversation-entry={`skill:${message.id}`}><AssistantMessage><p className="whitespace-pre-wrap break-words">{message.content}</p></AssistantMessage></div>)}</>
 }
 
 export function SkillSessionConversation({ project }: { project: ProjectDetail }) {
@@ -28,7 +29,6 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
   const styles = options.data?.find((item) => item.id === session.skill)?.styles ?? []
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<File[]>([])
-  const scroll = useRef<HTMLDivElement>(null)
   const pending = useRef<{ key: string; value: string; revision: number } | null>(null)
   const uploadIds = useRef(new Set<File>())
   const reply = useMutation({
@@ -57,11 +57,10 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
       void cache.invalidateQueries({ queryKey: ['projects', project.id] })
     },
   })
-  useEffect(() => { scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }) }, [session.revision, reply.error])
   const send = (value = draft.trim()) => { if (!reply.isPending) reply.mutate(value) }
   return <WorkspaceLayout previewAvailable={false} chat={<>
     <ConversationHeader title={projectTitle(project)} detail={session.phase === 'ready' ? '确认制作方案' : '正在确认制作要求'} busy={reply.isPending} error={reply.isError} />
-    <div ref={scroll} className="conversation-scroll space-y-5 py-6">
+    <ConversationLog projectId={project.id} className="py-6">
       <div className="mx-auto w-full max-w-3xl space-y-5">
         <SkillTranscript project={project} hideLastPrompt={session.phase === 'ready'} />
         {session.phase === 'style' && <div className="flex flex-wrap gap-2" role="group" aria-label="选择视觉风格">
@@ -94,7 +93,7 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
         {reply.isError && <p role="alert" className="text-sm text-negative">{errorMessage(reply.error)}</p>}
         {files.length > 0 && <div className="flex flex-wrap gap-2">{files.map((file, index) => <span key={index} className="flex items-center gap-2 rounded-lg bg-surface-soft px-3 py-2 text-xs"><FileText className="size-3.5" />{file.name}<button type="button" aria-label={`移除 ${file.name}`} disabled={reply.isPending} onClick={() => setFiles((items) => items.filter((item) => item !== file))}><X className="size-3" /></button></span>)}</div>}
       </div>
-    </div>
+    </ConversationLog>
     {session.phase !== 'ready' && <SkillComposer value={draft} onChange={setDraft} onSend={() => send()} busy={reply.isPending}
       canSend={!!draft.trim() || files.length > 0} onFiles={session.phase === 'material' ? (incoming) => setFiles((current) => [...current, ...incoming]) : undefined}
       placeholder={session.phase === 'material' ? '描述主题、粘贴内容，或上传参考文档…' : session.phase === 'style' ? '选择上面的风格，或输入风格名称…' : '例如：12 页，或输入「自动规划」…'} />}
