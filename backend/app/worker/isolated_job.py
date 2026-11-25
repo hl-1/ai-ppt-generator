@@ -35,6 +35,8 @@ def parent_watchdog():
 
 
 async def execute(payload):
+    # A fresh interpreter does not inherit the parent Worker's ORM registry.
+    from app.infrastructure.database import models  # noqa: F401
     from app.infrastructure.database.session import engine
     from app.infrastructure.redis.client import close_redis
     from app.infrastructure.redis.queue import close_arq_pool, get_arq_pool

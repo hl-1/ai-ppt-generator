@@ -275,6 +275,52 @@ async def test_isolated_job_preserves_retry_and_result(queue):
     assert await queue.zcard(process_key(project_id)) == 0
 
 
+async def test_real_arq_initializes_sample_in_fresh_process(queue, monkeypatch):
+    from arq.worker import Worker, func
+
+    from app.modules.agents.multi_tasks import execute_multi_agent_run
+    from tests.test_image_decks import project as image_project
+
+    settings = get_settings()
+    for name in ("multi_agent_enabled", "agent_react_enabled", "image_content_pipeline_enabled"):
+        monkeypatch.setattr(settings, name, True)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await _sign_up(client)
+        base = await image_project(client, headers)
+        response = await client.post(
+            base + "/image-deck/generate",
+            headers=headers,
+            json={"request_key": "cold-start", "action": "sample", "revision": 0},
+        )
+        assert response.status_code == 202, response.text
+        run_id = uuid.UUID(response.json()["id"])
+    queue_name = redis_key(f"arq:test-cold-start:{uuid.uuid4()}")
+    job = await queue.enqueue_job(
+        "execute_multi_agent_run",
+        str(run_id),
+        _queue_name=queue_name,
+    )
+    worker = Worker(
+        [func(isolated(execute_multi_agent_run))],
+        redis_pool=queue,
+        queue_name=queue_name,
+        burst=True,
+        poll_delay=0.01,
+        handle_signals=False,
+    )
+    await asyncio.wait_for(worker.async_run(), timeout=20)
+    await job.result(timeout=1)
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, run_id)
+        assert root.status == "waiting_dependencies"
+        assert root.state["graph_initialized"]
+        coordinator = await session.get(AgentRun, uuid.UUID(root.state["coordinator_task"]))
+        assert coordinator.status == "queued"
+        assert root.state["usage"]["model_calls"] == 0
+        assert root.state["usage"]["images"] == 0
+    assert await queue.zcard(process_key(str(root.project_id))) == 0
+
+
 async def test_real_arq_abort_cleans_process_tree_and_does_not_retry(queue, peer, tmp_path):
     from arq.worker import Worker, func
 
