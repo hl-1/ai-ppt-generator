@@ -1,0 +1,173 @@
+"""One recovery assessment for UI discovery and locked retry admission."""
+
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+
+from app.modules.agents.budgets import workflow_limits
+from app.modules.agents.models import AgentCall, AgentDependency, AgentRun
+
+
+async def recovery_plan(session, project, root):
+    from app.modules.agents.orchestrator import ACTIVE
+
+    rows = list(
+        (await session.scalars(select(AgentRun).where(AgentRun.root_run_id == root.id))).all()
+    )
+    if root.executor_version == "multi-react-v1":
+        current = {
+            root.state.get(key)
+            for key in (
+                "coordinator_task",
+                "baseline_task",
+                "plan_review_task",
+                "plan_task",
+                "visual_system_task",
+                "sample_review_task",
+                "review_task",
+            )
+        }
+        for key in (
+            "drafts",
+            "preflight_tasks",
+            "dependency_reviews",
+            "content",
+            "design",
+            "visual_plan",
+            "image",
+            "reviews",
+        ):
+            current.update(root.state.get(key, {}).values())
+        edges = (
+            await session.scalars(
+                select(AgentDependency)
+                .join(AgentRun, AgentRun.id == AgentDependency.downstream_id)
+                .where(AgentRun.root_run_id == root.id)
+            )
+        ).all()
+        while True:
+            parents = {str(d.upstream_id) for d in edges if str(d.downstream_id) in current}
+            if parents <= current:
+                break
+            current |= parents
+        rows = [row for row in rows if str(row.id) in current]
+    failed = [r for r in rows if r.status in {"failed", "budget_exhausted"}]
+    policy = workflow_limits(root)
+    limits = {k: max(v, root.state.get("limits", {}).get(k, 0)) for k, v in policy.items()}
+    result = {
+        "run_id": str(root.id),
+        "eligible": False,
+        "code": "not_retryable",
+        "action": "none",
+        "message": "任务当前不可继续",
+        "failure": root.state.get("failure", {}),
+        "no_images_generated": root.state.get("usage", {}).get("images", 0) == 0,
+    }
+
+    def blocked(code, message, action="none"):
+        result.update(code=code, message=message, action=action)
+        return result, rows, limits
+
+    if root.execution_mode != "multi" or root.parent_run_id:
+        return blocked("not_retryable", "请从多智能体根任务继续生成")
+    if root.status == "waiting_user":
+        return blocked("confirmation_required", "生图请求结果不确定，请在执行记录中确认是否重发")
+    if root.status not in {"failed", "budget_exhausted"}:
+        return result, rows, limits
+    if root.deadline <= datetime.now(UTC):
+        return blocked("expired", "原任务期限已到，请重新发起；已有成果仍会按版本复用", "restart")
+    if not inputs_current(project, root):
+        return blocked("inputs_changed", "大纲、资料或风格已更新，请按当前输入重新发起", "restart")
+    if not root.input.get("preparation_only") and not root.input.get("workflow_phase"):
+        latest = (project.image_deck or {}).get("workflow_review", {}).get("run_id")
+        if (
+            root.skill_name in {"codex-ppt", "baoyu-slide-deck"}
+            and latest
+            and latest != str(root.id)
+        ):
+            return blocked("superseded", "已有后续图片任务，请使用最新任务的结果")
+    active = await session.scalar(
+        select(AgentRun.id).where(
+            AgentRun.project_id == project.id,
+            AgentRun.parent_run_id.is_(None),
+            AgentRun.status.in_(ACTIVE),
+            AgentRun.id != root.id,
+        )
+    )
+    if active:
+        return blocked("active_task", "项目已有其他活动任务，请先等待完成或取消")
+    uncertain = await session.scalar(
+        select(AgentCall.id).where(
+            AgentCall.root_run_id == root.id,
+            AgentCall.status.in_(["reserved", "external_outcome_unknown"]),
+            AgentCall.kind == "image",
+        )
+    )
+    if uncertain:
+        return blocked("confirmation_required", "存在结果不确定的生图请求，请先确认是否重发")
+    if not failed:
+        return blocked("no_failed_work", "没有可接续的失败子任务，请重新发起", "restart")
+    usage = root.state.get("usage", {})
+    requested = max(
+        (
+            r.state.get("failure", {}).get("requested", 0)
+            for r in failed
+            if r.state.get("failure", {}).get("code") == "tokens"
+        ),
+        default=0,
+    )
+    needs_image = any(r.stage in {"image", "assets"} and r.status != "completed" for r in rows)
+    for key, required in {
+        "model_calls": 1,
+        "tool_calls": 1,
+        "tokens": max(4096, requested),
+        **({"images": 1} if needs_image else {}),
+    }.items():
+        if usage.get(key, 0) + required > limits[key]:
+            label = {
+                "model_calls": "模型调用",
+                "tool_calls": "工具调用",
+                "tokens": "Token",
+                "images": "图片",
+            }[key]
+            return blocked(
+                "quota_exhausted", f"剩余{label}额度不足，请调整任务预算后再继续；累计用量不会清零"
+            )
+    result.update(
+        eligible=True,
+        code="resumable",
+        action="resume",
+        message="接续原任务，只补做失败阶段，保留已完成成果和累计用量",
+    )
+    return result, rows, limits
+
+
+def inputs_current(project, root):
+    from app.modules.agents.contracts import fingerprint
+    from app.modules.outlines.inputs import project_input_signature
+
+    if root.input.get("preparation_only"):
+        from app.modules.image_decks.content_center import project_context
+
+        return bool(
+            project.outline
+            and project.outline.status == "confirmed"
+            and fingerprint(project_context(project)) == root.input.get("preparation_hash")
+        )
+    if root.input.get("signature"):
+        from app.modules.image_decks.service import signature
+
+        return signature(project) == root.input["signature"]
+    if root.input.get("input_version") != project_input_signature(project):
+        return False
+    if root.input.get("workflow_phase"):
+        return True
+    return bool(
+        project.outline
+        and project.outline.status == "confirmed"
+        and project.outline.revision == root.input.get("outline_revision")
+        and project.theme_id == root.input.get("theme_id")
+        and project.theme_overrides == root.input.get("theme_overrides")
+        and project.layout_mode == root.input.get("layout_mode")
+        and project.content_density == root.input.get("content_density")
+    )

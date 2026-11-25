@@ -772,6 +772,12 @@ async def finish_child(run, context, refs, kind=None, result=None, error=None, s
         row.lease_owner, row.lease_until = None, None
         row.state = copy.deepcopy(context.state)
         row.state["elapsed_seconds"] = context.elapsed
+        if error:
+            failure = context.state.get("failure", {"code": "stage_failed", "message": error})
+            root.state = {
+                **root.state,
+                "failure": {**failure, "stage": row.stage, "child_run_id": str(row.id)},
+            }
         data = {
             **event,
             "child_run_id": str(row.id),
@@ -805,9 +811,9 @@ async def execute_multi_agent_run(worker, run_id):
         role_spec=spec,
         durable_run=run if run.root_run_id else None,
         state=copy.deepcopy(run.state),
-        max_model_calls=50,
-        max_tool_calls=400,
-        max_tokens=512000,
+        max_model_calls=max(50, root.state.get("limits", {}).get("model_calls", 0)),
+        max_tool_calls=max(400, root.state.get("limits", {}).get("tool_calls", 0)),
+        max_tokens=max(512000, root.state.get("limits", {}).get("tokens", 0)),
         timeout_seconds=run.state.get("elapsed_seconds", 0)
         + max(1, int((run.deadline - datetime.now(UTC)).total_seconds())),
     )
@@ -833,7 +839,18 @@ async def execute_multi_agent_run(worker, run_id):
             safe.update(
                 {
                     k: data[k]
-                    for k in ("tool", "ok", "code", "usage", "call_id", "round")
+                    for k in (
+                        "tool",
+                        "ok",
+                        "code",
+                        "usage",
+                        "call_id",
+                        "round",
+                        "retryable",
+                        "used",
+                        "requested",
+                        "limit",
+                    )
                     if k in data
                 }
             )
@@ -890,6 +907,18 @@ async def execute_multi_agent_run(worker, run_id):
         from app.infrastructure.llm.errors import MODEL_ERROR_LABELS, safe_error_details
 
         details = safe_error_details(error)
+        if isinstance(error, BudgetExhausted):
+            context.state["failure"] = error.details
+        elif isinstance(error, TimeoutError):
+            context.state["failure"] = {"code": "time_limit", "message": "任务达到耗时上限"}
+        else:
+            context.state.setdefault(
+                "failure",
+                {
+                    "code": details["error_code"],
+                    "message": MODEL_ERROR_LABELS.get(details["error_code"], "阶段执行失败"),
+                },
+            )
         logger.warning(
             "multi-agent stage failed run=%s stage=%s details=%s", run.id, run.stage, details
         )

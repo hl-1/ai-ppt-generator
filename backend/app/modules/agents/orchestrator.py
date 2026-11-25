@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
 from app.modules.agents import outbox
-from app.modules.agents.budgets import root_limits
+from app.modules.agents.budgets import root_limits, workflow_limits
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.models import (
     AgentArtifact,
@@ -127,7 +127,6 @@ def configure(run, project):
         }
         if run.instruction.strip():
             run.input["content_context"]["instructions"].append(run.instruction.strip())
-    pages = max(1, run.input.get("page_count", project.page_count))
     timeout = (
         cfg.skill_deck_timeout_seconds
         if run.skill_name in IMAGE_METHODS
@@ -137,8 +136,8 @@ def configure(run, project):
     run.input_hash = fingerprint(run.input)
     run.state = {
         **run.state,
-        "limits": root_limits(pages, react=use_react),
-        "budget_policy_version": 3 if use_react else 2,
+        "limits": workflow_limits(run),
+        "budget_policy_version": 4 if use_react else 2,
         "usage": {
             "model_calls": 0,
             "tool_calls": 0,
@@ -480,6 +479,8 @@ async def finish_root(session, project, root, status, error=None):
         **root.state,
         "progress": error or ("协作已完成" if status == "completed" else "协作已停止"),
     }
+    if status == "completed":
+        root.state.pop("failure", None)
     session.add(
         AgentMessage(
             conversation_id=root.conversation_id,

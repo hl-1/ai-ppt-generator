@@ -65,6 +65,17 @@ class RunPublic(BaseModel):
     progress: str = ""
     paused_at: datetime | None = None
     paused_seconds: float = 0
+    failure: dict = Field(default_factory=dict)
+
+
+class RunRecovery(BaseModel):
+    run_id: str
+    eligible: bool
+    code: str
+    action: Literal["resume", "restart", "none"]
+    message: str
+    failure: dict = Field(default_factory=dict)
+    no_images_generated: bool
 
 
 class MessagePublic(BaseModel):

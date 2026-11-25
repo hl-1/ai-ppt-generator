@@ -26,6 +26,7 @@ from app.modules.agents.schemas import (
     ProposalApply,
     RunCreate,
     RunPublic,
+    RunRecovery,
 )
 from app.modules.agents.service import (
     TERMINAL,
@@ -133,6 +134,15 @@ async def cancel_run(run_id: uuid.UUID, project: OwnedProject, session: SessionD
 
 class RetryRequest(BaseModel):
     request_key: str = Field(min_length=1, max_length=100)
+
+
+@router.get("/agent-runs/{run_id}/recovery", response_model=RunRecovery)
+async def get_recovery(run_id: uuid.UUID, project: OwnedProject, session: SessionDep):
+    from app.modules.agents.recovery import recovery_plan
+
+    row = await owned_run(session, project, run_id)
+    assessment, _, _ = await recovery_plan(session, project, row)
+    return assessment
 
 
 @router.post("/agent-runs/{run_id}/retry", response_model=RunPublic, status_code=202)

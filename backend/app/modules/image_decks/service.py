@@ -417,6 +417,11 @@ async def finish_image_run(session, project, run, status, error):
                 page.update(status="awaiting_review", stage="awaiting_review", error=None)
             else:
                 page["status"], page["error"] = "failed", error or "任务已取消，可重试"
+                page["failure_phase"] = (
+                    "preparation"
+                    if (not page.get("url") and page.get("stage") not in {"image", "reviewing"})
+                    else "image"
+                )
                 page["stage"] = "failed"
     ready = all(p["status"] == "ready" for p in state.get("pages", []))
     if run.input.get("image_action") in {"repair", "edit"}:

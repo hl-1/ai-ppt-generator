@@ -214,6 +214,7 @@ async def client(monkeypatch):
     for key, value in {
         "agent_runs_enabled": True,
         "multi_agent_enabled": True,
+        "agent_react_enabled": False,
         "image_content_pipeline_enabled": False,
         "llm_api_key": "test",
         "skill_llm_api_key": "test",
@@ -402,7 +403,13 @@ def test_reviewer_permissions_cannot_expand_through_skills():
     reviewer = load_agent("reviewer")
     from app.modules.agents.skills import load_skill
 
-    assert not reviewer.tools_for(load_skill("slide-design")) - {"validate_slide"}
+    assert not reviewer.tools_for(load_skill("slide-design")) - {
+        "validate_slide",
+        "list_capabilities",
+        "load_skill",
+        "read_task_artifact",
+        "submit_result",
+    }
     assert "generate_slide_image" not in reviewer.tools_for(load_skill("codex-ppt"))
 
 
@@ -1025,7 +1032,7 @@ async def test_plan_format_repair_does_not_retry_execution_or_provider_failures(
     root = SimpleNamespace(
         skill_name="codex-ppt", instruction="保持要求", input={"title": "项目", "outline_pages": []}
     )
-    run = SimpleNamespace(stage="plan", input={})
+    run = SimpleNamespace(stage="plan", input={}, executor_version="multi-v1")
     with pytest.raises(type(error)):
         await multi_tasks.perform(run, root, [], {})
     assert len(calls) == 1

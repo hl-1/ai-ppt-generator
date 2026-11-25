@@ -452,6 +452,8 @@ async def advance_react_graph(session, project, root, state, children, now):
     if root.input.get("image_action") == "review":
         raise ValueError("图片复核应使用兼容执行器")
     by_id = {str(c.id): c for c in children}
+    state["role_progress"] = role_progress(children)
+    root.state = copy.deepcopy(state)
     if root.input.get("preparation_only"):
         from app.modules.agents.orchestrator import cancel_tree
         from app.modules.image_decks.content_center import project_context

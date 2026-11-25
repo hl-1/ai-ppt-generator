@@ -6,8 +6,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.modules.agents.budgets import root_limits
-from app.modules.agents.models import AgentCall, AgentDecision, AgentDependency, AgentRun
+from app.modules.agents.models import AgentCall, AgentDecision, AgentRun
 from app.modules.agents.orchestrator import ACTIVE
 from app.modules.agents.service import add_event
 
@@ -25,77 +24,19 @@ async def retry_workflow(session, project, root, request_key):
             raise HTTPException(409, "请求标识已用于其他决定")
         await session.commit()
         return root
-    if root.status not in {"failed", "budget_exhausted"}:
-        raise HTTPException(409, "任务当前不可重试")
-    if root.deadline <= datetime.now(UTC):
-        raise HTTPException(409, "原任务阶段期限已到，请按当前输入发起新任务；已有候选可在详情查看")
-    active = await session.scalar(
-        select(AgentRun.id).where(
-            AgentRun.project_id == project.id,
-            AgentRun.parent_run_id.is_(None),
-            AgentRun.status.in_(ACTIVE),
-            AgentRun.id != root.id,
-        )
-    )
-    if active:
-        raise HTTPException(409, "项目已有其他活动任务")
-    rows = (
-        await session.scalars(
-            select(AgentRun).where(AgentRun.root_run_id == root.id).with_for_update()
-        )
-    ).all()
-    react = root.executor_version == "multi-react-v1"
-    if react:
-        current = {
-            root.state.get(key)
-            for key in (
-                "coordinator_task",
-                "baseline_task",
-                "plan_review_task",
-                "plan_task",
-                "visual_system_task",
-                "sample_review_task",
-                "review_task",
-            )
-        }
-        for key in (
-            "drafts",
-            "preflight_tasks",
-            "dependency_reviews",
-            "content",
-            "design",
-            "visual_plan",
-            "image",
-            "reviews",
-        ):
-            current.update(root.state.get(key, {}).values())
-        edges = (
-            await session.scalars(
-                select(AgentDependency)
-                .join(AgentRun, AgentRun.id == AgentDependency.downstream_id)
-                .where(AgentRun.root_run_id == root.id)
-            )
-        ).all()
-        while True:
-            parents = {str(d.upstream_id) for d in edges if str(d.downstream_id) in current}
-            if parents <= current:
-                break
-            current |= parents
-        rows = [row for row in rows if str(row.id) in current]
+    from app.modules.agents.recovery import recovery_plan
+
+    assessment, rows, limits = await recovery_plan(session, project, root)
+    if not assessment["eligible"]:
+        raise HTTPException(409, assessment["message"])
     failed = [r for r in rows if r.status in {"failed", "budget_exhausted"}]
-    if not failed:
-        raise HTTPException(409, "没有可补做的失败子任务，请根据输入冲突重新生成")
-    # An explicit retry may adopt a raised policy; usage and the original deadline are retained.
-    limits = root_limits(
-        len(root.state.get("targets", [])) or root.input.get("page_count", 1), react=react
-    )
+    react = root.executor_version == "multi-react-v1"
     root.state = {
         **root.state,
-        "limits": {
-            key: max(value, root.state["limits"].get(key, 0)) for key, value in limits.items()
-        },
-        "budget_policy_version": 3 if react else 2,
+        "limits": limits,
+        "budget_policy_version": 4 if react else 2,
     }
+    root.state.pop("failure", None)
     for row in rows:
         if row not in failed and row.status != "blocked":
             continue
@@ -111,6 +52,8 @@ async def retry_workflow(session, project, root, request_key):
             for checkpoint in row.state.get("loops", {}).values():
                 checkpoint["rounds"] = 0
             row.state.pop("not_before", None)
+            row.state.pop("tool_failures", None)
+            row.state.pop("failure", None)
     root.status, root.error, root.finish_reason = "waiting_dependencies", None, None
     if root.input.get("preparation_only"):
         project.outline.content_preparation = {
@@ -126,6 +69,19 @@ async def retry_workflow(session, project, root, request_key):
         state = copy.deepcopy(project.image_deck)
         state["active_run_id"] = str(root.id)
         state["phase"] = "generating"
+        state["workflow_review"] = {
+            "run_id": str(root.id),
+            "status": "waiting_dependencies",
+            "error": None,
+        }
+        for page in state.get("pages", []):
+            if page["id"] in root.input.get("targets", []) and page.get("status") == "failed":
+                page.update(
+                    status="generating",
+                    stage="reviewing" if page.get("url") else "planning",
+                    error=None,
+                )
+                page.pop("failure_phase", None)
         state["revision"] = state.get("revision", 0) + 1
         project.image_deck = state
     session.add(
