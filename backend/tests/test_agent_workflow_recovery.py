@@ -286,9 +286,43 @@ async def test_expired_retry_reuses_root_artifacts_and_excludes_stopped_time(cli
     assert len([r for r in listed if r["input"].get("image_action") == "sample"]) == 1
 
 
-async def test_recovery_rejects_input_changes_quota_and_uncertain_images(
-    client, monkeypatch
-):
+async def test_repeated_candidates_stop_even_with_new_task_ids(client, monkeypatch):
+    from app.modules.agents.multi_tasks import execute_multi_agent_run
+    from app.modules.agents.orchestrator import advance, node
+
+    _, _, run_id = await start_sample(client, monkeypatch)
+    await execute_multi_agent_run({}, run_id)
+    for cycle in range(3):
+        async with async_session_factory() as session:
+            root = await session.get(AgentRun, uuid.UUID(run_id))
+            coordinator = await session.get(AgentRun, uuid.UUID(root.state["coordinator_task"]))
+            coordinator.status = "completed"
+            coordinator.result = {"action": "wait", "message": "重复改写"}
+            candidate = await node(
+                session,
+                root,
+                f"draft-{cycle}",
+                "content",
+                "content_batch",
+                {"page_ids": root.state["targets"]},
+            )
+            candidate.status = "completed"
+            candidate.result = {
+                "pages": {"p2": {"visible_text": ["同一份内容"]}},
+                "key": uuid.uuid4().hex,
+            }
+            root.state = {**root.state, "drafts": {root.state["targets"][0]: str(candidate.id)}}
+            await session.commit()
+        await advance(uuid.UUID(run_id))
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, uuid.UUID(run_id))
+        assert root.status == "failed"
+        assert "未取得进展" in root.error
+        assert root.state["react_cycle"] == 2
+        assert root.state["usage"]["images"] == 0
+
+
+async def test_recovery_rejects_input_changes_quota_and_uncertain_images(client, monkeypatch):
     headers, base, run_id = await start_sample(client, monkeypatch)
     done = await drain(
         run_id, {"skill_chat_model": ReactModel(interrupt=True), "skill_image_provider": Images()}

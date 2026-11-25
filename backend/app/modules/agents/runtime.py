@@ -460,8 +460,17 @@ async def tool_loop(
                     },
                 )
                 if require_submission and not result.ok:
+                    # Renaming a task or rephrasing its instruction cannot turn the
+                    # same rejected delegation into a new recovery attempt.
+                    failure_args = (
+                        [args.get("stage"), sorted(args.get("page_ids") or []), result.message]
+                        if name in {"delegate_task", "request_review"}
+                        else args
+                    )
                     key = hashlib.sha256(
-                        json.dumps([name, args], sort_keys=True, ensure_ascii=False).encode()
+                        json.dumps(
+                            [name, failure_args], sort_keys=True, ensure_ascii=False
+                        ).encode()
                     ).hexdigest()
                     failures = context.state.setdefault("tool_failures", {})
                     failures[key] = failures.get(key, 0) + 1

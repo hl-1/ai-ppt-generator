@@ -132,6 +132,32 @@ async def test_repeated_invalid_call_is_bounded_and_preserves_observations():
     assert sum(m["type"] == "tool" for m in messages) == 3
 
 
+async def test_rejected_delegations_cannot_evade_limit_by_renaming_tasks():
+    @tool
+    def delegate_task(stage: str, task_key: str, page_ids: list[str], instruction: str):
+        """Reject an exhausted page repair regardless of its task name."""
+        raise ValueError("当前页面已达到该阶段的修复轮次上限")
+
+    context = ExecutionContext(skill=SimpleNamespace(tools=["delegate_task"]))
+    calls = [
+        response(
+            (
+                "delegate_task",
+                {
+                    "stage": "content_batch",
+                    "task_key": f"repair-{i}",
+                    "page_ids": ["p2"],
+                    "instruction": f"rephrased repair {i}",
+                },
+            )
+        )
+        for i in range(6)
+    ]
+    with pytest.raises(ToolRecoveryExhausted, match="修复轮次上限"):
+        await execute(Model(calls), [delegate_task], {}, context=context)
+    assert context.usage["model_calls"] == 3
+
+
 async def test_read_transient_failure_retries_once_and_counts_attempts():
     candidate, calls = {}, []
 

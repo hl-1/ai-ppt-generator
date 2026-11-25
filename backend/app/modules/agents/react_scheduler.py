@@ -445,6 +445,26 @@ async def task_observations(root_id):
     return observations
 
 
+def progress_fingerprint(tasks):
+    """Measure the latest semantic outputs, independent of task IDs and audit hashes."""
+    metadata = {"key", "input_hash", "content_hash", "reviewed_manifest_hash", "run_id"}
+
+    def content(value):
+        if isinstance(value, dict):
+            return {k: content(v) for k, v in value.items() if k not in metadata}
+        if isinstance(value, list):
+            return [content(v) for v in value]
+        return value
+
+    latest = {}
+    for task in sorted(tasks, key=lambda c: (c.created_at, str(c.id))):
+        if task.stage == "react_coordinate" or task.status != "completed":
+            continue
+        for sid in task.input.get("page_ids") or ["global"]:
+            latest[f"{task.stage}:{sid}"] = content(task.result)
+    return fingerprint(latest)
+
+
 async def advance_react_graph(session, project, root, state, children, now):
     from app.modules.agents.orchestrator import commit_results, finish_root, node, role_progress
 
@@ -611,9 +631,7 @@ async def advance_react_graph(session, project, root, state, children, now):
             await commit_results(session, project, root, state, by_id, report)
             return
         cycle = state["react_cycle"] + 1
-        observation_hash = fingerprint(
-            [(str(c.id), c.status, fingerprint(c.result)) for c in tasks]
-        )
+        observation_hash = progress_fingerprint(tasks)
         state["idle_cycles"] = (
             state.get("idle_cycles", 0) + 1
             if state.get("observation_hash") == observation_hash

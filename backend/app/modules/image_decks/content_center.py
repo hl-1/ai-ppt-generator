@@ -43,8 +43,16 @@ class PreparedPage(BaseModel):
     speaker_notes: str = Field(max_length=12000)
     composition: str = Field(min_length=10, max_length=2000)
     evidence: list[EvidenceItem] = Field(default_factory=list, max_length=30)
-    gaps: list[str] = Field(default_factory=list, max_length=20)
-    warnings: list[str] = Field(default_factory=list, max_length=20)
+    gaps: list[str] = Field(
+        default_factory=list,
+        max_length=20,
+        description="当前文案中无依据的事实、来源冲突或明确要求缺失的关键内容；不含已删去的断言",
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        max_length=20,
+        description="不阻止本页成立的资料提示、已省略的无依据内容及其他页面负责的细节",
+    )
 
 
 class PreparedContentBatch(BaseModel):
