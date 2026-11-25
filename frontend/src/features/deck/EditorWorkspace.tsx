@@ -1,4 +1,5 @@
 import { projectTitle } from '@/features/projects/title'
+import { ForceStopButton } from '@/features/agents/ForceStopButton'
 import {
   AlertTriangle,
   Image as ImageIcon,
@@ -214,6 +215,7 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
             onRegenerateAll={() => generate.mutate({ regenerateAll: true })}
           />
         )}
+        {generating && <ForceStopButton projectId={project.id} />}
         <PreviewToggle placement="preview" />
       </header>
       <div className="flex h-11 shrink-0 items-center gap-4 border-b border-line bg-white px-4 text-sm">

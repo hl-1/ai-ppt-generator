@@ -85,6 +85,8 @@ async def recovery_plan(session, project, root):
 
     if root.execution_mode != "multi" or root.parent_run_id:
         return blocked("not_retryable", "请从多智能体根任务继续生成")
+    if root.state.get("force_stopped"):
+        return blocked("force_stopped", "任务已强制终止，请重新发起任务")
     if root.status == "waiting_user":
         return blocked("confirmation_required", "生图请求结果不确定，请在执行记录中确认是否重发")
     if root.status not in {"failed", "budget_exhausted"}:

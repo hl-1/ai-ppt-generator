@@ -21,6 +21,7 @@ from app.modules.agents.models import (
     AgentRun,
 )
 from app.modules.agents.schemas import (
+    ForceStopResult,
     InstructionCreate,
     MessagePublic,
     ProposalApply,
@@ -77,6 +78,12 @@ async def list_runs(project: OwnedProject, session: SessionDep):
 async def get_run(run_id: uuid.UUID, project: OwnedProject, session: SessionDep):
     return (await public_runs(session, [await owned_run(session, project, run_id)]))[0]
 
+
+@router.post("/force-stop", response_model=ForceStopResult)
+async def force_stop(project: OwnedProject, session: SessionDep, queue: QueueDep):
+    from app.modules.agents.termination import force_stop_project
+
+    return await force_stop_project(session, project, queue)
 
 
 @router.post("/agent-runs/{run_id}/cancel", response_model=RunPublic)

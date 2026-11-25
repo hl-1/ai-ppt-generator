@@ -9,7 +9,7 @@ import { ImageDeckNotes } from './ImageDeckNotes'
 import { ImageDeckFilmstrip } from './ImageDeckFilmstrip'
 import { ImageDeckPagePicker } from './ImageDeckPagePicker'
 import { ImageDeckProjectHeader } from './ImageDeckProjectHeader'
-import { cancelAgentRun, useAgentRecovery, useAgentRuns } from '@/features/agents/api'
+import { forceStopProjectTasks, useAgentRecovery, useAgentRuns } from '@/features/agents/api'
 import { useOutline, useUnconfirmOutline } from '@/features/outline/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
@@ -164,7 +164,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     )
   }
   const cancel = useMutation({
-    mutationFn: () => cancelAgentRun(project.id, state!.active_run_id!),
+    mutationFn: () => forceStopProjectTasks(project.id),
     onSuccess: refresh,
   })
   const exporter = useMutation({
@@ -259,7 +259,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       onSelect: () => {},
     }
     secondary = {
-      label: '取消任务',
+      label: cancel.isPending ? '正在强制终止…' : '强制终止',
       kind: 'cancel',
       disabled: cancel.isPending,
       pending: cancel.isPending,

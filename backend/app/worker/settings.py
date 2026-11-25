@@ -19,28 +19,35 @@ from app.modules.outlines.tasks import generate_outline
 from app.modules.projects.naming import generate_project_title
 from app.modules.travel.research import generate_travel_research
 from app.worker.context import shutdown, startup
+from app.worker.isolation import isolated
 from app.worker.retry import MAX_TRIES
 
 
 class WorkerSettings:
     functions = [
-        func(generate_project_title, timeout=60, max_tries=1),
+        func(isolated(generate_project_title), timeout=60, max_tries=1),
         func(
-            execute_multi_agent_run,
+            isolated(execute_multi_agent_run),
             timeout=max(
                 get_settings().agent_timeout_seconds, get_settings().skill_deck_timeout_seconds
             )
             + 30,
         ),
-        func(generate_outline, timeout=max(900, get_settings().skill_deck_timeout_seconds) + 30),
-        func(prepare_outline_content, timeout=get_settings().skill_deck_timeout_seconds + 30),
-        func(generate_outline_proposal, timeout=100, max_tries=1),
-        generate_deck,
-        generate_preview,
-        generate_slide_images,
-        generate_travel_research,
         func(
-            execute_agent_run,
+            isolated(generate_outline),
+            timeout=max(900, get_settings().skill_deck_timeout_seconds) + 30,
+        ),
+        func(
+            isolated(prepare_outline_content),
+            timeout=get_settings().skill_deck_timeout_seconds + 30,
+        ),
+        func(isolated(generate_outline_proposal), timeout=100, max_tries=1),
+        isolated(generate_deck),
+        isolated(generate_preview),
+        isolated(generate_slide_images),
+        isolated(generate_travel_research),
+        func(
+            isolated(execute_agent_run),
             timeout=max(
                 get_settings().agent_timeout_seconds, get_settings().skill_deck_timeout_seconds
             )

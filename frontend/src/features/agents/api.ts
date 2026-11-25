@@ -95,6 +95,9 @@ export function useAgentRuns(projectId: string) {
 export const cancelAgentRun = (projectId: string, runId: string) =>
   request<AgentRun>(`/projects/${projectId}/agent-runs/${runId}/cancel`, { method: 'POST' })
 
+export const forceStopProjectTasks = (projectId: string) =>
+  request<{ status: 'terminated'; runs: number; jobs: number }>(`/projects/${projectId}/force-stop`, { method: 'POST' })
+
 export function createAgentRun(projectId: string, body: Record<string, unknown>) {
   return request<AgentRun>(`/projects/${projectId}/agent-runs`, {
     method: 'POST',

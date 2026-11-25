@@ -79,6 +79,12 @@ class RunRecovery(BaseModel):
     no_images_generated: bool
 
 
+class ForceStopResult(BaseModel):
+    status: Literal["terminated"] = "terminated"
+    runs: int
+    jobs: int
+
+
 class MessagePublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID

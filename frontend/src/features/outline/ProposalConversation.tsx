@@ -19,6 +19,7 @@ import { getTheme } from '@/render/design'
 import { ThemeCover } from '@/render/ThemeCover'
 import { useAgentRuns } from '@/features/agents/api'
 import { AgentActivity } from '@/features/agents/AgentActivity'
+import { ForceStopButton } from '@/features/agents/ForceStopButton'
 
 type Proposal = components['schemas']['ProposalPublic']
 type ProposalRequest = components['schemas']['ProposalRequest']
@@ -145,6 +146,7 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                       取消
                     </Button>
                   )}
+                  {plan?.status === 'generating' && <ForceStopButton projectId={project.id} />}
                 </div>
               ) : plan?.status === 'confirmed' && !plan.stale ? (
                 <>

@@ -1142,6 +1142,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/force-stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Force Stop */
+        post: operations["force_stop_api_v1_projects__project_id__force_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/agent-runs/{run_id}/cancel": {
         parameters: {
             query?: never;
@@ -2816,6 +2833,19 @@ export interface components {
              *     }
              */
             emoji: components["schemas"]["FontFamily"];
+        };
+        /** ForceStopResult */
+        ForceStopResult: {
+            /**
+             * Status
+             * @default terminated
+             * @constant
+             */
+            status: "terminated";
+            /** Runs */
+            runs: number;
+            /** Jobs */
+            jobs: number;
         };
         /** GenerateRequest */
         GenerateRequest: {
@@ -8300,6 +8330,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    force_stop_api_v1_projects__project_id__force_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForceStopResult"];
                 };
             };
             /** @description Validation Error */
