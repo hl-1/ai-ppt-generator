@@ -1313,6 +1313,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/skill-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Skill */
+        post: operations["start_skill_api_v1_skill_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/skill-session/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reply Skill */
+        post: operations["reply_skill_api_v1_projects__project_id__skill_session_reply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/skill-session/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Continue Skill */
+        post: operations["continue_skill_api_v1_projects__project_id__skill_session_continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/design/generation-methods": {
         parameters: {
             query?: never;
@@ -3772,6 +3823,10 @@ export interface components {
             travel_conditions?: components["schemas"]["TravelConditions-Output"] | null;
             /** Sources */
             sources: components["schemas"]["SourcePublic"][];
+            /** Skill Session */
+            skill_session?: {
+                [key: string]: unknown;
+            };
         };
         /** ProjectPublic */
         ProjectPublic: {
@@ -4292,6 +4347,30 @@ export interface components {
             radius_pt?: number | null;
             /** Bullet Marker */
             bullet_marker?: ("rule" | "dot" | "index") | null;
+        };
+        /** SkillReply */
+        SkillReply: {
+            /** Request Key */
+            request_key: string;
+            /** Revision */
+            revision: number;
+            /** Value */
+            value: string;
+        };
+        /** SkillStart */
+        SkillStart: {
+            /**
+             * Skill
+             * @enum {string}
+             */
+            skill: "baoyu-slide-deck" | "codex-ppt";
+            /** Request Key */
+            request_key: string;
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
         };
         /** Slide */
         "Slide-Input": {
@@ -8542,6 +8621,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SlidePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_skill_api_v1_skill_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reply_skill_api_v1_projects__project_id__skill_session_reply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillReply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_skill_api_v1_projects__project_id__skill_session_continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillReply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
                 };
             };
             /** @description Validation Error */

@@ -37,7 +37,7 @@ async def prepare_outline_sources(project: Project) -> None:
 
 
 async def add_text_source(
-    session: AsyncSession, project: Project, payload: TextSourceCreate
+    session: AsyncSession, project: Project, payload: TextSourceCreate, *, commit: bool = True
 ) -> ProjectSource:
     if payload.kind == "topic":
         parsed = build_topic_document(topic=payload.content)
@@ -47,7 +47,10 @@ async def add_text_source(
 
     source = _persist(project, ProjectSource(kind=payload.kind), parsed)
     session.add(source)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     await session.refresh(source)
     return source
 

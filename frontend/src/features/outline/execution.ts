@@ -10,7 +10,7 @@ export function latestOutlineExecution(jobId: string | null | undefined, snapsho
 
 export function outlineAgentRun(jobId: string | null | undefined, runs: AgentRun[]): AgentRun | undefined {
   if (!jobId) return undefined
-  return runs.find((run) => run.skill_name === 'outline-planning' && (
+  return runs.find((run) => (run.skill_name === 'outline-planning' || run.input?.workflow_phase === 'outline_draft') && (
     run.request_key === jobId || `outline-agent-${run.id}` === jobId
   ))
 }

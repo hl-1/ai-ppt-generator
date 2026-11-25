@@ -195,6 +195,10 @@ async def initialize(run):
     """Freeze actual confirmed targets once; retries reuse this manifest."""
     if run.state.get("graph_initialized"):
         return
+    if run.input.get("workflow_phase") in {"outline_proposal", "outline_draft"}:
+        from app.modules.agents.presentation_workflow import initialize_preparation
+
+        return await initialize_preparation(run)
     payloads, revisions = {}, {}
     if run.skill_name == "slide-writing":
         from app.modules.agents.adapters import prepare_domain
@@ -414,7 +418,17 @@ async def initialize(run):
 async def finish_root(session, project, root, status, error=None):
     root.status, root.finish_reason, root.error = status, status, error
     root.lease_owner, root.lease_until = None, None
-    if root.skill_name in IMAGE_METHODS:
+    if root.input.get("workflow_phase"):
+        if status != "completed" and root.input["workflow_phase"] == "outline_proposal":
+            project.outline_proposal = {
+                **project.outline_proposal,
+                "status": "cancelled" if status == "cancelled" else "failed",
+                "error": error,
+            }
+        elif status != "completed" and project.outline and project.outline.status == "generating":
+            project.outline.status = "cancelled" if status == "cancelled" else "failed"
+            project.outline.error = error
+    elif root.skill_name in IMAGE_METHODS:
         from app.modules.image_decks.service import finish_image_run
 
         await finish_image_run(session, project, root, status, error)
@@ -561,6 +575,10 @@ async def advance(root_id):
             )
             await session.commit()
             return
+        if root.input.get("workflow_phase"):
+            from app.modules.agents.presentation_workflow import advance_preparation
+
+            return await advance_preparation(session, project, root)
         failed = [c for c in children if c.status in {"failed", "budget_exhausted", "superseded"}]
         if failed:
             # Continue independent branches, but never publish a partial manifest as complete.

@@ -15,6 +15,7 @@ export const roleLabels: Record<string, string> = {
 }
 
 export const stageLabels: Record<string, string> = {
+  outline_proposal: '建议页数与结构', outline_draft: '生成详细大纲',
   content_research: '补充资料', content_baseline: '整理内容与整稿审核',
   content_batch: '编排文案与构图', content_batch_review: '审核分组内容', approved_content: '读取已审核内容',
   saved_review: '复核已有图片', plan: '确认计划', sample_bundle: '规划代表样张',

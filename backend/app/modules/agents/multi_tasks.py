@@ -97,6 +97,10 @@ async def perform(run, root, refs, worker):
 
 
 async def _perform(run, root, refs, worker):
+    if root.input.get("workflow_phase"):
+        from app.modules.agents.presentation_workflow import perform_preparation
+
+        return await perform_preparation(run, root, worker)
     chat = chat_for(root, worker)
     payloads = {r["kind"]: r["payload"] for r in refs}
     sid = run.input.get("page_id")
@@ -563,7 +567,7 @@ async def _perform(run, root, refs, worker):
 
 async def projection(session, project, root, run, kind, result):
     """One-way compatibility projection, in the fenced artifact transaction."""
-    if root.skill_name not in IMAGE_METHODS:
+    if root.input.get("workflow_phase") or root.skill_name not in IMAGE_METHODS:
         return
     from app.modules.image_decks.service import signature
 
@@ -780,6 +784,7 @@ async def execute_multi_agent_run(worker, run_id):
                 "stage": run.stage,
                 "page_id": run.input.get("page_id"),
             }
+            safe.update({k: data[k] for k in ("tool", "ok", "code", "usage") if k in data})
             if data.get("tool") == "review_saved_slide":
                 safe.update(tool="review_saved_slide", version_id=data.get("version_id"))
                 if kind == "tool_completed":
@@ -806,6 +811,9 @@ async def execute_multi_agent_run(worker, run_id):
     try:
         async with asyncio.timeout(max(1, context.timeout_seconds - context.elapsed)):
             if not run.root_run_id:
+                await context.emit(
+                    "running", {"skill": run.skill_name, "message": "协调 Agent 开始分派任务"}
+                )
                 await initialize(run)
             else:
                 kind, result = await perform(run, root, refs, worker)

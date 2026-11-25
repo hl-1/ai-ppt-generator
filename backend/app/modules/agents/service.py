@@ -45,6 +45,9 @@ def public_run(run: AgentRun) -> RunPublic:
             "page_position",
             "round",
             "local_round",
+            "workflow_phase",
+            "skill_session_id",
+            "job_id",
         }
     }
     result.role_progress = run.state.get("role_progress", {})
@@ -94,6 +97,8 @@ def source_snapshot(project: Project) -> list[dict]:
 
 
 async def create_run(session: AsyncSession, project: Project, body: RunCreate) -> AgentRun:
+    if project.skill_session and body.skill in {"baoyu-slide-deck", "codex-ppt"}:
+        body = body.model_copy(update={"execution_mode": "multi"})
     if not get_settings().agent_runs_enabled:
         raise HTTPException(503, "任务服务尚未启用")
     if body.edit_targets and (
@@ -288,19 +293,27 @@ async def dispatch(run: AgentRun, queue) -> None:
         pass
 
 
-async def request_domain_cancel(session, project_id, skill_name):
+async def request_domain_cancel(session, project_id, skill_name, *, job_id=None):
     rows = (
         await session.scalars(
             select(AgentRun)
             .where(
                 AgentRun.project_id == project_id,
-                AgentRun.skill_name == skill_name,
+                (AgentRun.skill_name == skill_name)
+                | (AgentRun.request_key == job_id if job_id else False),
                 AgentRun.status.in_(["queued", "running", "waiting_dependencies", "waiting_user"]),
             )
             .with_for_update()
         )
     ).all()
     for row in rows:
+        if row.execution_mode == "multi" and not row.parent_run_id:
+            from app.modules.agents.orchestrator import cancel_tree, finish_root
+
+            project = await session.get(Project, project_id)
+            await cancel_tree(session, row)
+            await finish_root(session, project, row, "cancelled")
+            continue
         row.cancel_requested = True
         await add_event(session, row, "cancel_requested", {"message": "已请求取消"})
 

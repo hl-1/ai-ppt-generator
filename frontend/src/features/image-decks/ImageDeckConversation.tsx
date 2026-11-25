@@ -58,7 +58,7 @@ export function ImageDeckConversation({
   const [historyLimit, setHistoryLimit] = useState(6)
   const historyRef = useRef<HTMLDivElement>(null)
   const history = runs
-    .filter((run) => run.skill_name === project.generation_method)
+    .filter((run) => run.skill_name === project.generation_method && !run.input.workflow_phase)
     .slice()
     .reverse()
   const visibleHistory = history.slice(-historyLimit)

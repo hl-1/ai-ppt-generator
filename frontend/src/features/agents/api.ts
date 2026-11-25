@@ -23,6 +23,9 @@ export interface AgentRun {
   status: string
   instruction: string
   input: {
+    workflow_phase?: 'outline_proposal' | 'outline_draft'
+    skill_session_id?: string
+    job_id?: string
     page_id?: string
     page_title?: string
     page_position?: number

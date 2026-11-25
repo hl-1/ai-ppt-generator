@@ -1,8 +1,8 @@
-import { Bot, Layers, Loader2, Workflow, Wrench } from 'lucide-react'
+import { Bot, Loader2, Package, Workflow, Wrench } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 const entityTypes = {
-  skill: { icon: Layers, description: '完成任务所用的能力与规则' },
+  skill: { icon: Package, description: '完成任务所用的能力与规则' },
   agent: { icon: Bot, description: '负责执行任务的角色' },
   tool: { icon: Wrench, description: '执行一次具体操作的工具' },
   stage: { icon: Workflow, description: '任务流程中的一个步骤' },

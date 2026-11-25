@@ -279,12 +279,14 @@ export function ConversationHeader({
   detail,
   busy = false,
   error = false,
+  showStatus = stage !== 0,
 }: {
   title: string
   stage?: 0 | 1 | 2 | 3
   detail?: string
   busy?: boolean
   error?: boolean
+  showStatus?: boolean
 }) {
   const current = STAGES[stage]
   return (
@@ -299,7 +301,7 @@ export function ConversationHeader({
         </span>
         <PreviewToggle />
       </header>
-      <div
+      {showStatus && <div
         role="status"
         aria-label="创作状态"
         aria-live="polite"
@@ -324,7 +326,7 @@ export function ConversationHeader({
             <span className="min-w-0 truncate text-ink-muted" title={detail}>{detail}</span>
           </>
         )}
-      </div>
+      </div>}
     </>
   )
 }

@@ -26,4 +26,6 @@ test('outline activity uses the matching run rather than the newest unrelated ru
   assert.equal(outlineAgentRun('outline-job', [other, tracked]), tracked)
   assert.equal(outlineAgentRun('outline-agent-direct', [other, direct]), direct)
   assert.equal(outlineAgentRun('missing', [other, tracked]), undefined)
+  const unified = { id: 'unified', skill_name: 'codex-ppt', request_key: 'unified-job', input: { workflow_phase: 'outline_draft' } } as AgentRun
+  assert.equal(outlineAgentRun('unified-job', [other, unified]), unified)
 })

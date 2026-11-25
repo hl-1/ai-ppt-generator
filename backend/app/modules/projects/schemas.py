@@ -112,6 +112,7 @@ class ProjectPublic(BaseModel):
 class ProjectDetail(ProjectPublic):
     travel_conditions: TravelConditions | None = None
     sources: list[SourcePublic]
+    skill_session: dict[str, Any] = Field(default_factory=dict)
 
 
 class TextSourceCreate(BaseModel):

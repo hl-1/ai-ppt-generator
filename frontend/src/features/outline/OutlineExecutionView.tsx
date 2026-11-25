@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/Button'
-import { AgentEventRows } from '@/features/agents/AgentActivity'
+import { AgentActivity, AgentEventRows } from '@/features/agents/AgentActivity'
 import { ActivityIdentity } from '@/features/agents/ActivityIdentity'
 import type { AgentRun } from '@/features/agents/api'
 import { outlineErrorMessage, outlineRequestErrorMessage } from '@/features/outline/errors'
@@ -100,7 +100,9 @@ export function OutlineExecutionView({
             <div className={cn('h-full transition-[width] duration-300', failed ? 'bg-negative' : partial ? 'bg-warning' : success ? 'bg-positive' : 'bg-accent')} style={{ width: `${complete / stages.length * 100}%` }} />
           </div>}
         </div>
-        {run && <AgentEventRows key={run.id} projectId={project.id} run={run} enabled={expanded} showSkill showAgent />}
+        {run && (run.execution_mode === 'multi'
+          ? <AgentActivity key={run.id} projectId={project.id} run={run} />
+          : <AgentEventRows key={run.id} projectId={project.id} run={run} enabled={expanded} showSkill showAgent />)}
         {stages.length > 0 ? <ol aria-label="执行阶段">
           {stages.map((step) => <StageRow key={step.stage} step={step} execution={execution!} now={now} />)}
         </ol> : running && <p className="activity-line text-ink-muted">正在获取阶段记录…</p>}

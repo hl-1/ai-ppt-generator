@@ -11,6 +11,8 @@ import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
 import { sourceMessageText } from '@/features/projects/sourceMessages'
 import { OutlineExecutionActivity } from '@/features/outline/OutlineExecutionActivity'
+import { SkillTranscript } from '@/features/agents/SkillSessionConversation'
+import { skillSession } from '@/features/agents/skillCommands'
 
 export function ProjectBrief({
   project,
@@ -57,7 +59,8 @@ export function ProjectBrief({
           minute: '2-digit',
         })}
       </p>
-      {project.sources.map((source) => {
+      {skillSession(project) && <SkillTranscript project={project} />}
+      {project.sources.filter((source) => !skillSession(project) || source.kind === 'document').map((source) => {
         const message = sourceMessageText(source)
         return source.kind !== 'document' && !message ? null : (
         <div key={source.id} className="flex justify-end">

@@ -11,6 +11,8 @@ import { ProposalConversation } from '@/features/outline/ProposalConversation'
 import { INITIAL_REVIEW_STATUS, type OutlineReviewHandle } from '@/features/outline/review'
 import { useProject } from '@/features/projects/api'
 import { ImageDeckWorkspace } from '@/features/image-decks/ImageDeckWorkspace'
+import { SkillSessionConversation } from '@/features/agents/SkillSessionConversation'
+import { skillSession } from '@/features/agents/skillCommands'
 
 /**
  * 先讨论制作方案，再确认详细大纲，最后进入编辑工作台。
@@ -67,6 +69,10 @@ export default function ProjectDetailPage() {
     )
   }
 
+  const session = skillSession(project.data)
+  if (session && session.phase !== 'started') {
+    return <SkillSessionConversation key={projectId} project={project.data} />
+  }
   if (!outline.data && project.data.page_count_mode === 'auto') {
     return <ProposalConversation key={projectId} project={project.data} />
   }

@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.health import router as health_router
 from app.modules.agents.router import router as agents_router
+from app.modules.agents.skill_sessions import router as skill_sessions_router
 from app.modules.auth.router import router as auth_router
 from app.modules.decks.design import router as design_router
 from app.modules.decks.router import router as decks_router
@@ -23,4 +24,5 @@ api_router.include_router(decks_router)
 api_router.include_router(media_router)
 api_router.include_router(travel_router)
 api_router.include_router(agents_router)
+api_router.include_router(skill_sessions_router)
 api_router.include_router(image_decks_router)

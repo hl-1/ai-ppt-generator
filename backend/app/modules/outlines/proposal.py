@@ -146,6 +146,13 @@ async def propose(
         "input_signature": proposal_signature(project),
         "started_at": datetime.now(UTC).isoformat(),
     }
+    if project.skill_session:
+        from app.modules.agents.presentation_workflow import create_preparation_run
+        from app.modules.agents.service import dispatch
+
+        run = await create_preparation_run(session, project, "outline_proposal", job_id)
+        await dispatch(run, queue)
+        return public_proposal(project)
     await session.commit()
     try:
         job = await queue.enqueue_job(
@@ -166,6 +173,9 @@ async def cancel_proposal(project: OwnedProject, session: SessionDep):
     if not state or "status" not in state:
         raise HTTPException(404, "尚未拟定方案")
     if state["status"] == "generating":
+        from app.modules.agents.service import request_domain_cancel
+
+        await request_domain_cancel(session, project.id, "outline-planning", job_id=state["job_id"])
         state.update(status="cancelled", error=None)
         project.outline_proposal = state
         await session.commit()

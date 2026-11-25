@@ -189,12 +189,17 @@ async def generate_outline(
     ).model_dump(mode="json")
     from app.core.config import get_settings
 
-    if get_settings().agent_runs_enabled:
+    if project.skill_session or get_settings().agent_runs_enabled:
         from app.modules.agents.service import dispatch, track_domain_run
 
-        run = await track_domain_run(
-            session, project, "outline-planning", {"kind": "outline", "job_id": job_id}, job_id
-        )
+        if project.skill_session:
+            from app.modules.agents.presentation_workflow import create_preparation_run
+
+            run = await create_preparation_run(session, project, "outline_draft", job_id)
+        else:
+            run = await track_domain_run(
+                session, project, "outline-planning", {"kind": "outline", "job_id": job_id}, job_id
+            )
         await dispatch(run, queue)
         return OutlineGenerateAccepted(job_id=job_id)
     await session.commit()
@@ -288,6 +293,7 @@ async def cancel_outline(
     session: SessionDep,
     queue: QueueDep,
 ) -> ProjectOutline:
+    await session.refresh(project, with_for_update=True)
     outline = await session.scalar(
         select(ProjectOutline)
         .where(
@@ -312,7 +318,7 @@ async def cancel_outline(
     outline.status, outline.error, outline.error_code = "cancelled", None, None
     from app.modules.agents.service import request_domain_cancel
 
-    await request_domain_cancel(session, project.id, "outline-planning")
+    await request_domain_cancel(session, project.id, "outline-planning", job_id=outline.job_id)
     if execution:
         event.execution = apply_event(execution, event)
         event.timestamp = event.execution.updated_at

@@ -17,6 +17,8 @@ import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
 import { getTheme } from '@/render/design'
 import { ThemeCover } from '@/render/ThemeCover'
+import { useAgentRuns } from '@/features/agents/api'
+import { AgentActivity } from '@/features/agents/AgentActivity'
 
 type Proposal = components['schemas']['ProposalPublic']
 type ProposalRequest = components['schemas']['ProposalRequest']
@@ -75,6 +77,8 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
     }
   }, [proposal.isSuccess, proposal.data, initialMutate])
   const plan = proposal.data
+  const runs = useAgentRuns(project.id)
+  const preparation = runs.data?.find((run) => run.input.workflow_phase === 'outline_proposal' && run.request_key === plan?.job_id)
   const busy = proposal.isPending || propose.isPending || plan?.status === 'generating'
   const launching = confirm.isPending
   const ready = plan?.status === 'draft' && !plan.stale
@@ -122,6 +126,7 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
           />
           <div ref={scroll} className="conversation-scroll space-y-5 py-5">
             <ProjectBrief project={project} showAssistant={false} />
+            {preparation && <AgentActivity projectId={project.id} run={preparation} />}
             <AssistantMessage>
               {busy ? (
                 <div role="status">

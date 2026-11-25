@@ -307,6 +307,7 @@ async def create_image_run(session, project, body):
         skill=skill.model_dump(),
         instruction=body.instruction.strip(),
         input={
+            **({"skill_session_id": project.skill_session["id"]} if project.skill_session else {}),
             "title": project.title,
             "sources": source_snapshot(project),
             "pages": [image_outline_page(page) for page in project.outline.pages],
@@ -334,7 +335,7 @@ async def create_image_run(session, project, body):
         state={"prepared": {"kind": "image-deck"}},
         event_seq=0,
     )
-    if enabled(body):
+    if project.skill_session or enabled(body):
         configure(run, project)
         run.input["pages"] = [
             {**page, "position": i} for i, page in enumerate(run.input["pages"], 1)

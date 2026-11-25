@@ -69,7 +69,7 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
     <div className="activity-detail">
       <p className="mb-1">{stageLabels[child.stage ?? ''] ?? child.stage}{child.input.page_title ? ` · ${child.input.page_title}` : ''}</p>
       {child.error && <p className="mb-2 whitespace-pre-wrap break-words text-negative">{child.error}</p>}
-      {open && <AgentEventRows key={child.id} projectId={projectId} run={child} enabled={open} showSkill={!!child.agent_role} />}
+      {open && <AgentEventRows key={child.id} projectId={projectId} run={child} enabled={open} showSkill={!!child.agent_role && !root.input.skill_session_id} />}
     </div>
   </details>
 }
