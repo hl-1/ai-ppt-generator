@@ -169,7 +169,7 @@ export function ImageDeckConversation({
               </MenuPopover>}
               {edit && <RunEditPreviews run={run} busy={busy} onApply={() => onApplyEdit(run)} onSelectPage={onSelectPage} />}
               {run.id === recoveryRunId && recoveryCard}
-              <AgentActivity key={run.id} projectId={project.id} run={run} />
+              <AgentActivity key={run.id} projectId={project.id} run={run} showStop={false} />
             </article>
           )
         })}

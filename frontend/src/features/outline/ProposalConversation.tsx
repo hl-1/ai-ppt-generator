@@ -236,7 +236,7 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                   </Button>
                 )}
             </AssistantMessage>
-            {preparation && <AgentActivity projectId={project.id} run={preparation} />}
+            {preparation && <AgentActivity projectId={project.id} run={preparation} showStop={false} />}
             {error && (
               <p role="alert" className="rounded-lg bg-negative/8 p-3 text-sm text-negative">
                 {errorMessage(error, '暂未完成，请重试；材料已保留')}
