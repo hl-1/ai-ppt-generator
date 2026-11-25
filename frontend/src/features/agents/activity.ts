@@ -55,19 +55,29 @@ export interface ActivityEvent {
   child_run_id?: string
   ok?: boolean
   acceptable?: boolean
+  skill?: string
 }
 
 export interface ActivityEntry {
   id: string
-  kind: 'thought' | 'tool'
+  kind: 'thought' | 'tool' | 'model'
   label: string
   name?: string
   message?: string
-  status: 'running' | 'completed' | 'failed' | 'interrupted'
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+}
+
+/** A queued or cancelled-before-start run must not imply that its Skill executed. */
+export function skillExecutionStatus(events: ActivityEvent[], runStatus: string): string {
+  const started = events.some((event) => ['running', 'model_started', 'tool_started'].includes(event.type) && !event.child_run_id)
+  const terminal = [...events].reverse().find((event) => ['completed', 'cancelled', 'failed', 'budget_exhausted', 'superseded'].includes(event.type) && !event.child_run_id)
+  if (!started) return terminal?.type === 'cancelled' ? '未执行' : ['queued', 'pending', 'waiting_dependencies'].includes(runStatus) ? '等待执行' : '状态未确认'
+  if (!terminal && ['queued', 'pending'].includes(runStatus)) return '执行中'
+  return statusLabels[terminal?.type ?? runStatus] ?? '执行中'
 }
 
 /** Pair call completions without displaying duplicate started/completed rows. */
-export function activityEntries(events: ActivityEvent[], active: boolean): ActivityEntry[] {
+export function activityEntries(events: ActivityEvent[], active: boolean, runStatus?: string): ActivityEntry[] {
   const entries: ActivityEntry[] = []
   for (const event of events) {
     if (event.child_run_id && event.type.startsWith('child_')) continue
@@ -85,14 +95,21 @@ export function activityEntries(events: ActivityEvent[], active: boolean): Activ
           status: event.type === 'tool_started' ? 'running' : event.ok === false || event.acceptable === false ? 'failed' : 'completed',
           message: event.message })
       }
-    } else if (event.type === 'model_started' || event.type === 'decision') {
-      const label = event.message || (event.type === 'decision' ? '检查下一步操作' : '整理任务内容')
+    } else if (event.type === 'model_started') {
+      entries.push({ id: event.call_id ?? `model-${event.seq}`, kind: 'model', label: event.message || '正在请求模型', status: 'running' })
+    } else if (event.type === 'model_completed') {
+      const pending = entries.filter((entry) => entry.kind === 'model' && entry.status === 'running' && (!event.call_id || entry.id === event.call_id))
+      // Without call ids, associate only an unambiguous request.
+      if (pending.length === 1) pending[0].status = 'completed'
+    } else if (event.type === 'decision') {
+      const label = event.message || '检查下一步操作'
       // Repeated progress messages do not add another indistinguishable line.
       if (entries.at(-1)?.kind === 'thought' && entries.at(-1)?.label === label) continue
       entries.push({ id: `event-${event.seq}`, kind: 'thought', label, status: 'completed' })
     }
   }
-  return entries.map((entry) => entry.status === 'running' && !active ? { ...entry, status: 'interrupted' } : entry)
+  const cancelled = runStatus === 'cancelled' || events.some((event) => event.type === 'cancelled' && !event.child_run_id)
+  return entries.map((entry) => entry.status === 'running' && (!active || cancelled) ? { ...entry, status: cancelled ? 'cancelled' : 'interrupted' } : entry)
 }
 
 /** Leave an incomplete SSE frame buffered, including CRLF split across network chunks. */

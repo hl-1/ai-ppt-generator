@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activityEntries, parseActivityFrames } from '../src/features/agents/activity.ts'
+import { activityEntries, parseActivityFrames, skillExecutionStatus } from '../src/features/agents/activity.ts'
 
 test('interleaved tool calls are paired by call id and retain their actual outcome', () => {
   const rows = activityEntries([
@@ -12,7 +12,7 @@ test('interleaved tool calls are paired by call id and retain their actual outco
   ], false)
   assert.equal(rows.length, 3)
   assert.equal(rows[0].status, 'completed')
-  assert.equal(rows[1].kind, 'thought')
+  assert.equal(rows[1].kind, 'model')
   assert.equal(rows[2].status, 'failed')
 })
 
@@ -34,12 +34,49 @@ test('repeated tools without call ids still pair independently', () => {
 
 test('nested agent progress and repeated status summaries do not flood the parent record', () => {
   const rows = activityEntries([
-    { seq: 1, type: 'model_started', message: '正在整理内容' },
-    { seq: 2, type: 'model_started', message: '正在整理内容' },
+    { seq: 1, type: 'decision', message: '正在整理内容' },
+    { seq: 2, type: 'decision', message: '正在整理内容' },
     { seq: 3, type: 'child_progress', child_run_id: 'child', message: '正在整理内容' },
     { seq: 4, type: 'artifact_ready' },
   ], false)
   assert.equal(rows.length, 1)
+})
+
+test('cancelled executions retain the actual started tool and model, without implying completion', () => {
+  const rows = activityEntries([
+    { seq: 1, type: 'running', skill: 'outline-planning' },
+    { seq: 2, type: 'tool_started', tool: 'generate_outline' },
+    { seq: 3, type: 'model_started', message: '正在生成 Skill 内容大纲' },
+    { seq: 4, type: 'cancelled' },
+  ], false, 'cancelled')
+  assert.deepEqual(rows.map((row) => [row.kind, row.status]), [['tool', 'cancelled'], ['model', 'cancelled']])
+  assert.equal(rows[0].name, 'generate_outline')
+})
+
+test('model responses close only a matching request and preserve separate attempts', () => {
+  const rows = activityEntries([
+    { seq: 1, type: 'model_started', call_id: 'first' },
+    { seq: 2, type: 'model_started', call_id: 'second' },
+    { seq: 3, type: 'model_completed', call_id: 'second' },
+  ], false)
+  assert.deepEqual(rows.map((row) => row.status), ['interrupted', 'completed'])
+  assert.deepEqual(activityEntries([
+    { seq: 1, type: 'model_started' }, { seq: 2, type: 'model_completed' },
+  ], false).map((row) => row.status), ['completed'])
+  assert.deepEqual(activityEntries([
+    { seq: 1, type: 'model_started' }, { seq: 2, type: 'model_started' }, { seq: 3, type: 'model_completed' },
+  ], false).map((row) => row.status), ['interrupted', 'interrupted'])
+})
+
+test('Skill state follows execution evidence, including cancellation before and after starting', () => {
+  assert.equal(skillExecutionStatus([{ seq: 1, type: 'queued' }], 'queued'), '等待执行')
+  assert.equal(skillExecutionStatus([{ seq: 1, type: 'queued' }, { seq: 2, type: 'cancelled' }], 'cancelled'), '未执行')
+  const started = [{ seq: 1, type: 'running', skill: 'outline-planning' }]
+  assert.equal(skillExecutionStatus(started, 'queued'), '执行中')
+  assert.equal(skillExecutionStatus(started, 'running'), '执行中')
+  assert.equal(skillExecutionStatus(started, 'cancelled'), '已取消')
+  assert.equal(skillExecutionStatus([...started, { seq: 2, type: 'completed' }], 'running'), '已完成')
+  assert.equal(skillExecutionStatus([], 'failed'), '状态未确认')
 })
 
 test('SSE parsing retains split messages and ignores heartbeat frames', () => {

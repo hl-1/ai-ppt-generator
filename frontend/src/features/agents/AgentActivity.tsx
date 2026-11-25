@@ -6,24 +6,37 @@ import { errorMessage } from '@/lib/errors'
 import { AgentRunDetails } from './AgentRunDetails'
 import { ActivityIdentity } from './ActivityIdentity'
 import { agentRunsKey, runIsActive, type AgentRun } from './api'
-import { activityEntries, roleLabels, runDuration, skillLabels, stageLabels, statusLabels, type ActivityEntry } from './activity'
+import { activityEntries, roleLabels, runDuration, skillExecutionStatus, skillLabels, stageLabels, statusLabels, type ActivityEntry } from './activity'
 import { useAgentEvents } from './useAgentEvents'
 
-export function AgentEventRows({ projectId, run, enabled }: { projectId: string; run: AgentRun; enabled: boolean }) {
-  const { events, error } = useAgentEvents(projectId, run, enabled)
-  const entries = activityEntries(events, runIsActive(run))
+export function AgentEventRows({ projectId, run, enabled, showSkill = false, showAgent = false }: { projectId: string; run: AgentRun; enabled: boolean; showSkill?: boolean; showAgent?: boolean }) {
+  const { events, error, loading } = useAgentEvents(projectId, run, enabled)
+  const entries = activityEntries(events, runIsActive(run), run.status)
+  const skillStatus = error ? '状态未确认' : loading ? '正在读取记录' : skillExecutionStatus(events, run.status)
   return <>
+    {showAgent && run.agent_role && <div className="activity-entity-row"><ActivityIdentity kind="agent" name={roleLabels[run.agent_role] ?? run.agent_role}
+      identifier={run.agent_role} status={statusLabels[run.status] ?? run.status} /></div>}
+    {showSkill && <div className="activity-entity-row"><ActivityIdentity kind="skill" name={skillLabels[run.skill_name] ?? run.skill_name}
+      identifier={run.skill_name} status={skillStatus} working={skillStatus === '执行中'} failed={skillStatus === '执行失败'} /></div>}
     {entries.map((entry, index) => <EventRow key={`${entry.id}-${index}`} entry={entry} />)}
+    {loading && !showSkill && <p className="activity-line text-ink-muted">正在读取执行记录…</p>}
     {error && <p className="px-1 py-1 text-xs text-negative" role="alert">执行记录加载失败：{error}</p>}
   </>
 }
 
 function EventRow({ entry }: { entry: ActivityEntry }) {
+  if (entry.kind === 'model') {
+    const status = { running: '正在请求模型', completed: '模型已返回', failed: '模型请求失败', cancelled: '取消时模型未返回', interrupted: '模型结果未确认' }[entry.status]
+    return <div className="activity-line text-ink-muted">
+      {entry.status === 'running' ? <Loader2 aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 animate-spin" /> : <Sparkles aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
+      <span className="min-w-0 break-words">{status} · {entry.label.replace(/^正在/, '')}</span>
+    </div>
+  }
   if (entry.kind === 'thought') return <div className="activity-line text-ink-muted">
     <Sparkles aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
     <span className="min-w-0 break-words">{entry.label}</span>
   </div>
-  const status = entry.status === 'running' ? '执行中' : entry.status === 'failed' ? '未通过' : entry.status === 'interrupted' ? '已中断' : '已完成'
+  const status = entry.status === 'running' ? '执行中' : entry.status === 'failed' ? '未通过' : entry.status === 'cancelled' ? '已取消' : entry.status === 'interrupted' ? '结果未确认' : '已完成'
   return <details className="activity-tool group/tool">
     <summary className="activity-entity-row cursor-pointer list-none">
       <ActivityIdentity kind="tool" name={entry.label} identifier={entry.name} status={status}
@@ -32,8 +45,9 @@ function EventRow({ entry }: { entry: ActivityEntry }) {
     </summary>
     <div className="activity-detail">
       <code className="break-all text-[11px]">{entry.name}</code>
-      {entry.message && <p className="mt-1 whitespace-pre-wrap break-words">{entry.message}</p>}
+      {entry.message && <p className="mt-1 whitespace-pre-wrap break-words">{['cancelled', 'interrupted'].includes(entry.status) && '开始时记录：'}{entry.message}</p>}
       {entry.status === 'interrupted' && <p className="mt-1">未收到本次调用的完成记录。</p>}
+      {entry.status === 'cancelled' && <p className="mt-1">任务取消前已开始调用，未收到完成结果。</p>}
     </div>
   </details>
 }
@@ -53,10 +67,9 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
       <ChevronDown aria-hidden="true" className="activity-row-chevron activity-entity-chevron transition-transform group-open/agent:rotate-180" />
     </summary>
     <div className="activity-detail">
-      {child.agent_role && <div className="activity-entity-row"><ActivityIdentity kind="skill" name={skillLabels[child.skill_name] ?? child.skill_name} identifier={child.skill_name} /></div>}
       <p className="mb-1">{stageLabels[child.stage ?? ''] ?? child.stage}{child.input.page_title ? ` · ${child.input.page_title}` : ''}</p>
       {child.error && <p className="mb-2 whitespace-pre-wrap break-words text-negative">{child.error}</p>}
-      {open && <AgentEventRows key={child.id} projectId={projectId} run={child} enabled={open} />}
+      {open && <AgentEventRows key={child.id} projectId={projectId} run={child} enabled={open} showSkill={!!child.agent_role} />}
     </div>
   </details>
 }
@@ -93,12 +106,7 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
       <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
     </summary>
     {open && <div className="activity-body">
-      {run.agent_role && <div className="activity-entity-row"><ActivityIdentity kind="agent" name={roleLabels[run.agent_role] ?? run.agent_role} identifier={run.agent_role} /></div>}
-      <div className="activity-entity-row">
-        <ActivityIdentity kind="skill" name={skillLabels[run.skill_name] ?? run.skill_name} identifier={run.skill_name}
-          status={run.status === 'queued' ? '等待调用' : '已调用'} />
-      </div>
-      <AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open} />
+      <AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open} showSkill showAgent />
       {children.isPending && run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">正在读取协作记录…</p>}
       {children.error && <p role="alert" className="activity-line text-negative">{errorMessage(children.error)}</p>}
       {children.data?.map((child) => <AgentRow key={child.id} child={child} root={run} projectId={projectId} />)}

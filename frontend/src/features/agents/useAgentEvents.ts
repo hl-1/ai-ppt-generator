@@ -8,8 +8,11 @@ import { parseActivityFrames, type ActivityEvent } from './activity'
 export function useAgentEvents(projectId: string, run: AgentRun, enabled: boolean) {
   const [events, setEvents] = useState<ActivityEvent[]>([])
   const [error, setError] = useState<string>()
+  const [loading, setLoading] = useState(true)
   const cursor = useRef(0)
+  const expectedSeq = useRef(run.event_seq)
   const active = runIsActive(run)
+  useEffect(() => { expectedSeq.current = run.event_seq }, [run.event_seq])
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
@@ -36,19 +39,20 @@ export function useAgentEvents(projectId: string, run: AgentRun, enabled: boolea
             if (received.length && !controller.signal.aborted) {
               attempts = 0
               setEvents((previous) => [...previous, ...received])
+              if (cursor.current >= expectedSeq.current) setLoading(false)
             }
-            if (done) break
+            if (done) { if (!controller.signal.aborted) setLoading(false); break }
           }
         } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
         if (active && !controller.signal.aborted) timer = setTimeout(() => void connect(), 2000)
       } catch (cause) {
         if (controller.signal.aborted) return
         if (++attempts <= 3) timer = setTimeout(() => void connect(), 1000 * attempts)
-        else setError(errorMessage(cause))
+        else { setError(errorMessage(cause)); setLoading(false) }
       }
     }
     void connect()
     return () => { controller.abort(); clearTimeout(timer) }
   }, [projectId, run.id, active, enabled])
-  return { events, error }
+  return { events, error, loading }
 }

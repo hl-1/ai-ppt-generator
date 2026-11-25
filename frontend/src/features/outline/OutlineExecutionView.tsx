@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { AgentEventRows } from '@/features/agents/AgentActivity'
 import { ActivityIdentity } from '@/features/agents/ActivityIdentity'
-import { roleLabels, skillLabels } from '@/features/agents/activity'
 import type { AgentRun } from '@/features/agents/api'
 import { outlineErrorMessage, outlineRequestErrorMessage } from '@/features/outline/errors'
 import type { Outline, OutlineExecution, OutlineStage, OutlineStageExecution } from '@/features/outline/types'
@@ -91,10 +90,6 @@ export function OutlineExecutionView({
         <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
       </summary>
       {expanded && <div className="activity-body">
-        {run && <div className="activity-entity-row">
-          <ActivityIdentity kind="skill" name={skillLabels[run.skill_name] ?? run.skill_name} identifier={run.skill_name}
-            status={run.status === 'queued' ? '等待调用' : '已调用'} />
-        </div>}
         <div className="outline-execution-summary">
           <p role="status" aria-live="polite" className={cn('text-[13px] font-medium', failed ? 'text-negative' : 'text-ink-soft')}>{title}</p>
           <p className="mt-1 text-xs text-ink-muted">
@@ -105,8 +100,9 @@ export function OutlineExecutionView({
             <div className={cn('h-full transition-[width] duration-300', failed ? 'bg-negative' : partial ? 'bg-warning' : success ? 'bg-positive' : 'bg-accent')} style={{ width: `${complete / stages.length * 100}%` }} />
           </div>}
         </div>
+        {run && <AgentEventRows key={run.id} projectId={project.id} run={run} enabled={expanded} showSkill showAgent />}
         {stages.length > 0 ? <ol aria-label="执行阶段">
-          {stages.map((step) => <StageRow key={step.stage} step={step} execution={execution!} now={now} projectId={project.id} run={run} />)}
+          {stages.map((step) => <StageRow key={step.stage} step={step} execution={execution!} now={now} />)}
         </ol> : running && <p className="activity-line text-ink-muted">正在获取阶段记录…</p>}
         <details className="group/materials mt-2">
           <summary className="activity-line cursor-pointer list-none text-ink-muted hover:text-ink">
@@ -129,7 +125,10 @@ export function OutlineExecutionView({
             <Info aria-hidden="true" className="size-3.5 shrink-0" /><span>执行信息</span>
             <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/execution-info:rotate-180" />
           </summary>
-          <div className="activity-detail text-[11px] leading-5"><p>最后进展 {time(execution.updated_at)}</p><p className="break-all">任务编号：{execution.job_id}</p></div>
+          <div className="activity-detail text-[11px] leading-5"><p>最后进展 {time(execution.updated_at)}</p>
+            {run && <><p>{run.agent_role ? `执行角色：${run.agent_role} agent` : run.execution_mode === 'single' ? '执行方式：独立 Skill，未分配角色 Agent' : '执行方式：多智能体协作'}</p>
+              <p>模型请求 {run.usage.model_calls ?? 0} 次 · 工具调用 {run.usage.tool_calls ?? 0} 次</p></>}
+            <p className="break-all">任务编号：{execution.job_id}</p></div>
         </details>}
       </div>}
     </details>
@@ -171,12 +170,11 @@ export function OutlineExecutionView({
   </section>
 }
 
-function StageRow({ step, execution, now, projectId, run }: { step: OutlineStageExecution; execution: OutlineExecution; now: number; projectId: string; run?: AgentRun }) {
+function StageRow({ step, execution, now }: { step: OutlineStageExecution; execution: OutlineExecution; now: number }) {
   const running = execution.status === 'generating'
   const failed = step.status === 'failed' || (!running && execution.status === 'failed' && step.stage === execution.stage)
   const working = step.status === 'started' && running
   const warning = step.status === 'partial' || (step.status === 'retrying' && running)
-  const planningRun = step.stage === 'plan_structure' ? run : undefined
   const [open, setOpen] = useState(working || failed || warning)
   useEffect(() => {
     if (working || failed || warning) setOpen(true)
@@ -198,11 +196,6 @@ function StageRow({ step, execution, now, projectId, run }: { step: OutlineStage
         </div>) : <p>{step.message}</p>}
         <p className="mt-1 text-[11px] text-ink-muted">阶段标识：<code>{step.stage}</code>{step.started_at && (step.finished_at ? ` · 耗时 ${duration(seconds(step.started_at, Date.parse(step.finished_at)))}` : working ? ` · 已执行 ${duration(seconds(step.started_at, now))}` : '')}</p>
         {!!step.issues?.length && <ul className="mt-2 space-y-2">{step.issues.map((issue, index) => <li key={`${issue.code}-${index}`}><p className="text-warning">{issue.message}</p><p className="text-ink-muted">{issue.action}</p></li>)}</ul>}
-        {planningRun && <div className="mt-3">
-          {planningRun.agent_role && <div className="activity-entity-row"><ActivityIdentity kind="agent"
-            name={roleLabels[planningRun.agent_role] ?? planningRun.agent_role} identifier={planningRun.agent_role} status={label} /></div>}
-          <AgentEventRows key={planningRun.id} projectId={projectId} run={planningRun} enabled={open} />
-        </div>}
       </div>}
     </details>
   </li>
