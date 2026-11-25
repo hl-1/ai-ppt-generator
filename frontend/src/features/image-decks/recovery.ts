@@ -11,7 +11,7 @@ export function recoveryTitle(run: AgentRun, recovery?: AgentRecovery) {
 
 export function recoveryActionLabel(run: AgentRun, recovery: AgentRecovery) {
   const sample = run.input.image_action === 'sample'
-  if (recovery.action === 'resume') return sample ? '继续生成样张' : '继续生成'
+  if (recovery.action === 'resume' && recovery.eligible) return sample ? '继续生成样张' : '继续生成'
   if (recovery.action === 'restart') return sample ? '重新发起样张任务' : '重新发起生成任务'
-  return '暂时无法继续'
+  return recovery.code === 'needs_changes' ? '查看原因并调整' : '查看中断原因'
 }

@@ -19,6 +19,7 @@ import { ImageDeckCanvas } from './ImageDeckCanvas'
 import { imageRunProgress, useImageRunClock } from './runProgress'
 import { reviewReasons } from './reviewReasons'
 import { ImageRunRecovery } from './ImageRunRecovery'
+import { ImageRunRecoveryDialog } from './ImageRunRecoveryDialog'
 import { recoveryActionLabel, recoveryTitle } from './recovery'
 import {
   refreshImageDeck,
@@ -44,6 +45,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const [showNotes, setShowNotes] = useState(false)
   const [showVersions, setShowVersions] = useState(false)
   const [showPageInfo, setShowPageInfo] = useState(false)
+  const [showRecoveryDetails, setShowRecoveryDetails] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [notesDrafts, setNotesDrafts] = useState<Record<string, string>>({})
@@ -212,16 +214,25 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const continuationLabel = resumeSaved ? '沿用已有结果继续' : '生成剩余页面'
   const runError =
     failedRun?.error ?? null
+  const recoveryDetailsOnly = recovery.data?.action === 'none' ||
+    (recovery.data?.action === 'resume' && !recovery.data.eligible)
   const continueFailed = () => {
-    if (!failedRun || !recovery.data || busy) return
+    if (!failedRun || !recovery.data) return
+    if (recoveryDetailsOnly) { void showDialog(setShowRecoveryDetails); return }
+    if (busy) return
     if (recovery.data.action === 'resume' && recovery.data.eligible) resume.mutate()
     else if (recovery.data.action === 'restart') {
       const mode = failedRun.input.image_action
       launch(mode === 'sample' || mode === 'slide' || mode === 'review' ? mode : 'all', false, 'standard', false, failedRun.input.slide_id)
     }
   }
+  const editOutline = () => {
+    if (!outline.data || busy) return
+    unconfirm.mutate(outline.data.revision, { onSuccess: () => setShowRecoveryDetails(false) })
+  }
   const recoveryCard = failedRun ? <ImageRunRecovery run={failedRun} recovery={recovery.data}
-    error={resume.error || recovery.error ? errorMessage(resume.error ?? recovery.error) : undefined} /> : undefined
+    error={resume.error || recovery.error ? errorMessage(resume.error ?? recovery.error) : undefined}
+    onShowDetails={() => void showDialog(setShowRecoveryDetails)} /> : undefined
   const activeProgress = run ? imageRunProgress(run, now) : '任务已排队，正在生成…'
   const statusText = starting
     ? '正在启动图片生成…'
@@ -270,8 +281,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   } else if (failedRun) {
     primary = {
       label: recovery.data ? recoveryActionLabel(failedRun, recovery.data) : '正在检查恢复条件',
-      disabled: busy || !state?.configured || !recovery.data || recovery.data.action === 'none' ||
-        (recovery.data.action === 'resume' && !recovery.data.eligible),
+      disabled: !recovery.data || (!recoveryDetailsOnly && (busy || !state?.configured)),
       pending: resume.isPending || recovery.isLoading,
       onSelect: continueFailed,
     }
@@ -313,7 +323,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       label: '修改大纲',
       disabled: busy || !outline.data,
       hint: '返回大纲，调整页面内容与结构',
-      onSelect: () => unconfirm.mutate(outline.data!.revision),
+      onSelect: editOutline,
     },
   ]
   if ((state?.review_all_page_count ?? 0) > 0) {
@@ -561,6 +571,10 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           </button>
         </footer>
       </WorkspaceLayout>
+      {showRecoveryDetails && failedRun && <ImageRunRecoveryDialog run={failedRun} recovery={recovery.data}
+        onClose={() => setShowRecoveryDetails(false)} onEditOutline={editOutline}
+        editing={unconfirm.isPending} editDisabled={busy || !outline.data}
+        error={unconfirm.error || recovery.error ? errorMessage(unconfirm.error ?? recovery.error) : undefined} />}
       {showVersions && page && <Dialog title="历史版本" description={`第 ${page.position} 页 · ${page.title}`} onClose={() => setShowVersions(false)}>
         {action.error && <p role="alert" className="mb-3 text-sm text-negative">{errorMessage(action.error)}</p>}
         <div className="space-y-3">
