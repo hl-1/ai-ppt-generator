@@ -8,6 +8,21 @@ from app.modules.agents.budgets import workflow_limits
 from app.modules.agents.models import AgentCall, AgentDependency, AgentRun
 
 
+def retryable_child(root, row):
+    return row.status in {"failed", "budget_exhausted"} or (
+        row.status == "cancelled"
+        and (
+            row.finish_reason in {"root_stopped", "root_timeout"}
+            # Compatibility with roots stopped by the old deadline handler.
+            or (
+                row.finish_reason == "cancelled"
+                and root.status == "budget_exhausted"
+                and root.error == "整稿达到阶段耗时上限，已保存候选结果"
+            )
+        )
+    )
+
+
 async def recovery_plan(session, project, root):
     from app.modules.agents.orchestrator import ACTIVE
 
@@ -51,7 +66,7 @@ async def recovery_plan(session, project, root):
                 break
             current |= parents
         rows = [row for row in rows if str(row.id) in current]
-    failed = [r for r in rows if r.status in {"failed", "budget_exhausted"}]
+    failed = [r for r in rows if retryable_child(root, r)]
     policy = workflow_limits(root)
     limits = {k: max(v, root.state.get("limits", {}).get(k, 0)) for k, v in policy.items()}
     result = {
@@ -74,8 +89,6 @@ async def recovery_plan(session, project, root):
         return blocked("confirmation_required", "生图请求结果不确定，请在执行记录中确认是否重发")
     if root.status not in {"failed", "budget_exhausted"}:
         return result, rows, limits
-    if root.deadline <= datetime.now(UTC):
-        return blocked("expired", "原任务期限已到，请重新发起；已有成果仍会按版本复用", "restart")
     if not inputs_current(project, root):
         return blocked("inputs_changed", "大纲、资料或风格已更新，请按当前输入重新发起", "restart")
     if not root.input.get("preparation_only") and not root.input.get("workflow_phase"):
@@ -137,7 +150,11 @@ async def recovery_plan(session, project, root):
         eligible=True,
         code="resumable",
         action="resume",
-        message="接续原任务，只补做失败阶段，保留已完成成果和累计用量",
+        message=(
+            "接续原任务并开启新的执行时段，只补做中断阶段，保留已完成成果和累计用量"
+            if root.deadline and root.deadline <= datetime.now(UTC)
+            else "接续原任务，只补做失败阶段，保留已完成成果和累计用量"
+        ),
     )
     return result, rows, limits
 

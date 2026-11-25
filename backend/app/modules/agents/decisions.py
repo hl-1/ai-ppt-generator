@@ -1,7 +1,7 @@
 """Explicit recovery decisions and selective retry share the frozen root budget."""
 
 import copy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -24,15 +24,34 @@ async def retry_workflow(session, project, root, request_key):
             raise HTTPException(409, "请求标识已用于其他决定")
         await session.commit()
         return root
-    from app.modules.agents.recovery import recovery_plan
+    from app.modules.agents.recovery import recovery_plan, retryable_child
 
     assessment, rows, limits = await recovery_plan(session, project, root)
     if not assessment["eligible"]:
         raise HTTPException(409, assessment["message"])
-    failed = [r for r in rows if r.status in {"failed", "budget_exhausted"}]
+    failed = [r for r in rows if retryable_child(root, r)]
     react = root.executor_version == "multi-react-v1"
+    now = datetime.now(UTC)
+    state = copy.deepcopy(root.state)
+    stopped_at = state.pop("finished_at", None)
+    stopped = datetime.fromisoformat(stopped_at) if stopped_at else root.updated_at
+    state["paused_seconds"] = state.get("paused_seconds", 0) + max(
+        0, (now - stopped).total_seconds()
+    )
+    if root.deadline and root.deadline <= now:
+        from app.core.config import get_settings
+
+        cfg = get_settings()
+        timeout = (
+            cfg.skill_deck_timeout_seconds
+            if root.skill_name in {"baoyu-slide-deck", "codex-ppt"}
+            else cfg.agent_timeout_seconds
+        )
+        root.deadline = now + timedelta(seconds=timeout)
+    root.attempt += 1
+    root.cancel_requested = False
     root.state = {
-        **root.state,
+        **state,
         "limits": limits,
         "budget_policy_version": 4 if react else 2,
     }
@@ -41,19 +60,23 @@ async def retry_workflow(session, project, root, request_key):
         if row not in failed and row.status != "blocked":
             continue
         row.status = "pending"
+        row.cancel_requested = False
         row.error = None
         row.finish_reason = None
         row.attempt += 1
-        row.state = {**row.state, "elapsed_seconds": row.state.get("elapsed_seconds", 0)}
+        row.state = {k: v for k, v in row.state.items() if k != "finished_at"}
         if root.executor_version == "multi-react-v1":
             # User-requested retries grant another bounded decision window while keeping
-            # observations, artifacts, the original deadline and cumulative root usage.
+            # observations, artifacts and cumulative root usage.
             row.state = copy.deepcopy(row.state)
             for checkpoint in row.state.get("loops", {}).values():
                 checkpoint["rounds"] = 0
             row.state.pop("not_before", None)
             row.state.pop("tool_failures", None)
             row.state.pop("failure", None)
+    for row in rows:
+        if row.status in ACTIVE:
+            row.deadline = root.deadline
     root.status, root.error, root.finish_reason = "waiting_dependencies", None, None
     if root.input.get("preparation_only"):
         project.outline.content_preparation = {

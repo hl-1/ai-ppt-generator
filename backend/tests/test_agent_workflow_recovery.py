@@ -248,7 +248,45 @@ async def test_retry_resumes_same_root_keeps_artifacts_usage_and_pending_child(c
         assert (await session.get(AgentRun, batch_id)).status == "completed"
 
 
-async def test_recovery_rejects_expiry_input_changes_quota_and_uncertain_images(
+async def test_expired_retry_reuses_root_artifacts_and_excludes_stopped_time(client, monkeypatch):
+    headers, base, run_id = await start_sample(client, monkeypatch)
+    model, images = ReactModel(interrupt=True), Images()
+    done = await drain(run_id, {"skill_chat_model": model, "skill_image_provider": images})
+    assert done.status == "budget_exhausted"
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, done.id)
+        root.deadline = datetime.now(UTC) - timedelta(minutes=1)
+        root.state = {
+            **root.state,
+            "finished_at": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
+        }
+        failed = await session.scalar(
+            select(AgentRun).where(
+                AgentRun.root_run_id == root.id, AgentRun.status == "budget_exhausted"
+            )
+        )
+        failed.status, failed.finish_reason = "cancelled", "root_timeout"
+        failed.cancel_requested = True
+        await session.commit()
+    path = base + f"/agent-runs/{run_id}"
+    assessment = (await client.get(path + "/recovery", headers=headers)).json()
+    assert assessment["eligible"] and assessment["action"] == "resume"
+    retry = await client.post(path + "/retry", headers=headers, json={"request_key": "expired"})
+    assert retry.status_code == 202, retry.text
+    assert retry.json()["id"] == run_id
+    assert retry.json()["attempt"] == 2
+    assert retry.json()["finished_at"] is None
+    assert retry.json()["paused_seconds"] >= 3600
+    recovered = await drain(run_id, {"skill_chat_model": model, "skill_image_provider": images})
+    assert recovered.status == "completed", recovered.error
+    assert recovered.deadline > done.deadline
+    assert recovered.state["usage"]["tokens"] >= done.state["usage"]["tokens"]
+    assert len(images.calls) == 1
+    listed = (await client.get(base + "/agent-runs", headers=headers)).json()
+    assert len([r for r in listed if r["input"].get("image_action") == "sample"]) == 1
+
+
+async def test_recovery_rejects_input_changes_quota_and_uncertain_images(
     client, monkeypatch
 ):
     headers, base, run_id = await start_sample(client, monkeypatch)
@@ -261,10 +299,7 @@ async def test_recovery_rejects_expiry_input_changes_quota_and_uncertain_images(
         root = await session.get(AgentRun, done.id)
         root.deadline = datetime.now(UTC) - timedelta(seconds=1)
         await session.commit()
-    assert (await client.get(path + "/recovery", headers=headers)).json()["code"] == "expired"
-    assert (
-        await client.post(path + "/retry", headers=headers, json={"request_key": "expired"})
-    ).status_code == 409
+    assert (await client.get(path + "/recovery", headers=headers)).json()["eligible"]
     async with async_session_factory() as session:
         root = await session.get(AgentRun, done.id)
         root.deadline = datetime.now(UTC) + timedelta(minutes=10)

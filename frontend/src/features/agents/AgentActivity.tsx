@@ -106,6 +106,7 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
       <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
     </summary>
     {open && <div className="activity-body">
+      {(run.attempt ?? 1) > 1 && <p className="activity-line text-ink-muted">已接续原任务 · 第 {run.attempt} 次执行 · 已保留完成阶段与累计用量</p>}
       {run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">总体进度 · {statusLabels[run.status] ?? run.status}</p>}
       <AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open}
         showSkill={run.execution_mode !== 'multi'} showAgent={run.execution_mode !== 'multi'} />

@@ -47,6 +47,7 @@ export interface AgentRun {
   finish_reason: string | null
   cancel_requested: boolean
   event_seq: number
+  attempt?: number
   created_at: string
   updated_at: string
   finished_at?: string | null
