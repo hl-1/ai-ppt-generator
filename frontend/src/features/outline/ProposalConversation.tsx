@@ -126,7 +126,6 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
           />
           <div ref={scroll} className="conversation-scroll space-y-5 py-5">
             <ProjectBrief project={project} showAssistant={false} />
-            {preparation && <AgentActivity projectId={project.id} run={preparation} />}
             <AssistantMessage>
               {busy ? (
                 <div role="status">
@@ -235,6 +234,7 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                   </Button>
                 )}
             </AssistantMessage>
+            {preparation && <AgentActivity projectId={project.id} run={preparation} />}
             {error && (
               <p role="alert" className="rounded-lg bg-negative/8 p-3 text-sm text-negative">
                 {errorMessage(error, '暂未完成，请重试；材料已保留')}
