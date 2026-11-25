@@ -439,6 +439,19 @@ async def test_force_stop_preserves_saved_images_and_prevents_preparation_recove
             await session.commit()
         result = await client.post(f"/api/v1/projects/{project['id']}/force-stop", headers=headers)
         assert result.status_code == 200, result.text
+        recovery = await client.get(
+            f"/api/v1/projects/{project['id']}/agent-runs/{root_id}/recovery", headers=headers
+        )
+        assert recovery.status_code == 200, recovery.text
+        assert recovery.json()["action"] == "restart"
+        assert recovery.json()["code"] == "force_stopped"
+        assert recovery.json()["eligible"] is False
+        retry = await client.post(
+            f"/api/v1/projects/{project['id']}/agent-runs/{root_id}/retry",
+            headers=headers,
+            json={"request_key": uuid.uuid4().hex},
+        )
+        assert retry.status_code == 409, retry.text
         await reconcile_content_preparation({"redis": queue})
         async with async_session_factory() as session:
             row = await session.get(Project, uuid.UUID(project["id"]))
@@ -447,6 +460,9 @@ async def test_force_stop_preserves_saved_images_and_prevents_preparation_recove
             assert "active_run_id" not in row.image_deck
             assert row.outline.content_preparation["status"] == "failed"
             assert row.status == "outline_ready"
+            root = await session.get(AgentRun, root_id)
+            assert root.status == "cancelled"
+            assert root.state["force_stopped"]
 
 
 def test_every_registered_job_uses_process_isolation():

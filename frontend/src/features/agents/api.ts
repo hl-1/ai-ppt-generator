@@ -73,9 +73,9 @@ export interface AgentRecovery {
 export function useAgentRecovery(projectId: string, run?: AgentRun) {
   return useQuery({
     queryKey: [...agentRunsKey(projectId), run?.id, 'recovery', run?.status, run?.event_seq],
-    enabled: !!run && ['failed', 'budget_exhausted'].includes(run.status),
+    enabled: !!run && ['failed', 'budget_exhausted', 'cancelled'].includes(run.status),
     queryFn: () => request<AgentRecovery>(`/projects/${projectId}/agent-runs/${run!.id}/recovery`),
-    refetchInterval: run && ['failed', 'budget_exhausted'].includes(run.status) ? 15000 : false,
+    refetchInterval: run && ['failed', 'budget_exhausted', 'cancelled'].includes(run.status) ? 15000 : false,
   })
 }
 

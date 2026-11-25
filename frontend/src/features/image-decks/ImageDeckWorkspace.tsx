@@ -96,7 +96,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const active = !!state?.active_run_id
   const failedRun = !active ? runs.data?.find((item) =>
     item.id === state?.workflow_review?.run_id &&
-    ['failed', 'budget_exhausted'].includes(item.status) && !item.input.preparation_only,
+    ['failed', 'budget_exhausted', 'cancelled'].includes(item.status) && !item.input.preparation_only,
   ) : undefined
   const recovery = useAgentRecovery(project.id, failedRun)
   const retryKeys = useRef<Record<string, string>>({})
@@ -219,7 +219,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     if (recovery.data.action === 'resume' && recovery.data.eligible) resume.mutate()
     else if (recovery.data.action === 'restart') {
       const mode = failedRun.input.image_action
-      launch(mode === 'sample' || mode === 'slide' || mode === 'review' ? mode : 'all', false, 'standard', false, failedRun.input.slide_id)
+      launch(mode === 'sample' || mode === 'slide' || mode === 'review' ? mode : 'all', false, failedRun.input.sample_planning ?? 'standard', false, failedRun.input.slide_id)
     }
   }
   const editOutline = () => {
