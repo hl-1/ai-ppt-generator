@@ -4,7 +4,6 @@ import { useQuery } from '@tanstack/react-query'
 import { request } from '@/api/client'
 import { errorMessage } from '@/lib/errors'
 import { AgentRunDetails } from './AgentRunDetails'
-import { ForceStopButton } from './ForceStopButton'
 import { ActivityIdentity } from './ActivityIdentity'
 import { agentRunsKey, runIsActive, type AgentRun } from './api'
 import { activityEntries, roleLabels, runDuration, skillExecutionStatus, skillLabels, stageLabels, statusLabels, type ActivityEntry } from './activity'
@@ -84,7 +83,7 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
   </div>
 }
 
-export function AgentActivity({ projectId, run, defaultOpen = false, showStop = true }: { projectId: string; run: AgentRun; defaultOpen?: boolean; showStop?: boolean }) {
+export function AgentActivity({ projectId, run, defaultOpen = false }: { projectId: string; run: AgentRun; defaultOpen?: boolean }) {
   const active = runIsActive(run)
   const [expanded, setExpanded] = useState(defaultOpen || active)
   const wasActive = useRef(active)
@@ -113,7 +112,6 @@ export function AgentActivity({ projectId, run, defaultOpen = false, showStop = 
       {active && run.status !== 'waiting_user' ? <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Layers aria-hidden="true" className="size-3.5 shrink-0" />}
       <span className="min-w-0 truncate">{active ? run.status === 'waiting_user' ? '等待确认' : '正在思考与执行' : '思考与执行'}{total ? ` · ${total} 项任务` : ''}</span>
       {!active && <span className="activity-inline-status text-ink-muted/75">{run.status === 'completed' ? duration : `${statusLabels[run.status] ?? '已结束'}${duration ? ` · ${duration}` : ''}`}</span>}
-      {active && showStop && <ForceStopButton projectId={projectId} />}
       <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
     </summary>
     {open && <div className="activity-body">

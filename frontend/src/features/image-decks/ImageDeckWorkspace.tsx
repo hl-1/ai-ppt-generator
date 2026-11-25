@@ -9,7 +9,8 @@ import { ImageDeckNotes } from './ImageDeckNotes'
 import { ImageDeckFilmstrip } from './ImageDeckFilmstrip'
 import { ImageDeckPagePicker } from './ImageDeckPagePicker'
 import { ImageDeckProjectHeader } from './ImageDeckProjectHeader'
-import { forceStopProjectTasks, useAgentRecovery, useAgentRuns } from '@/features/agents/api'
+import { useAgentRecovery, useAgentRuns } from '@/features/agents/api'
+import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 import { useOutline, useUnconfirmOutline } from '@/features/outline/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
@@ -165,10 +166,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       },
     )
   }
-  const cancel = useMutation({
-    mutationFn: () => forceStopProjectTasks(project.id),
-    onSuccess: refresh,
-  })
   const exporter = useMutation({
     mutationFn: async (format: 'pptx' | 'pdf') => {
       const response = await requestBinary(
@@ -195,7 +192,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     resume.error ??
     action.error ??
     generation?.error ??
-    cancel.error ??
     exporter.error ??
     unconfirm.error ??
     deck.error
@@ -268,13 +264,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       disabled: true,
       pending: run?.status !== 'waiting_user',
       onSelect: () => {},
-    }
-    secondary = {
-      label: cancel.isPending ? '正在强制终止…' : '强制终止',
-      kind: 'cancel',
-      disabled: cancel.isPending,
-      pending: cancel.isPending,
-      onSelect: () => cancel.mutate(),
     }
   } else if (starting) {
     primary = { label: '正在启动', disabled: true, pending: true, onSelect: () => {} }
@@ -485,6 +474,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           </div>
           <ImageDeckPagePicker pages={pages} page={page} selections={selections} onSelect={setSelected} />
           <div className="flex shrink-0 items-center gap-1">
+            <ActiveTaskStopButton projectId={project.id} active={active} />
             <button type="button" disabled={busy || !page?.url} aria-pressed={selecting}
               aria-label={selecting ? '完成框选' : '框选修改内容'} title={selecting ? '完成框选' : '框选修改内容'}
               className="workspace-icon-button disabled:opacity-35" onClick={toggleSelecting}><Scan className="size-4" /></button>

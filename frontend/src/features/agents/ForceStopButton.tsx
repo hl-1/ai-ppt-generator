@@ -1,7 +1,12 @@
 import { CircleStop, Loader2 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { errorMessage } from '@/lib/errors'
-import { forceStopProjectTasks } from './api'
+import { forceStopProjectTasks, runIsActive, useAgentRuns } from './api'
+
+export function ActiveTaskStopButton({ projectId, active = false }: { projectId: string; active?: boolean }) {
+  const runs = useAgentRuns(projectId)
+  return active || runs.data?.some(runIsActive) ? <ForceStopButton projectId={projectId} /> : null
+}
 
 export function ForceStopButton({ projectId }: { projectId: string }) {
   const cache = useQueryClient()

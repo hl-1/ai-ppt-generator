@@ -13,6 +13,8 @@ import { useProject } from '@/features/projects/api'
 import { ImageDeckWorkspace } from '@/features/image-decks/ImageDeckWorkspace'
 import { SkillSessionConversation } from '@/features/agents/SkillSessionConversation'
 import { skillSession } from '@/features/agents/skillCommands'
+import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
+import { WorkbenchHeader } from '@/components/WorkbenchHeader'
 
 /**
  * 先讨论制作方案，再确认详细大纲，最后进入编辑工作台。
@@ -86,7 +88,6 @@ export default function ProjectDetailPage() {
   ) : (
     <WorkspaceLayout
       key={projectId}
-      previewAvailable={outline.data?.status === 'draft'}
       chat={
         <OutlineConversation
           project={project.data}
@@ -104,6 +105,14 @@ export default function ProjectDetailPage() {
         reviewRef={reviewRef}
         onReviewStatusChange={setReviewStatus}
       />}
+      {outline.data?.status !== 'draft' && <>
+        <WorkbenchHeader title={project.data.title}>
+          <ActiveTaskStopButton projectId={projectId} active={outline.data?.status === 'generating'} />
+        </WorkbenchHeader>
+        <div className="grid flex-1 place-items-center text-sm text-ink-muted">
+          {outline.data?.status === 'generating' ? '正在整理大纲，完成后在这里预览' : '大纲预览会显示在这里'}
+        </div>
+      </>}
     </WorkspaceLayout>
   )
 }

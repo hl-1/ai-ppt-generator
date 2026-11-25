@@ -19,7 +19,7 @@ import { getTheme } from '@/render/design'
 import { ThemeCover } from '@/render/ThemeCover'
 import { useAgentRuns } from '@/features/agents/api'
 import { AgentActivity } from '@/features/agents/AgentActivity'
-import { ForceStopButton } from '@/features/agents/ForceStopButton'
+import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 
 type Proposal = components['schemas']['ProposalPublic']
 type ProposalRequest = components['schemas']['ProposalRequest']
@@ -146,7 +146,6 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                       取消
                     </Button>
                   )}
-                  {plan?.status === 'generating' && <ForceStopButton projectId={project.id} />}
                 </div>
               ) : plan?.status === 'confirmed' && !plan.stale ? (
                 <>
@@ -236,7 +235,7 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                   </Button>
                 )}
             </AssistantMessage>
-            {preparation && <AgentActivity projectId={project.id} run={preparation} showStop={false} />}
+            {preparation && <AgentActivity projectId={project.id} run={preparation} />}
             {error && (
               <p role="alert" className="rounded-lg bg-negative/8 p-3 text-sm text-negative">
                 {errorMessage(error, '暂未完成，请重试；材料已保留')}
@@ -281,6 +280,7 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
       <header className="workspace-panel-header">
         <Monitor className="size-4.5 text-accent" />
         <h2 className="flex-1 text-base font-semibold">演示文稿预览</h2>
+        <ActiveTaskStopButton projectId={project.id} active={plan?.status === 'generating'} />
         <PreviewToggle placement="preview" />
       </header>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-8 py-10">

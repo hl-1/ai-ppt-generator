@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react'
 import { WorkbenchHeader } from '@/components/WorkbenchHeader'
+import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 import { Button } from '@/components/ui/Button'
 import {
   useGenerateOutline,
@@ -211,6 +212,7 @@ function OutlineEditor({
       }
       actions={
         <>
+          <ActiveTaskStopButton projectId={project.id} />
           <span className="workspace-header-meta mr-1 hidden whitespace-nowrap text-sm text-ink-muted sm:inline">
             {autosave}
           </span>

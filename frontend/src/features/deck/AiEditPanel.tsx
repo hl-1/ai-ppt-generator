@@ -9,7 +9,6 @@ import type { AiEditOperation, AiEditProposal, DeckSlide } from '@/features/deck
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { cancelAgentRun, runIsActive, useAgentRuns } from '@/features/agents/api'
-import { ForceStopButton } from '@/features/agents/ForceStopButton'
 import { AgentTaskCenter } from '@/features/agents/AgentTaskCenter'
 
 const TYPE_LABEL: Record<string, string> = {
@@ -396,7 +395,6 @@ export function AiEditPanel({
               const id = runningEdit?.id ?? propose.activeRun?.id
               if (id) void cancelAgentRun(projectId, id).then(() => runs.refetch())
             }}>取消</button>
-            {(runningEdit || propose.activeRun) && <ForceStopButton projectId={projectId} />}
           </p>
         )}
       </div>

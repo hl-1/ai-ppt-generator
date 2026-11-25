@@ -5,7 +5,6 @@ import {
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { AgentActivity, AgentEventRows } from '@/features/agents/AgentActivity'
-import { ForceStopButton } from '@/features/agents/ForceStopButton'
 import { ActivityIdentity } from '@/features/agents/ActivityIdentity'
 import type { AgentRun } from '@/features/agents/api'
 import { outlineErrorMessage, outlineRequestErrorMessage } from '@/features/outline/errors'
@@ -102,7 +101,7 @@ export function OutlineExecutionView({
           </div>}
         </div>
         {run && (run.execution_mode === 'multi'
-          ? <AgentActivity key={run.id} projectId={project.id} run={run} showStop={false} />
+          ? <AgentActivity key={run.id} projectId={project.id} run={run} />
           : <AgentEventRows key={run.id} projectId={project.id} run={run} enabled={expanded} showSkill showAgent />)}
         {stages.length > 0 ? <ol aria-label="执行阶段">
           {stages.map((step) => <StageRow key={step.stage} step={step} execution={execution!} now={now} />)}
@@ -163,7 +162,6 @@ export function OutlineExecutionView({
       {running && <button type="button" disabled={cancelPending || retryPending} onClick={() => setConfirmStop(true)} className="outline-execution-action">
         <CircleStop aria-hidden="true" className="size-3.5" />{cancelPending ? '正在停止…' : '停止生成'}
       </button>}
-      {running && <ForceStopButton projectId={project.id} />}
     </div>
     {confirmStop && running && <div role="alertdialog" aria-labelledby="stop-title" className="outline-execution-notice border-line">
       <div><h3 id="stop-title" className="font-medium">停止本次大纲生成？</h3><p className="mt-1 text-ink-muted">未保存结果将不再写入，已有材料和资料会保留。</p>
