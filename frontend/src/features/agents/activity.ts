@@ -1,5 +1,14 @@
 import type { AgentRun } from './api'
 
+export const skillLabels: Record<string, string> = {
+  'outline-planning': '大纲规划', 'slide-writing': '幻灯片生成',
+  'slide-editing': '幻灯片修改', 'slide-content': '页面内容撰写',
+  'slide-design': '页面视觉设计', 'flowchart-generation': '流程图生成',
+  'deck-review': '整稿审核', 'material-research': '资料研究',
+  'visual-assets': '视觉素材规划', 'travel-planning': '旅行规划',
+  'baoyu-slide-deck': 'Baoyu 幻灯片生成', 'codex-ppt': 'Codex PPT 生成',
+}
+
 export const roleLabels: Record<string, string> = {
   coordinator: '统筹智能体', researcher: '资料智能体', content: '内容智能体',
   design: '设计智能体', reviewer: '审核智能体',

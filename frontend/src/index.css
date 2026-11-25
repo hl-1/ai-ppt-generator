@@ -489,18 +489,28 @@
 }
 .activity-action { flex-shrink: 0; white-space: nowrap; }
 .activity-row-chevron { width: 14px; height: 14px; flex-shrink: 0; }
-.activity-type {
-  flex-shrink: 0;
-  min-width: 44px;
-  border-radius: 4px;
-  padding: 0 5px;
-  font-size: 10px;
-  line-height: 19px;
-  text-align: center;
+.activity-entity-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 0;
+  font-size: 12px;
+  line-height: 20px;
 }
-.activity-type-agent { background: #edf5f3; color: #3e766c; }
-.activity-type-skill { background: #f2eff8; color: #7a6597; }
-.activity-type-tool { background: var(--color-surface-soft); color: var(--color-ink-muted); }
+summary.activity-entity-row { border-radius: 5px; }
+summary.activity-entity-row:hover { background: var(--color-surface-soft); }
+.activity-entity-icon { width: 16px; height: 16px; margin-top: 2px; flex-shrink: 0; }
+.activity-entity-icon-skill { color: #8660b5; }
+.activity-entity-icon-agent { color: #39867b; }
+.activity-entity-icon-tool { color: #5079a9; }
+.activity-entity-icon-stage { color: var(--color-ink-muted); }
+.activity-entity-label { min-width: 0; overflow-wrap: anywhere; }
+.activity-entity-name { color: var(--color-ink-soft); overflow-wrap: anywhere; }
+.activity-entity-status { display: inline-flex; align-items: center; gap: 4px; color: var(--color-ink-muted); }
+.activity-entity-status.text-negative { color: var(--color-negative); }
+.activity-entity-status.text-warning { color: var(--color-warning); }
+.activity-entity-chevron { margin-top: 3px; }
 .activity-detail {
   margin: 0 0 8px 7px;
   padding: 6px 0 6px 16px;
@@ -523,8 +533,6 @@
   line-height: 1.7;
 }
 .outline-conversation-execution .activity-detail .activity-line { align-items: flex-start; }
-.activity-row-content { display: flex; min-width: 0; flex-direction: column; }
-.activity-executor-name { font-size: 10px; line-height: 16px; color: var(--color-ink-muted); overflow-wrap: anywhere; }
 .outline-execution-action {
   display: inline-flex;
   min-height: 32px;

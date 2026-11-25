@@ -1,10 +1,12 @@
 import {
-  Bot, ChevronDown, CircleAlert, CircleStop, Clock3, FileText, Info, Layers,
-  Loader2, RefreshCw, Sparkles, TriangleAlert, WifiOff,
+  ChevronDown, CircleAlert, CircleStop, Clock3, FileText, Info, Layers,
+  Loader2, RefreshCw, Sparkles, WifiOff,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { AgentEventRows } from '@/features/agents/AgentActivity'
+import { ActivityIdentity } from '@/features/agents/ActivityIdentity'
+import { roleLabels, skillLabels } from '@/features/agents/activity'
 import type { AgentRun } from '@/features/agents/api'
 import { outlineErrorMessage, outlineRequestErrorMessage } from '@/features/outline/errors'
 import type { Outline, OutlineExecution, OutlineStage, OutlineStageExecution } from '@/features/outline/types'
@@ -89,10 +91,9 @@ export function OutlineExecutionView({
         <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
       </summary>
       {expanded && <div className="activity-body">
-        {run && <div className="activity-line text-ink-muted">
-          <Layers aria-hidden="true" className="size-3.5 shrink-0 text-violet-600/80" />
-          <span className="activity-type activity-type-skill">Skill</span>
-          <code className="min-w-0 truncate text-xs">{run.skill_name}</code>
+        {run && <div className="activity-entity-row">
+          <ActivityIdentity kind="skill" name={skillLabels[run.skill_name] ?? run.skill_name} identifier={run.skill_name}
+            status={run.status === 'queued' ? '等待调用' : '已调用'} />
         </div>}
         <div className="outline-execution-summary">
           <p role="status" aria-live="polite" className={cn('text-[13px] font-medium', failed ? 'text-negative' : 'text-ink-soft')}>{title}</p>
@@ -175,38 +176,33 @@ function StageRow({ step, execution, now, projectId, run }: { step: OutlineStage
   const failed = step.status === 'failed' || (!running && execution.status === 'failed' && step.stage === execution.stage)
   const working = step.status === 'started' && running
   const warning = step.status === 'partial' || (step.status === 'retrying' && running)
-  const agent = step.stage === 'plan_structure' && !!run
+  const planningRun = step.stage === 'plan_structure' ? run : undefined
   const [open, setOpen] = useState(working || failed || warning)
   useEffect(() => {
     if (working || failed || warning) setOpen(true)
   }, [working, failed, warning])
-  const Icon = working ? Loader2 : failed ? CircleAlert : warning ? TriangleAlert : agent ? Bot : Layers
   const label = failed ? '执行失败' : !running && step.status === 'pending' ? '未执行'
     : !running && step.status === 'started' ? '未完成' : STATE_LABELS[step.status]
   const entries = execution.history.filter((entry) => entry.stage === step.stage)
   return <li>
     <details className="group/stage" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="activity-line cursor-pointer list-none text-ink-muted hover:text-ink">
-        <Icon aria-hidden="true" className={cn('size-3.5 shrink-0', working ? 'animate-spin' : failed ? 'text-negative' : warning ? 'text-warning' : agent && 'text-teal-700/80')} />
-        <span className={cn('activity-type', agent ? 'activity-type-agent' : 'activity-type-tool')}>{agent ? '智能体' : '阶段'}</span>
-        <span className={cn('activity-action', failed && 'text-negative', warning && 'text-warning')}>{label}</span>
-        <span className="activity-row-content">
-          <span className="break-words">{STAGE_LABELS[step.stage]}</span>
-          <code className="activity-executor-name">{agent ? run.agent_role ? `${run.agent_role} · ${run.skill_name}` : run.skill_name : step.stage}</code>
-        </span>
-        <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/stage:rotate-180" />
+      <summary className="activity-entity-row cursor-pointer list-none">
+        <ActivityIdentity kind="stage" name={STAGE_LABELS[step.stage]}
+          status={label} working={working} failed={failed} warning={warning} />
+        <ChevronDown aria-hidden="true" className="activity-row-chevron activity-entity-chevron transition-transform group-open/stage:rotate-180" />
       </summary>
       {open && <div className="activity-detail">
         {entries.length ? entries.map((entry, index) => <div key={`${entry.timestamp}-${index}`} className="activity-line text-ink-muted">
           <Sparkles aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           <div className="min-w-0 break-words"><p>{entry.message}</p><p className="text-[11px] text-ink-muted/75">{time(entry.timestamp)} · 第 {entry.attempt} 次尝试{entry.error_code ? ` · ${entry.error_code}` : ''}</p></div>
         </div>) : <p>{step.message}</p>}
-        {step.started_at && <p className="mt-1 text-[11px] text-ink-muted">{step.finished_at ? `耗时 ${duration(seconds(step.started_at, Date.parse(step.finished_at)))}` : working ? `已执行 ${duration(seconds(step.started_at, now))}` : ''}</p>}
+        <p className="mt-1 text-[11px] text-ink-muted">阶段标识：<code>{step.stage}</code>{step.started_at && (step.finished_at ? ` · 耗时 ${duration(seconds(step.started_at, Date.parse(step.finished_at)))}` : working ? ` · 已执行 ${duration(seconds(step.started_at, now))}` : '')}</p>
         {!!step.issues?.length && <ul className="mt-2 space-y-2">{step.issues.map((issue, index) => <li key={`${issue.code}-${index}`}><p className="text-warning">{issue.message}</p><p className="text-ink-muted">{issue.action}</p></li>)}</ul>}
-        {agent && <details className="group/trace mt-2">
-          <summary className="activity-line cursor-pointer list-none text-ink-muted"><Bot aria-hidden="true" className="size-3.5 shrink-0 text-teal-700/80" /><code className="break-all">{run.agent_role ?? run.skill_name}</code><span>调用过程</span><ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/trace:rotate-180" /></summary>
-          <div className="activity-detail"><AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open} /></div>
-        </details>}
+        {planningRun && <div className="mt-3">
+          {planningRun.agent_role && <div className="activity-entity-row"><ActivityIdentity kind="agent"
+            name={roleLabels[planningRun.agent_role] ?? planningRun.agent_role} identifier={planningRun.agent_role} status={label} /></div>}
+          <AgentEventRows key={planningRun.id} projectId={projectId} run={planningRun} enabled={open} />
+        </div>}
       </div>}
     </details>
   </li>
