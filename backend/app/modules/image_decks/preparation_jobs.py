@@ -16,6 +16,110 @@ from app.modules.projects.models import Project
 logger = logging.getLogger(__name__)
 
 
+def react_preparation_enabled():
+    from app.core.config import get_settings
+
+    cfg = get_settings()
+    return (
+        cfg.agent_runs_enabled
+        and cfg.multi_agent_enabled
+        and cfg.agent_react_enabled
+        and cfg.image_content_pipeline_enabled
+    )
+
+
+async def start_react_preparation(session, project):
+    """Persist preparation and its outbox atomically with outline confirmation."""
+    from app.modules.agents.models import AgentRun
+    from app.modules.agents.orchestrator import configure
+    from app.modules.agents.outbox import enqueue
+    from app.modules.agents.service import conversation, source_snapshot
+    from app.modules.agents.skills import load_skill
+
+    await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
+    context = content_center.project_context(project)
+    key = fingerprint(context)
+    request_key = f"prepare:{project.id}:{project.outline.revision}:{key[:16]}"
+    existing = await session.scalar(
+        select(AgentRun).where(
+            AgentRun.project_id == project.id, AgentRun.request_key == request_key
+        )
+    )
+    if existing:
+        return existing
+    from app.modules.agents.orchestrator import ACTIVE
+
+    active = await session.scalar(
+        select(AgentRun.id).where(
+            AgentRun.project_id == project.id,
+            AgentRun.parent_run_id.is_(None),
+            AgentRun.status.in_(ACTIVE),
+        )
+    )
+    if active:
+        return None
+    thread = await conversation(session, project)
+    skill = load_skill(project.generation_method)
+    run = AgentRun(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        conversation_id=thread.id,
+        request_key=request_key,
+        skill_name=skill.name,
+        skill=skill.model_dump(),
+        instruction="",
+        input={
+            "title": project.title,
+            "sources": source_snapshot(project),
+            "pages": context["pages"],
+            "targets": [p["id"] for p in context["pages"]],
+            "image_action": "prepare",
+            "preparation_only": True,
+            "preparation_hash": key,
+            "page_count": len(context["pages"]),
+            "generation_method": project.generation_method,
+        },
+        state={},
+        event_seq=0,
+    )
+    configure(run, project)
+    session.add(run)
+    await session.flush()
+    await enqueue(session, run)
+    project.outline.content_preparation = {
+        "status": "preparing",
+        "prepared_pages": 0,
+        "total_pages": len(context["pages"]),
+        "context_hash": key,
+        "run_id": str(run.id),
+        "message": "协调 Agent 正在安排文案与独立审核",
+    }
+    return run
+
+
+async def stop_react_preparation(session, project, message):
+    """Transfer unfinished preparation to a user-requested generation or outline edit."""
+    from app.modules.agents.models import AgentRun
+    from app.modules.agents.orchestrator import ACTIVE, cancel_tree, finish_root
+
+    runs = (
+        await session.scalars(
+            select(AgentRun)
+            .where(
+                AgentRun.project_id == project.id,
+                AgentRun.parent_run_id.is_(None),
+                AgentRun.status.in_(ACTIVE),
+                AgentRun.input["preparation_only"].astext == "true",
+            )
+            .with_for_update()
+        )
+    ).all()
+    for run in runs:
+        await cancel_tree(session, run)
+        run.cancel_requested = False
+        await finish_root(session, project, run, "cancelled", message)
+
+
 async def reconcile_content_preparation(worker):
     """Recover a lost enqueue or interrupted worker using the persisted preparation status."""
     from app.core.config import get_settings
@@ -28,7 +132,9 @@ async def reconcile_content_preparation(worker):
             await session.scalars(
                 select(ProjectOutline)
                 .where(
-                    ProjectOutline.status.in_(["draft", "confirmed"]),
+                    ProjectOutline.status.in_(
+                        ["confirmed"] if react_preparation_enabled() else ["draft", "confirmed"]
+                    ),
                     ProjectOutline.content_preparation["status"].astext.in_(["preparing", "stale"]),
                     ProjectOutline.updated_at < datetime.now(UTC) - timedelta(seconds=30),
                 )
@@ -63,6 +169,11 @@ async def prepare_outline_content(worker, project_id, revision):
             or project.generation_method not in {"codex-ppt", "baoyu-slide-deck"}
             or project.outline.status not in {"draft", "confirmed"}
         ):
+            return
+        if react_preparation_enabled():
+            if project.outline.status == "confirmed":
+                await start_react_preparation(session, project)
+                await session.commit()
             return
         context = content_center.project_context(project)
         source_key = fingerprint(context)

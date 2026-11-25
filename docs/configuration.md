@@ -34,7 +34,7 @@
 ## 配置组
 
 - 数据库/队列：`DATABASE_URL`、`REDIS_URL`、`REDIS_PREFIX`；API 与 Worker 必须一致。
-- 任务执行：`AGENT_RUNS_ENABLED=true`、`AGENT_TIMEOUT_SECONDS=900`。
+- 任务执行：`AGENT_RUNS_ENABLED=true`、`MULTI_AGENT_ENABLED=true`、`AGENT_REACT_ENABLED=true`、`AGENT_REACT_MAX_ROUNDS=12`、`AGENT_TIMEOUT_SECONDS=900`。ReAct 开关只选择新任务执行器，历史任务继续按冻结版本恢复；每个角色每次执行最多 12 轮模型决策，根预算与原期限继续生效。详见 [ReAct 实施说明](react-multi-agent.md)。
 - 前端任务面板：`VITE_AGENT_RUNS_ENABLED` 默认开启；`false` 使用旧同步编辑入口。
 - 认证/跨域：`JWT_SECRET`、`JWT_ALGORITHM`、`JWT_EXPIRE_MINUTES`、`CORS_ORIGINS`。
 - 标准模式文本模型：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_TIMEOUT_SECONDS`。

@@ -24,12 +24,7 @@ class ImageDeckOutlineGenerator:
         self._chat = chat
 
     async def generate(self, payload: OutlineGenerationInput) -> OutlineDraft:
-        system = (
-            self._system_prompt(payload)
-            + payload.presentation_rules
-            + "\n输出必须符合以下 JSON Schema：\n"
-            + json.dumps(ImageOutlineDraft.model_json_schema(), ensure_ascii=False)
-        )
+        system = self._system_prompt(payload) + payload.presentation_rules
         correction = ""
         last_error = None
         for attempt in range(2):

@@ -15,6 +15,7 @@ export const roleLabels: Record<string, string> = {
 }
 
 export const stageLabels: Record<string, string> = {
+  react_coordinate: '规划与委派任务', content_plan_review: '审核整稿计划', dependency_review: '核对跨页关系', flowchart: '构建流程图', visual_assets: '检索视觉素材',
   outline_proposal: '建议页数与结构', outline_draft: '生成详细大纲',
   content_research: '补充资料', content_baseline: '整理内容与整稿审核',
   content_batch: '编排文案与构图', content_batch_review: '审核分组内容', approved_content: '读取已审核内容',
@@ -32,6 +33,7 @@ export const statusLabels: Record<string, string> = {
 }
 
 export const toolLabels: Record<string, string> = {
+  list_capabilities: '查看可用能力', load_skill: '加载任务技能', delegate_task: '委派专业任务', get_task_results: '查看任务结果', request_review: '安排独立审核', submit_result: '提交角色成果', read_task_artifact: '读取任务材料', build_content_baseline: '建立共享依据', review_content_plan: '审核整稿计划', review_page_dependencies: '核对跨页关系', draft_page_content: '准备页面文案', plan_visual_slide: '准备页面设计', review_visual_slide: '检查页面图片',
   generate_outline: '生成大纲', validate_outline: '检查大纲',
   inspect_slide_text: '识别页面文字', edit_slide_regions: '修改选中内容',
   erase_slide_regions: '清除选中内容', replace_slide_text: '替换页面文字',

@@ -24,7 +24,7 @@ from app.infrastructure.llm.errors import (
     LLMUnavailableError,
 )
 from app.infrastructure.llm.factory import create_outline_generator
-from app.infrastructure.llm.skill import SKILL_METHODS
+from app.infrastructure.llm.skill import SKILL_METHODS, skill_model_config
 from app.modules.agents.runtime import BudgetExhausted, execution_context
 from app.modules.outlines.errors import outline_failure, travel_service_issue
 from app.modules.outlines.inputs import project_input_signature
@@ -138,6 +138,9 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
         preparation = {}
         seed = None
         seed_key = None
+        react = bool(
+            execution_context.get() and execution_context.get().state.get("react_executor")
+        )
         if payload.generation_method in SKILL_METHODS:
             generator = ctx.get("skill_outline_generator") or create_outline_generator(
                 ctx.get("skill_chat_model"), generation_method=payload.generation_method
@@ -154,7 +157,17 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
             from app.modules.agents.contracts import fingerprint
             from app.modules.image_decks import content_center
 
-            seed_key = fingerprint({"job": job_id, "input": input_signature})
+            seed_key = fingerprint(
+                {
+                    "input": input_signature,
+                    "payload": payload.model_dump(mode="json"),
+                    "role": execution_context.get().role_spec.content_hash,
+                    "mode": "structure-react-v1",
+                    "model": ctx.get("skill_model_config") or skill_model_config(),
+                }
+                if react
+                else {"job": job_id, "input": input_signature}
+            )
             seed = await content_center.read(project_uuid, "outline_seed", seed_key)
         if seed:
             from app.engine.content.outline import OutlineDraft
@@ -186,22 +199,23 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
             if seed
             else [OutlinePage(**page.model_dump()) for page in draft.pages]
         )
+        if seed_key and not seed:
+            await content_center.save(
+                project_uuid,
+                "outline_seed",
+                seed_key,
+                {
+                    "pages": [p.model_dump(mode="json") for p in pages],
+                    "blueprint": draft.blueprint.model_dump(mode="json"),
+                },
+            )
         if (
             payload.generation_method in SKILL_METHODS
             and get_settings().image_content_pipeline_enabled
+            and not react
         ):
             from app.modules.image_decks import content_center
 
-            if not seed:
-                await content_center.save(
-                    project_uuid,
-                    "outline_seed",
-                    seed_key,
-                    {
-                        "pages": [p.model_dump(mode="json") for p in pages],
-                        "blueprint": draft.blueprint.model_dump(mode="json"),
-                    },
-                )
             async with async_session_factory() as session:
                 project = await session.scalar(
                     select(Project)

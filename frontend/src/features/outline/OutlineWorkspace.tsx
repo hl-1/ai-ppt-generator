@@ -341,7 +341,7 @@ function OutlineEditor({
                 : outline.content_preparation.status === 'ready'
                   ? `已审核 ${outline.content_preparation.prepared_pages} 页文案与讲稿，确认后逐页生成图片。`
                   : outline.content_preparation.status === 'preparing'
-                    ? '正在更新文案与讲稿，已完成内容会保留。'
+                    ? `正在准备文案与讲稿，已通过分组审核 ${outline.content_preparation.prepared_pages}/${pages.length} 页，随后核对跨页关系。`
                     : '文案与讲稿仍待检查，生成图片前会继续审核。'}
             </p>
           )}

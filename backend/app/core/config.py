@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     app_env: str = "development"
     agent_runs_enabled: bool = True
     multi_agent_enabled: bool = True
+    agent_react_enabled: bool = True
+    agent_react_max_rounds: int = Field(default=12, ge=2, le=40)
     image_content_pipeline_enabled: bool = True
     redis_prefix: str = "aippt:"
     agent_timeout_seconds: int = 900

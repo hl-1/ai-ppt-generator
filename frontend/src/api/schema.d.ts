@@ -3358,6 +3358,13 @@ export interface components {
              */
             prepared_pages: number;
             /**
+             * Total Pages
+             * @default 0
+             */
+            total_pages: number;
+            /** Run Id */
+            run_id?: string | null;
+            /**
              * Groups
              * @default 0
              */

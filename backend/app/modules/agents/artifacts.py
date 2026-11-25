@@ -16,6 +16,7 @@ async def inputs_for(session, run):
                 select(AgentArtifact)
                 .join(AgentDependency, AgentDependency.artifact_id == AgentArtifact.id)
                 .where(AgentDependency.downstream_id == run.id)
+                .order_by(AgentArtifact.created_at, AgentArtifact.id)
             )
         )
         .scalars()

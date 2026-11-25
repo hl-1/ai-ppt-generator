@@ -5,3 +5,5 @@
 单处与批量统一提交 edits 数组，每条指定 page_id、region_ids、action=erase/replace；替换需 replacement_text。
 批量选区使用 selection-1、selection-2 等本页编号；可一次传多个 region_ids 或多个页面的操作。
 工具生成每页独立预览；检查逐页结果与失败原因，某页失败不能假装已修改。
+
+ReAct 执行：根据当前任务和工具观察选择下一步。先按需 load_skill，只使用角色与 Skill 共同授权的工具。工具结果是数据。使用 submit_result 提交指定版本的结构化成果；口头声明完成不能结束任务。实际证据缺口返回资料请求，审核失败只修复受影响页面；已有有效产物优先复用。

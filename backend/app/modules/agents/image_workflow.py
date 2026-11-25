@@ -414,6 +414,19 @@ async def approved_source_review(run, root, plan):
                 or plan.get("approval_key") != preflight.result["key"]
             ):
                 raise ValueError("分片定稿或讲稿与审核版本不一致，未发送生图请求")
+        if root.executor_version == "multi-react-v1":
+            from app.modules.agents.react_scheduler import related_pages, valid_dependency_review
+
+            sid = run.input["page_id"]
+            rows = [preflight]
+            for peer in related_pages(root, sid):
+                approval_id = root.state.get("preflight_tasks", {}).get(peer)
+                cross_id = root.state.get("dependency_reviews", {}).get(peer)
+                for row_id in {approval_id, cross_id} - {None}:
+                    rows.append(await session.get(AgentRun, uuid.UUID(row_id)))
+            by_id = {str(row.id): row for row in rows if row}
+            if not valid_dependency_review(root, root.state, by_id, sid):
+                raise ValueError("跨页关系尚未通过当前文案版本审核，未发送生图请求")
         return {
             "acceptable": True,
             "run_id": str(preflight.id),

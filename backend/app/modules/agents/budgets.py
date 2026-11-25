@@ -17,12 +17,12 @@ class CapacityDeferred(Exception):
     pass
 
 
-def root_limits(page_count):
+def root_limits(page_count, *, react=False):
     cfg = get_settings()
     pages = max(1, page_count)
     return {
-        "model_calls": min(1000, 20 + pages * 18),
-        "tool_calls": 100 + pages * 20,
+        "model_calls": min(1000, (50 + pages * 36) if react else (20 + pages * 18)),
+        "tool_calls": 100 + pages * (64 if react else 20),
         "tokens": min(
             cfg.agent_budget_max_tokens,
             cfg.agent_budget_base_tokens + cfg.agent_budget_tokens_per_page * pages,

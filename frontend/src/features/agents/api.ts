@@ -14,6 +14,7 @@ export interface AgentRun {
   id: string
   request_key: string
   execution_mode: 'single' | 'multi'
+  executor_version?: string
   input_hash: string | null
   agent_role: string | null
   stage: string | null
@@ -24,6 +25,7 @@ export interface AgentRun {
   instruction: string
   input: {
     workflow_phase?: 'outline_proposal' | 'outline_draft'
+    preparation_only?: boolean
     skill_session_id?: string
     job_id?: string
     page_id?: string
@@ -32,7 +34,7 @@ export interface AgentRun {
     slide_id?: string
     slide_title?: string
     revision?: number
-    image_action?: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review'
+    image_action?: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review' | 'prepare'
     selection?: { x: number; y: number; width: number; height: number } | null
     edit_targets?: ImageEditTarget[]
     sample_planning?: 'standard' | 'combined'

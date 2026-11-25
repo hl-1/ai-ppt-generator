@@ -1,7 +1,7 @@
 {
   "slide-editing": {
     "description": "根据用户要求修改当前页面并返回可校验的提案。",
-    "version": "1.1.0",
+    "version": "2.0.0",
     "requires": [
       "flowchart-generation"
     ],
@@ -19,115 +19,167 @@
       "generate_flowchart",
       "validate_flowchart",
       "validate_slide",
-      "search_project_sources"
+      "search_project_sources",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "output": "AiEditProposalPublic"
   },
   "outline-planning": {
     "description": "根据受众、材料和证据规划大纲。",
-    "version": "1.1.0",
+    "version": "2.0.0",
     "tools": [
       "generate_outline_proposal",
       "search_project_sources",
       "generate_outline",
-      "validate_outline"
+      "validate_outline",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result",
+      "delegate_task",
+      "get_task_results",
+      "request_review",
+      "build_content_baseline",
+      "plan_collaboration"
     ],
     "output": "OutlinePublic"
   },
   "slide-writing": {
     "description": "根据已确认大纲生成可编辑页面。",
-    "version": "1.1.0",
+    "version": "2.0.0",
     "requires": [
       "flowchart-generation"
     ],
     "tools": [
       "generate_deck",
-      "validate_slide"
+      "validate_slide",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "output": "DeckPublic"
   },
   "flowchart-generation": {
     "description": "将材料中的流程关系转成可编辑流程图，并校验拓扑、来源和布局。",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "tools": [
       "search_project_sources",
       "parse_flowchart",
       "generate_flowchart",
-      "validate_flowchart"
+      "validate_flowchart",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "output": "FlowchartResult"
   },
   "deck-review": {
     "description": "定位整稿的重复、证据、排版和一致性问题。",
-    "version": "1.2.0",
+    "version": "2.0.0",
     "tools": [
       "review_deck",
       "validate_slide",
       "review_saved_slide",
-      "review_visual_slide"
+      "review_visual_slide",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result",
+      "review_content_plan",
+      "review_page_dependencies"
     ],
     "output": "ExportCheckReport"
   },
   "material-research": {
     "description": "检索项目材料并按需要补充带来源的网页资料。",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "tools": [
       "search_project_sources",
-      "search_web"
+      "search_web",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "output": "SourceMatches"
   },
   "visual-assets": {
     "description": "按页面主体和真实性要求规划视觉素材。",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "tools": [
       "plan_visual_assets",
-      "search_images"
+      "search_images",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "output": "ImageSearchPublic"
   },
   "travel-planning": {
     "description": "使用既有旅行条件、官方事实和来源规划行程。",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "tools": [
-      "research_travel"
+      "research_travel",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "output": "TravelResearchPublic"
   },
   "baoyu-slide-deck": {
     "description": "按 Baoyu 风格规则生成整页图片式幻灯片。",
-    "version": "1.3.0",
+    "version": "2.0.0",
     "tools": [
       "generate_slide_image",
       "repair_internal_citations",
       "inspect_slide_text",
-      "edit_slide_regions"
+      "edit_slide_regions",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "output": "ImageDeckResult"
   },
   "codex-ppt": {
     "description": "确认代表样张后生成风格统一的图片式 PPT。",
-    "version": "1.3.0",
+    "version": "2.0.0",
     "tools": [
       "generate_slide_image",
       "repair_internal_citations",
       "inspect_slide_text",
-      "edit_slide_regions"
+      "edit_slide_regions",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "output": "ImageDeckResult"
   },
   "slide-content": {
     "description": "根据大纲和证据生成不含几何布局的内容草稿。",
-    "version": "1.1.0",
+    "version": "2.0.0",
     "tools": [
       "draft_page_content",
-      "search_project_sources"
+      "search_project_sources",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result",
+      "read_approved_content"
     ],
     "output": "PageContentDraft@1"
   },
   "slide-design": {
     "description": "根据冻结内容生成布局和图片候选。",
-    "version": "1.4.0",
+    "version": "2.0.0",
     "tools": [
       "draft_page_design",
       "plan_deck_design",
@@ -136,7 +188,11 @@
       "generate_slide_image",
       "validate_slide",
       "inspect_slide_text",
-      "edit_slide_regions"
+      "edit_slide_regions",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "output": "PageDesignDraft@1"
   }

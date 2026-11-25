@@ -92,6 +92,22 @@ def outline_rules(method: str, style: str | None) -> str:
     if method not in METHODS:
         return ""
     value = bundle(method, style)
+    from app.modules.agents.runtime import execution_context
+
+    context = execution_context.get()
+    if context and context.state.get("react_executor"):
+        return (
+            (
+                "\n本次只规划结构大纲：每页一个核心判断，保持来源与叙事关系，避免重复。"
+                "封面只保留主张，解释留给内容页。保持所选风格的信息密度，"
+                "详细字体、配色、构图与生图规则留给设计 Agent。风格：" + value["style"]
+            )
+            if "style" in value
+            else (
+                "\n本次只规划结构大纲：每页一个核心判断，保留来源和叙事关系，避免重复。"
+                "封面简洁，解释留给内容页；详细视觉规范交给后续设计 Agent。"
+            )
+        )
     return (
         "\n本次使用整页图片式幻灯片。每页只表达一个核心观点，保持页间布局多样性。"
         "文字必须准确，数字与关系必须有来源；选择符合以下视觉风格的信息密度。"

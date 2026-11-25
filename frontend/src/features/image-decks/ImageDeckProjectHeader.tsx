@@ -84,7 +84,7 @@ export function ImageDeckProjectHeader({
               <h3 className="text-xs text-ink-muted">最近任务</h3>
               {runs.slice(0, 5).map((run) => <div key={run.id} className="flex items-start gap-2 text-xs leading-5">
                 {runIsActive(run) ? <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-accent" /> : run.status === 'completed' ? <Check className="mt-0.5 size-3.5 shrink-0 text-positive" /> : <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-ink-muted" />}
-                <span className="min-w-0 flex-1 break-words line-clamp-2" title={run.instruction}>{run.instruction || ({ sample: '生成代表样张', all: '生成演示文稿', slide: '重新生成本页', repair: '批量修复页面', edit: '修改页面', review: '复核已有图片与来源' }[run.input.image_action ?? 'all'])}</span>
+                <span className="min-w-0 flex-1 break-words line-clamp-2" title={run.instruction}>{run.instruction || ({ prepare: '准备文案与讲稿', sample: '生成代表样张', all: '生成演示文稿', slide: '重新生成本页', repair: '批量修复页面', edit: '修改页面', review: '复核已有图片与来源' }[run.input.image_action ?? 'all'])}</span>
                 <span className="shrink-0 text-ink-muted">{runIsActive(run) ? run.status === 'waiting_user' ? '等待确认' : '进行中' : run.status === 'completed' ? '已完成' : run.status === 'cancelled' ? '已取消' : '未完成'}</span>
               </div>)}
             </div>}

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.modules.agents.budgets import root_limits
-from app.modules.agents.models import AgentCall, AgentDecision, AgentRun
+from app.modules.agents.models import AgentCall, AgentDecision, AgentDependency, AgentRun
 from app.modules.agents.orchestrator import ACTIVE
 from app.modules.agents.service import add_event
 
@@ -44,17 +44,57 @@ async def retry_workflow(session, project, root, request_key):
             select(AgentRun).where(AgentRun.root_run_id == root.id).with_for_update()
         )
     ).all()
+    react = root.executor_version == "multi-react-v1"
+    if react:
+        current = {
+            root.state.get(key)
+            for key in (
+                "coordinator_task",
+                "baseline_task",
+                "plan_review_task",
+                "plan_task",
+                "visual_system_task",
+                "sample_review_task",
+                "review_task",
+            )
+        }
+        for key in (
+            "drafts",
+            "preflight_tasks",
+            "dependency_reviews",
+            "content",
+            "design",
+            "visual_plan",
+            "image",
+            "reviews",
+        ):
+            current.update(root.state.get(key, {}).values())
+        edges = (
+            await session.scalars(
+                select(AgentDependency)
+                .join(AgentRun, AgentRun.id == AgentDependency.downstream_id)
+                .where(AgentRun.root_run_id == root.id)
+            )
+        ).all()
+        while True:
+            parents = {str(d.upstream_id) for d in edges if str(d.downstream_id) in current}
+            if parents <= current:
+                break
+            current |= parents
+        rows = [row for row in rows if str(row.id) in current]
     failed = [r for r in rows if r.status in {"failed", "budget_exhausted"}]
     if not failed:
         raise HTTPException(409, "没有可补做的失败子任务，请根据输入冲突重新生成")
     # An explicit retry may adopt a raised policy; usage and the original deadline are retained.
-    limits = root_limits(len(root.state.get("targets", [])))
+    limits = root_limits(
+        len(root.state.get("targets", [])) or root.input.get("page_count", 1), react=react
+    )
     root.state = {
         **root.state,
         "limits": {
             key: max(value, root.state["limits"].get(key, 0)) for key, value in limits.items()
         },
-        "budget_policy_version": 2,
+        "budget_policy_version": 3 if react else 2,
     }
     for row in rows:
         if row not in failed and row.status != "blocked":
@@ -64,9 +104,25 @@ async def retry_workflow(session, project, root, request_key):
         row.finish_reason = None
         row.attempt += 1
         row.state = {**row.state, "elapsed_seconds": row.state.get("elapsed_seconds", 0)}
+        if root.executor_version == "multi-react-v1":
+            # User-requested retries grant another bounded decision window while keeping
+            # observations, artifacts, the original deadline and cumulative root usage.
+            row.state = copy.deepcopy(row.state)
+            for checkpoint in row.state.get("loops", {}).values():
+                checkpoint["rounds"] = 0
+            row.state.pop("not_before", None)
     root.status, root.error, root.finish_reason = "waiting_dependencies", None, None
-    project.status = "generating"
-    if root.skill_name in {"baoyu-slide-deck", "codex-ppt"}:
+    if root.input.get("preparation_only"):
+        project.outline.content_preparation = {
+            **project.outline.content_preparation,
+            "status": "preparing",
+            "message": "正在恢复内容准备",
+        }
+    elif not root.input.get("workflow_phase"):
+        project.status = "generating"
+    if root.skill_name in {"baoyu-slide-deck", "codex-ppt"} and not (
+        root.input.get("preparation_only") or root.input.get("workflow_phase")
+    ):
         state = copy.deepcopy(project.image_deck)
         state["active_run_id"] = str(root.id)
         state["phase"] = "generating"

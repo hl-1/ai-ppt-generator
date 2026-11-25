@@ -59,6 +59,14 @@ async def initialize_preparation(run):
         root = await fenced(session, run.id, run.lease_owner, run.fencing_token)
         if root.state.get("graph_initialized"):
             return
+        from app.modules.agents.orchestrator import REACT_VERSION
+
+        if root.executor_version == REACT_VERSION:
+            from app.modules.agents.react_scheduler import initialize_react_graph
+
+            await initialize_react_graph(session, root)
+            await session.commit()
+            return
         child = await node(
             session, root, "preparation", "coordinator", root.input["workflow_phase"], root.input
         )

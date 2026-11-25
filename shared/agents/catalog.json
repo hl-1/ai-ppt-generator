@@ -1,32 +1,48 @@
 {
   "coordinator": {
-    "version": "1.1.0",
+    "version": "2.0.0",
     "skills": [
       "outline-planning"
     ],
     "allowed_tools": [
       "generate_outline_proposal",
       "generate_outline",
-      "validate_outline"
+      "validate_outline",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result",
+      "delegate_task",
+      "get_task_results",
+      "request_review",
+      "search_project_sources",
+      "build_content_baseline",
+      "plan_collaboration"
     ],
     "can_commit_project": false
   },
   "content": {
-    "version": "1.0.0",
+    "version": "2.0.0",
     "skills": [
       "slide-content"
     ],
     "allowed_tools": [
       "draft_page_content",
-      "search_project_sources"
+      "search_project_sources",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result",
+      "read_approved_content"
     ],
     "can_commit_project": false
   },
   "design": {
-    "version": "1.4.0",
+    "version": "2.0.0",
     "skills": [
       "slide-design",
-      "flowchart-generation"
+      "flowchart-generation",
+      "visual-assets"
     ],
     "allowed_tools": [
       "draft_page_design",
@@ -40,12 +56,18 @@
       "validate_flowchart",
       "search_project_sources",
       "inspect_slide_text",
-      "edit_slide_regions"
+      "edit_slide_regions",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result",
+      "plan_visual_assets",
+      "search_images"
     ],
     "can_commit_project": false
   },
   "reviewer": {
-    "version": "1.1.0",
+    "version": "2.0.0",
     "skills": [
       "deck-review"
     ],
@@ -53,12 +75,18 @@
       "review_deck",
       "validate_slide",
       "review_saved_slide",
-      "review_visual_slide"
+      "review_visual_slide",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result",
+      "review_content_plan",
+      "review_page_dependencies"
     ],
     "can_commit_project": false
   },
   "researcher": {
-    "version": "1.0.0",
+    "version": "2.0.0",
     "skills": [
       "material-research",
       "travel-planning"
@@ -66,7 +94,11 @@
     "allowed_tools": [
       "search_project_sources",
       "search_web",
-      "research_travel"
+      "research_travel",
+      "list_capabilities",
+      "load_skill",
+      "read_task_artifact",
+      "submit_result"
     ],
     "can_commit_project": false
   }

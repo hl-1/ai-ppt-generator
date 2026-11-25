@@ -26,6 +26,7 @@ from app.modules.agents.service import TERMINAL, add_event
 from app.modules.projects.models import Project
 
 VERSION = "multi-v1"
+REACT_VERSION = "multi-react-v1"
 ACTIVE = {"queued", "running", "pending", "waiting_dependencies", "waiting_user"}
 IMAGE_METHODS = {"baoyu-slide-deck", "codex-ppt"}
 
@@ -69,7 +70,17 @@ def configure(run, project):
     from app.infrastructure.llm.skill import skill_model_config
 
     cfg = get_settings()
-    run.execution_mode, run.executor_version = "multi", VERSION
+    run.execution_mode = "multi"
+    use_react = (
+        cfg.agent_react_enabled
+        and run.input.get("image_action") != "review"
+        and (
+            run.skill_name not in IMAGE_METHODS
+            or run.input.get("workflow_phase")
+            or cfg.image_content_pipeline_enabled
+        )
+    )
+    run.executor_version = REACT_VERSION if use_react else VERSION
     run.agent_role, run.stage = "coordinator", "planning"
     run.agent_spec = load_agent("coordinator").model_dump(mode="json")
     run.input = {
@@ -103,11 +114,11 @@ def configure(run, project):
     if (
         run.skill_name in IMAGE_METHODS
         and cfg.image_content_pipeline_enabled
-        and run.input.get("image_action") in {"sample", "all", "slide"}
+        and run.input.get("image_action") in {"sample", "all", "slide", "prepare"}
     ):
         from app.modules.image_decks.content_center import project_context
 
-        run.input["image_pipeline_version"] = 5
+        run.input["image_pipeline_version"] = 6 if use_react else 5
         run.input["content_context"] = project_context(project)
         run.input["content_context"]["text_model_config"] = run.input["text_model_config"]
         run.input["content_context"]["role_specs"] = {
@@ -126,8 +137,8 @@ def configure(run, project):
     run.input_hash = fingerprint(run.input)
     run.state = {
         **run.state,
-        "limits": root_limits(pages),
-        "budget_policy_version": 2,
+        "limits": root_limits(pages, react=use_react),
+        "budget_policy_version": 3 if use_react else 2,
         "usage": {
             "model_calls": 0,
             "tool_calls": 0,
@@ -162,11 +173,11 @@ async def node(session, root, key, role, stage, data, deps=()):
         id=uuid.uuid4(),
         project_id=root.project_id,
         conversation_id=root.conversation_id,
-        request_key=f"node:{root.id}:{key}"[:100],
+        request_key=f"node:{root.id}:{fingerprint(key)[:32]}",
         skill_name=skill_name,
         skill=skill,
         execution_mode="multi",
-        executor_version=VERSION,
+        executor_version=root.executor_version,
         root_run_id=root.id,
         parent_run_id=root.id,
         agent_role=role,
@@ -194,6 +205,15 @@ async def node(session, root, key, role, stage, data, deps=()):
 async def initialize(run):
     """Freeze actual confirmed targets once; retries reuse this manifest."""
     if run.state.get("graph_initialized"):
+        return
+    if run.input.get("preparation_only"):
+        from app.modules.agents.leases import fenced
+        from app.modules.agents.react_scheduler import initialize_react_graph
+
+        async with async_session_factory() as session:
+            root = await fenced(session, run.id, run.lease_owner, run.fencing_token)
+            await initialize_react_graph(session, root)
+            await session.commit()
         return
     if run.input.get("workflow_phase") in {"outline_proposal", "outline_draft"}:
         from app.modules.agents.presentation_workflow import initialize_preparation
@@ -252,6 +272,12 @@ async def initialize(run):
             return
         root.input = {**run.input, "payloads": payloads, "revisions": revisions, "targets": targets}
         root.input_hash = fingerprint(root.input)
+        if root.executor_version == REACT_VERSION and root.input.get("image_action") != "review":
+            from app.modules.agents.react_scheduler import initialize_react_graph
+
+            await initialize_react_graph(session, root)
+            await session.commit()
+            return
         if root.input.get("image_action") == "review":
             from app.modules.image_decks.review_jobs import initialize_reviews
 
@@ -418,7 +444,17 @@ async def initialize(run):
 async def finish_root(session, project, root, status, error=None):
     root.status, root.finish_reason, root.error = status, status, error
     root.lease_owner, root.lease_until = None, None
-    if root.input.get("workflow_phase"):
+    if root.input.get("preparation_only"):
+        if project.outline and project.outline.content_preparation.get(
+            "context_hash"
+        ) == root.input.get("preparation_hash"):
+            if status != "completed":
+                project.outline.content_preparation = {
+                    **project.outline.content_preparation,
+                    "status": "failed",
+                    "message": error or "内容准备已停止，已完成内容仍可复用",
+                }
+    elif root.input.get("workflow_phase"):
         if status != "completed" and root.input["workflow_phase"] == "outline_proposal":
             project.outline_proposal = {
                 **project.outline_proposal,
@@ -573,6 +609,12 @@ async def advance(root_id):
             await finish_root(
                 session, project, root, "budget_exhausted", "整稿达到阶段耗时上限，已保存候选结果"
             )
+            await session.commit()
+            return
+        if root.executor_version == REACT_VERSION:
+            from app.modules.agents.react_scheduler import advance_react_graph
+
+            await advance_react_graph(session, project, root, state, children, now)
             await session.commit()
             return
         if root.input.get("workflow_phase"):

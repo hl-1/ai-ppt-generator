@@ -25,6 +25,7 @@ from app.modules.agents.models import AgentCall, AgentRun
 from app.modules.agents.native import draft_content, draft_design, review_candidates, with_evidence
 from app.modules.agents.orchestrator import (
     IMAGE_METHODS,
+    REACT_VERSION,
     VERSION,
     advance,
     cancel_tree,
@@ -58,10 +59,13 @@ class EvidenceAssessment(BaseModel):
 
 def chat_for(root, worker):
     cfg = get_settings()
-    if root.skill_name in IMAGE_METHODS:
-        model = worker.get("skill_chat_model") or create_skill_chat_model(
-            root.input["text_model_config"]
-        )
+    if root.skill_name in IMAGE_METHODS or root.input.get("generation_method") in IMAGE_METHODS:
+        frozen = root.input["text_model_config"]
+        model = worker.get("skill_chat_model")
+        from app.infrastructure.llm.skill import skill_model_config
+
+        if model is None or worker.get("skill_model_config", skill_model_config()) != frozen:
+            model = create_skill_chat_model(frozen)
         return StructuredChatClient(
             model=model, api_key=skill_api_key(), credential_name="SKILL_LLM_API_KEY"
         )
@@ -74,9 +78,12 @@ def chat_for(root, worker):
             "llm_timeout_seconds": frozen["timeout"],
         }
     )
-    return StructuredChatClient(
-        model=worker.get("chat_model") or create_chat_model(settings), api_key=cfg.llm_api_key
+    model = (
+        create_chat_model(settings)
+        if root.executor_version == REACT_VERSION
+        else (worker.get("chat_model") or create_chat_model(settings))
     )
+    return StructuredChatClient(model=model, api_key=cfg.llm_api_key)
 
 
 async def require_tool(run, name):
@@ -93,6 +100,10 @@ async def perform(run, root, refs, worker):
     cached = await planning_cache.lookup(run, root, refs)
     if cached is not None:
         return cached
+    if run.executor_version == REACT_VERSION and root.input.get("image_action") != "review":
+        from app.modules.agents.react_execution import perform_react
+
+        return await perform_react(run, root, refs, worker)
     return await _perform(run, root, refs, worker)
 
 
@@ -396,6 +407,9 @@ async def _perform(run, root, refs, worker):
             "evidence_conflicts": evidence.get("conflicts", []),
             "brief": payloads.get("deck_plan"),
             "previous": payloads.get("content"),
+            "specialist_artifacts": {
+                k: payloads[k] for k in ("flowchart", "visual_assets") if k in payloads
+            },
         }
         # Repair nodes inherit the evidence already bound to the previous content artifact.
         entries = evidence.get("entries") or payloads.get("content", {}).get("source_entries", [])
@@ -416,7 +430,12 @@ async def _perform(run, root, refs, worker):
             payloads["content"],
             sid,
             {"id": root.input["theme_id"], "overrides": root.input["theme_overrides"]},
-            feedback,
+            {
+                "issues": feedback,
+                "specialist_artifacts": {
+                    k: payloads[k] for k in ("flowchart", "visual_assets") if k in payloads
+                },
+            },
         )
     if run.stage == "assets":
         await require_tool(run, "generate_slide_image")
@@ -434,7 +453,16 @@ async def _perform(run, root, refs, worker):
             page,
             payloads["visual_system"],
             payloads["content"],
-            root.instruction + str(feedback or ""),
+            root.instruction
+            + json.dumps(
+                {
+                    "feedback": feedback,
+                    "specialist_artifacts": {
+                        k: payloads[k] for k in ("flowchart", "visual_assets") if k in payloads
+                    },
+                },
+                ensure_ascii=False,
+            ),
         )
     if run.stage == "image":
         await require_tool(run, "generate_slide_image")
@@ -473,9 +501,8 @@ async def _perform(run, root, refs, worker):
                         image_run.result, review_run.result
                     )
         else:
-            candidates = {
-                next(c["payload"]["slide"]["id"] for c in [ref]): ref["payload"] for ref in refs
-            }
+            by_producer = {ref["producer_run_id"]: ref["payload"] for ref in refs}
+            candidates = {sid: by_producer[rid] for sid, rid in root.state["design"].items()}
         sources = {s["ref"]: s for s in root.input["sources"]}
         for candidate in candidates.values():
             sources.update({s["ref"]: s for s in candidate.get("source_entries", [])})
@@ -567,7 +594,24 @@ async def _perform(run, root, refs, worker):
 
 async def projection(session, project, root, run, kind, result):
     """One-way compatibility projection, in the fenced artifact transaction."""
-    if root.input.get("workflow_phase") or root.skill_name not in IMAGE_METHODS:
+    if root.input.get("preparation_only"):
+        if (
+            kind == "content_batch_review"
+            and result.get("acceptable")
+            and project.outline
+            and project.outline.content_preparation.get("context_hash")
+            == root.input["preparation_hash"]
+        ):
+            preparation = copy.deepcopy(project.outline.content_preparation)
+            preparation.setdefault("pages", {}).update(result["pages"])
+            preparation["prepared_pages"] = len(preparation["pages"])
+            project.outline.content_preparation = preparation
+        return
+    if (
+        kind == "react_decision"
+        or root.input.get("workflow_phase")
+        or root.skill_name not in IMAGE_METHODS
+    ):
         return
     from app.modules.image_decks.service import signature
 
@@ -746,7 +790,7 @@ async def execute_multi_agent_run(worker, run_id):
     run = await claim(uuid.UUID(run_id))
     if run is None:
         return
-    if run.executor_version != VERSION:
+    if run.executor_version not in {VERSION, REACT_VERSION}:
         return
     root = run
     if run.root_run_id:
@@ -762,11 +806,13 @@ async def execute_multi_agent_run(worker, run_id):
         durable_run=run if run.root_run_id else None,
         state=copy.deepcopy(run.state),
         max_model_calls=50,
+        max_tool_calls=400,
         max_tokens=512000,
         timeout_seconds=run.state.get("elapsed_seconds", 0)
         + max(1, int((run.deadline - datetime.now(UTC)).total_seconds())),
     )
     context.state["task_instruction"] = run.instruction
+    context.state["react_executor"] = run.executor_version == REACT_VERSION
     parent = asyncio.current_task()
 
     async def record(kind, data, current):
@@ -784,7 +830,13 @@ async def execute_multi_agent_run(worker, run_id):
                 "stage": run.stage,
                 "page_id": run.input.get("page_id"),
             }
-            safe.update({k: data[k] for k in ("tool", "ok", "code", "usage") if k in data})
+            safe.update(
+                {
+                    k: data[k]
+                    for k in ("tool", "ok", "code", "usage", "call_id", "round")
+                    if k in data
+                }
+            )
             if data.get("tool") == "review_saved_slide":
                 safe.update(tool="review_saved_slide", version_id=data.get("version_id"))
                 if kind == "tool_completed":

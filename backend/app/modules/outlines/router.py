@@ -396,6 +396,11 @@ async def update_outline(
     )
     if prepare:
         outline.content_preparation = {"status": "preparing", "prepared_pages": 0}
+    from app.modules.image_decks.preparation_jobs import react_preparation_enabled
+
+    if prepare and react_preparation_enabled():
+        prepare = False
+        outline.content_preparation = {"status": "stale", "prepared_pages": 0}
     await session.commit()
     if prepare:
         try:
@@ -419,6 +424,7 @@ async def confirm_outline(
     body: OutlineRevisionRequest,
     project: OwnedProject,
     session: SessionDep,
+    queue: QueueDep,
 ) -> ProjectOutline:
     outline = _outline_or_404(project)
     if project.generation_method == "baoyu-slide-deck" and len(outline.pages) > 30:
@@ -452,7 +458,16 @@ async def confirm_outline(
     outline.status = "confirmed"
     outline.revision += 1
     project.status = "outline_ready"
+    from app.modules.image_decks.preparation_jobs import react_preparation_enabled
+
+    if project.generation_method in SKILL_METHODS and react_preparation_enabled():
+        from app.modules.image_decks.preparation_jobs import start_react_preparation
+
+        await start_react_preparation(session, project)
     await session.commit()
+    from app.modules.agents.outbox import flush
+
+    await flush(queue)
     await session.refresh(outline)
     return outline
 
@@ -474,6 +489,9 @@ async def unconfirm_outline(
     outline.status = "draft"
     outline.revision += 1
     project.status = "draft"
+    from app.modules.image_decks.preparation_jobs import stop_react_preparation
+
+    await stop_react_preparation(session, project, "用户取消大纲确认，已完成内容保留")
     await session.commit()
     await session.refresh(outline)
     return outline

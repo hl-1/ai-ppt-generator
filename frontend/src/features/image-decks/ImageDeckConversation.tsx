@@ -100,18 +100,21 @@ export function ImageDeckConversation({
           const repair = run.input.image_action === 'repair'
           const edit = run.input.image_action === 'edit'
           const review = run.input.image_action === 'review'
+          const prepare = run.input.preparation_only
           const instruction =
             run.instruction ||
-            (review ? '复核已有图片与来源' : repair ? '批量修复编号，保留现有画面' : sample ? '生成代表样张' : slide ? '重新生成这一页' : run.input.reuse_page_count ? '沿用已有结果继续' : '生成图片式 PPT')
+            (prepare ? '准备文案与讲稿' : review ? '复核已有图片与来源' : repair ? '批量修复编号，保留现有画面' : sample ? '生成代表样张' : slide ? '重新生成这一页' : run.input.reuse_page_count ? '沿用已有结果继续' : '生成图片式 PPT')
           const response = runIsActive(run)
             ? run.cancel_requested
               ? '正在取消任务…'
               : imageRunProgress(run, now)
             : run.status === 'cancelled'
-              ? review ? '本次复核已取消，已有图片已保留。' : repair || edit ? '本次修改已取消，已有版本已保留。' : '本次生成已取消，已有版本已保留。'
+              ? prepare ? '本次内容准备已停止，已完成内容已保留。' : review ? '本次复核已取消，已有图片已保留。' : repair || edit ? '本次修改已取消，已有版本已保留。' : '本次生成已取消，已有版本已保留。'
               : (run.error && (run.error.length > 100 ? review ? '上次复核未完成，请重新复核。' : '本次任务未通过，可展开查看原因。' : run.error)) ||
                 (run.status === 'completed'
-                  ? review
+                  ? prepare
+                    ? '文案、讲稿与必要的跨页审核已完成，可以开始生成图片。'
+                    : review
                     ? run.result?.message ?? '已有图片复核完成，可在右侧查看页面。'
                     : edit
                     ? run.result?.applied_version_id || run.result?.applied_versions ? '局部修改已保存为新版本。' : run.result?.message ?? '设计 Agent 已准备好局部修改预览，请检查后保存。'

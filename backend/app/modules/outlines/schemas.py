@@ -90,6 +90,8 @@ class PreparedOutlinePage(BaseModel):
 class OutlineContentPreparation(BaseModel):
     status: Literal["idle", "preparing", "ready", "stale", "failed"] = "idle"
     prepared_pages: int = 0
+    total_pages: int = 0
+    run_id: str | None = None
     groups: int = 0
     message: str = ""
     pages: dict[str, PreparedOutlinePage] = Field(default_factory=dict)

@@ -46,6 +46,7 @@ def public_run(run: AgentRun) -> RunPublic:
             "round",
             "local_round",
             "workflow_phase",
+            "preparation_only",
             "skill_session_id",
             "job_id",
         }
@@ -142,6 +143,10 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
         return old
     from app.modules.agents.orchestrator import assert_admission, enabled
 
+    if body.skill in {"baoyu-slide-deck", "codex-ppt"}:
+        from app.modules.image_decks.preparation_jobs import stop_react_preparation
+
+        await stop_react_preparation(session, project, "已转入用户发起的图片任务，沿用已准备内容")
     if enabled(body) and body.skill in {"slide-writing", "baoyu-slide-deck", "codex-ppt"}:
         await assert_admission(session, project)
     else:
@@ -245,9 +250,18 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
         state={},
         event_seq=0,
     )
-    if body.skill == "slide-writing" and enabled(body):
+    if enabled(body) and (
+        body.skill == "slide-writing"
+        or (
+            body.skill == "outline-planning"
+            and project.generation_method in {"codex-ppt", "baoyu-slide-deck"}
+            and get_settings().agent_react_enabled
+        )
+    ):
         from app.modules.agents.orchestrator import configure
 
+        if body.skill == "outline-planning":
+            run.input = {**run.input, "workflow_phase": "outline_draft"}
         configure(run, project)
     session.add(run)
     await session.flush()
@@ -352,9 +366,22 @@ async def track_domain_run(session, project, skill_name, prepared, request_key):
         state={"prepared": prepared, "legacy_domain": True},
         event_seq=0,
     )
-    if enabled() and skill_name == "slide-writing":
+    if enabled() and (
+        skill_name == "slide-writing"
+        or (
+            skill_name == "outline-planning"
+            and project.generation_method in {"codex-ppt", "baoyu-slide-deck"}
+            and get_settings().agent_react_enabled
+        )
+    ):
         from app.modules.agents.orchestrator import configure
 
+        if skill_name == "outline-planning":
+            run.input = {
+                **run.input,
+                "workflow_phase": "outline_draft",
+                "job_id": prepared["job_id"],
+            }
         configure(run, project)
     session.add(run)
     await session.flush()

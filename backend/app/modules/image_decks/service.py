@@ -145,6 +145,9 @@ async def create_image_run(session, project, body):
         raise HTTPException(422, "请先配置独立的 SKILL_LLM_API_KEY，两个 Skill 不使用默认 LLM 配置")
     if body.image_action == "slide" and not body.slide_id:
         raise HTTPException(422, "请选择要重新生成的页面")
+    from app.modules.image_decks.preparation_jobs import stop_react_preparation
+
+    await stop_react_preparation(session, project, "已转入用户发起的生成任务，沿用已准备内容")
     active = await session.scalar(
         select(AgentRun.id).where(
             AgentRun.project_id == project.id, AgentRun.status.in_(["queued", "running"])
