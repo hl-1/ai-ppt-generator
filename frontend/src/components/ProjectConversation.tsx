@@ -1,7 +1,7 @@
 import { projectTitle } from '@/features/projects/title'
 import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Loader2, Monitor } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { request } from '@/api/client'
 import { AssistantMessage, ConversationHeader } from '@/components/WorkspaceLayout'
 import { Button } from '@/components/ui/Button'
@@ -9,7 +9,8 @@ import type { OutlineReviewStatus } from '@/features/outline/review'
 import type { Outline } from '@/features/outline/types'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
-import { AgentTaskCenter } from '@/features/agents/AgentTaskCenter'
+import { sourceMessageText } from '@/features/projects/sourceMessages'
+import { OutlineExecutionActivity } from '@/features/outline/OutlineExecutionActivity'
 
 export function ProjectBrief({
   project,
@@ -17,12 +18,14 @@ export function ProjectBrief({
   ready = false,
   showAssistant = true,
   planning = false,
+  activity,
 }: {
   project: ProjectDetail
   outline?: Outline | null
   ready?: boolean
   showAssistant?: boolean
   planning?: boolean
+  activity?: ReactNode
 }) {
   const instructions = useQuery({
     queryKey: ['projects', project.id, 'instructions'],
@@ -34,13 +37,13 @@ export function ProjectBrief({
   const response = planning || outline?.status === 'generating'
     ? planningMessage
     : !outline
-      ? '输入材料已保存，可以在右侧开始生成大纲。'
+      ? '输入材料已保存，可以在这里开始生成大纲。'
       : ready
         ? '演示文稿已生成。你可以在右侧预览，或告诉我当前这一页需要怎样调整。'
         : outline.status === 'failed'
-          ? '大纲生成遇到了问题，请查看右侧的原因并重试。'
+          ? '大纲生成遇到了问题，可以查看上方执行记录中的原因并重试。'
           : outline.status === 'cancelled'
-            ? '本次生成已取消，输入材料仍然保留。你可以在右侧重新生成。'
+            ? '本次生成已取消，输入材料仍然保留。你可以在这里重新生成。'
             : outline.status === 'confirmed'
               ? '大纲已确认。你可以在右侧查看生成进度和页面，完成后继续修改。'
               : '大纲已经整理好。可以调整标题、要点与顺序，确认后生成 PPT。'
@@ -54,7 +57,9 @@ export function ProjectBrief({
           minute: '2-digit',
         })}
       </p>
-      {project.sources.map((source) => (
+      {project.sources.map((source) => {
+        const message = sourceMessageText(source)
+        return source.kind !== 'document' && !message ? null : (
         <div key={source.id} className="flex justify-end">
           <div className="max-w-[94%] rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6 text-ink">
             {source.kind === 'document' ? (
@@ -64,16 +69,13 @@ export function ProjectBrief({
               </span>
             ) : (
               <p className="whitespace-pre-wrap break-words">
-                {source.sections
-                  .map((section) => section.text)
-                  .join('\n')
-                  .slice(0, 600) || projectTitle(project)}
-                {source.char_count > 600 && <span className="text-ink-muted">…</span>}
+                {message.slice(0, 600)}
+                {message.length > 600 && <span className="text-ink-muted">…</span>}
               </p>
             )}
           </div>
         </div>
-      ))}
+      )})}
       {instructions.data?.map((instruction) => (
         <div key={instruction.id} className="flex justify-end">
           <div className="max-w-[94%] rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">
@@ -82,6 +84,7 @@ export function ProjectBrief({
           </div>
         </div>
       ))}
+      {activity}
       {showAssistant && (
         <AssistantMessage>
           <p>{response}</p>
@@ -242,7 +245,8 @@ export function OutlineConversation({
         }
       />
       <div ref={scrollRef} className="conversation-scroll">
-        <ProjectBrief project={project} outline={outline} showAssistant={!proposalReady} planning={busy} />
+        <ProjectBrief project={project} outline={outline} showAssistant={!proposalReady && !outline?.execution} planning={busy}
+          activity={<OutlineExecutionActivity project={project} onContinue={() => proposalRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />} />
         {proposalReady && (
           <div ref={proposalRef} className="mt-5">
             <AssistantMessage>
@@ -307,7 +311,6 @@ export function OutlineConversation({
             </AssistantMessage>
           </div>
         )}
-        <div className="mt-4"><AgentTaskCenter projectId={project.id} /></div>
         {update.isError && (
           <p
             role="alert"

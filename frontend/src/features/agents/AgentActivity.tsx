@@ -17,9 +17,10 @@ const toolActions: Record<string, readonly [LucideIcon, string]> = {
   validate_slide: [ClipboardCheck, '检查'], review_deck: [ClipboardCheck, '检查'],
   search_project_sources: [Search, '检索'], search_web: [Search, '搜索'],
   generate_image: [Image, '生成'], generate_slide_image: [Image, '生成'],
+  generate_outline: [Layers, '生成'], validate_outline: [ClipboardCheck, '检查'],
 }
 
-function EventRows({ projectId, run, enabled }: { projectId: string; run: AgentRun; enabled: boolean }) {
+export function AgentEventRows({ projectId, run, enabled }: { projectId: string; run: AgentRun; enabled: boolean }) {
   const { events, error } = useAgentEvents(projectId, run, enabled)
   const entries = activityEntries(events, runIsActive(run))
   return <>
@@ -43,7 +44,10 @@ function EventRow({ entry }: { entry: ActivityEntry }) {
           : <ToolIcon aria-hidden="true" className="size-3.5 shrink-0" />}
       <span className="activity-type activity-type-tool">工具</span>
       <span className={cn('activity-action', entry.status === 'failed' && 'text-negative')}>{status}</span>
-      <span className="min-w-0 truncate text-ink-muted/80" title={entry.label}>{target}</span>
+      <span className="activity-row-content">
+        {target !== entry.name && <span className="break-words text-ink-muted/80">{target}</span>}
+        <code className="activity-executor-name">{entry.name}</code>
+      </span>
       <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/tool:rotate-180" />
     </summary>
     <div className="activity-detail">
@@ -65,16 +69,18 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
         : <Bot aria-hidden="true" className="size-3.5 shrink-0 text-teal-700/80" />}
       <span className="activity-type activity-type-agent">智能体</span>
       <span className={cn('activity-action', ['failed', 'waiting_user', 'budget_exhausted'].includes(status) && 'text-negative')}>{statusLabels[status] ?? status}</span>
-      <span className="min-w-0 truncate" title={`${roleLabels[child.agent_role ?? ''] ?? '项目智能体'} · ${stageLabels[child.stage ?? ''] ?? child.stage ?? '处理任务'}`}>
-        {roleLabels[child.agent_role ?? ''] ?? '项目智能体'}
-        {child.input.page_position ? <span className="ml-1.5 text-ink-muted/75">第 {child.input.page_position} 页</span> : null}
+      <span className="activity-row-content">
+        <span className="break-words">{roleLabels[child.agent_role ?? ''] ?? child.agent_role ?? child.skill_name}
+          {child.input.page_position ? <span className="ml-1.5 text-ink-muted/75">第 {child.input.page_position} 页</span> : null}
+        </span>
+        <code className="activity-executor-name">{child.agent_role ?? child.skill_name}{child.stage ? ` · ${child.stage}` : ''}</code>
       </span>
       <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/agent:rotate-180" />
     </summary>
     <div className="activity-detail">
       <p className="mb-1">{stageLabels[child.stage ?? ''] ?? child.stage}{child.input.page_title ? ` · ${child.input.page_title}` : ''}</p>
       {child.error && <p className="mb-2 whitespace-pre-wrap break-words text-negative">{child.error}</p>}
-      {open && <EventRows key={child.id} projectId={projectId} run={child} enabled={open} />}
+      {open && <AgentEventRows key={child.id} projectId={projectId} run={child} enabled={open} />}
     </div>
   </details>
 }
@@ -117,7 +123,7 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
         <span className="activity-action">{run.status === 'queued' ? '等待调用' : '已调用'}</span>
         <code className="min-w-0 truncate text-xs">{run.skill_name}</code>
       </div>
-      <EventRows key={run.id} projectId={projectId} run={run} enabled={open} />
+      <AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open} />
       {children.isPending && run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">正在读取协作记录…</p>}
       {children.error && <p role="alert" className="activity-line text-negative">{errorMessage(children.error)}</p>}
       {children.data?.map((child) => <AgentRow key={child.id} child={child} root={run} projectId={projectId} />)}

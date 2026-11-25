@@ -80,6 +80,7 @@ export default function ProjectDetailPage() {
   ) : (
     <WorkspaceLayout
       key={projectId}
+      previewAvailable={outline.data?.status === 'draft'}
       chat={
         <OutlineConversation
           project={project.data}
@@ -92,11 +93,11 @@ export default function ProjectDetailPage() {
         />
       }
     >
-      <OutlineWorkspace
+      {outline.data?.status === 'draft' && <OutlineWorkspace
         project={project.data}
         reviewRef={reviewRef}
         onReviewStatusChange={setReviewStatus}
-      />
+      />}
     </WorkspaceLayout>
   )
 }

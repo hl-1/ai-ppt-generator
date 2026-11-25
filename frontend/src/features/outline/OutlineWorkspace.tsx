@@ -13,12 +13,10 @@ import { WorkbenchHeader } from '@/components/WorkbenchHeader'
 import { Button } from '@/components/ui/Button'
 import {
   useGenerateOutline,
-  useCancelOutline,
   useOutline,
   useUpdateOutline,
 } from '@/features/outline/api'
 import { outlineRequestErrorMessage } from '@/features/outline/errors'
-import { OutlineExecutionView } from '@/features/outline/OutlineExecutionView'
 import {
   INITIAL_REVIEW_STATUS,
   type OutlineReviewHandle,
@@ -26,7 +24,6 @@ import {
 } from '@/features/outline/review'
 import type { Outline, OutlinePage } from '@/features/outline/types'
 import { useConfirmAndGenerate } from '@/features/outline/useConfirmAndGenerate'
-import { useOutlineProgress } from '@/features/outline/useOutlineProgress'
 import { useUpdateProject } from '@/features/projects/api'
 import { PAGE_COUNT_RANGE, type ProjectDetail } from '@/features/projects/types'
 import { moveItem, useDragSort } from '@/hooks/useDragSort'
@@ -48,17 +45,7 @@ export function OutlineWorkspace({
   onReviewStatusChange?: (status: OutlineReviewStatus) => void
 }) {
   const outlineQuery = useOutline(project.id)
-  const generate = useGenerateOutline(project.id)
-  const cancel = useCancelOutline(project.id)
   const outline = outlineQuery.data ?? null
-  const progress = useOutlineProgress(project.id, outline?.status === 'generating', outline?.job_id)
-  const [executionJobId, setExecutionJobId] = useState<string | null>(null)
-  const snapshot = outline?.execution ?? null
-  const streamed = progress.event?.execution
-  const execution =
-    streamed && (!snapshot || Date.parse(streamed.updated_at) > Date.parse(snapshot.updated_at))
-      ? streamed
-      : snapshot
 
   if (outlineQuery.isPending) {
     return (
@@ -71,61 +58,24 @@ export function OutlineWorkspace({
     )
   }
 
-  const reviewing = outline?.status === 'draft'
-  const showExecution = !reviewing || executionJobId === (outline.job_id ?? outline.id)
-  return (
-    <>
-      {reviewing && (
-        <div className={showExecution ? 'hidden' : 'contents'}>
-          <OutlineEditor
-            key={outline.job_id ?? outline.id}
-            project={project}
-            outline={outline}
-            reviewRef={reviewRef}
-            onReviewStatusChange={onReviewStatusChange}
-            onReviewExecution={() => setExecutionJobId(outline.job_id ?? outline.id)}
-          />
-        </div>
-      )}
-      {showExecution && (
-        <Shell title={projectTitle(project)} plain>
-          <OutlineExecutionView
-            project={project}
-            outline={outline}
-            execution={execution}
-            connectionError={progress.connectionError}
-            queryError={outlineQuery.error}
-            refreshing={outlineQuery.isFetching}
-            onRefresh={() => void outlineQuery.refetch()}
-            onRetry={() => {
-              cancel.reset()
-              generate.mutate()
-            }}
-            retryPending={generate.isPending}
-            requestError={cancel.error ?? generate.error}
-            onCancel={() => {
-              generate.reset()
-              cancel.mutate()
-            }}
-            cancelPending={cancel.isPending}
-            onContinue={() => setExecutionJobId(null)}
-          />
-        </Shell>
-      )}
-    </>
-  )
+  if (!outline || outline.status !== 'draft') return null
+  return <OutlineEditor
+    key={outline.job_id ?? outline.id}
+    project={project}
+    outline={outline}
+    reviewRef={reviewRef}
+    onReviewStatusChange={onReviewStatusChange}
+  />
 }
 
 function OutlineEditor({
   project,
   outline,
-  onReviewExecution,
   reviewRef,
   onReviewStatusChange,
 }: {
   project: ProjectDetail
   outline: Outline
-  onReviewExecution: () => void
   reviewRef?: Ref<OutlineReviewHandle>
   onReviewStatusChange?: (status: OutlineReviewStatus) => void
 }) {
@@ -309,20 +259,6 @@ function OutlineEditor({
     >
       <div className="outline-editor-grid">
         <div className="min-w-0">
-          {outline.execution && (
-            <div className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line pb-4 text-sm text-ink-muted">
-              <span className="inline-flex items-center gap-1.5 text-positive">
-                <Check className="size-4" />
-                已生成并保存 {outline.pages.length} 页大纲
-              </span>
-              {outline.execution.stages.some((stage) => stage.status === 'partial') && (
-                <span className="text-warning">旅行资料仍有待核实项</span>
-              )}
-              <button className="text-accent hover:underline" onClick={onReviewExecution}>
-                查看生成记录
-              </button>
-            </div>
-          )}
           {project.report_brief?.scenario === 'travel_plan' && <TravelPanel project={project} />}
           <div className="mb-5">
             <h2 className="text-xl font-semibold tracking-tight">确认大纲</h2>

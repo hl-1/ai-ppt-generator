@@ -15,13 +15,13 @@ import { cn } from '@/lib/utils'
 
 const CHAT_WIDTH_KEY = 'aippt.workspace.chat-width'
 const PREVIEW_OPEN_KEY = 'aippt.workspace.preview-open'
-const WorkspaceContext = createContext<{ previewOpen: boolean; togglePreview: () => void } | null>(
+const WorkspaceContext = createContext<{ previewOpen: boolean; previewAvailable: boolean; togglePreview: () => void } | null>(
   null,
 )
 
 export function PreviewToggle({ placement = 'chat', showLabel = false, onToggle }: { placement?: 'chat' | 'preview'; showLabel?: boolean; onToggle?: () => void }) {
   const workspace = useContext(WorkspaceContext)
-  if (!workspace || (placement === 'chat' && workspace.previewOpen)) return null
+  if (!workspace || !workspace.previewAvailable || (placement === 'chat' && workspace.previewOpen)) return null
   const label = workspace.previewOpen ? '收起预览' : '展开预览'
   return (
     <button
@@ -57,6 +57,7 @@ export function WorkspaceLayout({
   initialPane = 'chat',
   chatLabel = '对话',
   paneRequest,
+  previewAvailable = true,
 }: {
   chat: ReactNode
   children: ReactNode
@@ -64,6 +65,7 @@ export function WorkspaceLayout({
   initialPane?: 'chat' | 'preview'
   chatLabel?: string
   paneRequest?: { pane: 'chat' | 'preview'; key: number }
+  previewAvailable?: boolean
 }) {
   const [pane, setPane] = useState(initialPane)
   const [previewOpen, setPreviewOpen] = useState(() => {
@@ -201,7 +203,8 @@ export function WorkspaceLayout({
   return (
     <WorkspaceContext
       value={{
-        previewOpen,
+        previewOpen: previewAvailable && previewOpen,
+        previewAvailable,
         togglePreview: () => {
           focusPreviewToggle.current = true
           setPreviewOpen((value) => !value)
@@ -211,8 +214,9 @@ export function WorkspaceLayout({
       <div
         ref={layoutRef}
         className={cn('workspace-layout', header && 'workspace-layout-with-header')}
-        data-mobile-pane={pane}
-        data-preview-open={previewOpen}
+        data-mobile-pane={previewAvailable ? pane : 'chat'}
+        data-preview-open={previewAvailable && previewOpen}
+        data-preview-available={previewAvailable}
         data-resizing={resizing || undefined}
         style={style}
       >
@@ -223,14 +227,14 @@ export function WorkspaceLayout({
             <PanelLeftOpen className="size-3.5" />
             {chatLabel}
           </button>
-          <button
+          {previewAvailable && <button
             type="button"
             aria-pressed={pane === 'preview'}
             onClick={() => setPane('preview')}
           >
             <Monitor className="size-3.5" />
             预览
-          </button>
+          </button>}
         </div>
         <section ref={chatRef} className="workspace-chat" aria-label={`创作${chatLabel}`}>
           {chat}

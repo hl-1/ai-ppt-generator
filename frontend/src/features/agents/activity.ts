@@ -22,6 +22,7 @@ export const statusLabels: Record<string, string> = {
 }
 
 export const toolLabels: Record<string, string> = {
+  generate_outline: '生成大纲', validate_outline: '检查大纲',
   inspect_slide_text: '识别页面文字', edit_slide_regions: '修改选中内容',
   erase_slide_regions: '清除选中内容', replace_slide_text: '替换页面文字',
   review_saved_slide: '复核图片与来源', search_project_sources: '检索项目资料',
