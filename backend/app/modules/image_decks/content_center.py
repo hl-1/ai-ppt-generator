@@ -21,6 +21,7 @@ from app.infrastructure.database.session import async_session_factory, engine
 from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.llm.errors import InvalidModelOutputError
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key, skill_model_config
+from app.modules.agents.budgets import root_limits
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.registry import AgentSpec, load_agent
 from app.modules.agents.runtime import ExecutionContext, execution_context
@@ -667,10 +668,11 @@ async def prepare_outline(project_id, context, client, checkpoint):
     parent = execution_context.get()
     token = None
     if parent is None:
+        limits = root_limits(len(context["pages"]))
         local = ExecutionContext(
             skill=load_agent("coordinator").skills["outline-planning"],
-            max_model_calls=12 + len(context["pages"]) * 4,
-            max_tokens=min(6_000_000, 128000 * len(context["pages"])),
+            max_model_calls=limits["model_calls"],
+            max_tokens=limits["tokens"],
             timeout_seconds=get_settings().skill_deck_timeout_seconds,
         )
         token = execution_context.set(local)

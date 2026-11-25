@@ -25,6 +25,7 @@ from app.infrastructure.llm.errors import (
 )
 from app.infrastructure.llm.factory import create_outline_generator
 from app.infrastructure.llm.skill import SKILL_METHODS
+from app.modules.agents.runtime import BudgetExhausted, execution_context
 from app.modules.outlines.errors import outline_failure, travel_service_issue
 from app.modules.outlines.inputs import project_input_signature
 from app.modules.outlines.models import ProjectOutline
@@ -326,6 +327,9 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
         if retry is not None:
             raise retry from error
         await _save_failed(project_uuid, job_id, error_code, stage=current_stage, attempt=attempt)
+        if isinstance(error, BudgetExhausted) and execution_context.get() is not None:
+            # The enclosing executor must also finish as budget_exhausted.
+            raise
         return
 
     await publish_outline_event(
@@ -753,6 +757,8 @@ async def _progress(
 
 
 def _error_code(error: Exception, stage: OutlineStage) -> OutlineErrorCode:
+    if isinstance(error, BudgetExhausted):
+        return "budget_exhausted"
     if stage == "travel_research":
         return (
             "travel_timeout"

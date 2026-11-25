@@ -3418,7 +3418,7 @@ export interface components {
              */
             attempt: number;
             /** Error Code */
-            error_code?: ("queue_unavailable" | "input_load_failed" | "input_missing" | "travel_research_failed" | "travel_timeout" | "llm_not_configured" | "model_timeout" | "model_unavailable" | "model_auth_failed" | "model_rate_limited" | "model_request_rejected" | "invalid_model_output" | "invalid_outline" | "save_failed" | "unknown") | null;
+            error_code?: ("queue_unavailable" | "input_load_failed" | "input_missing" | "travel_research_failed" | "travel_timeout" | "llm_not_configured" | "model_timeout" | "model_unavailable" | "model_auth_failed" | "model_rate_limited" | "model_request_rejected" | "invalid_model_output" | "invalid_outline" | "budget_exhausted" | "save_failed" | "unknown") | null;
         };
         /** OutlineIssue */
         OutlineIssue: {
@@ -3508,7 +3508,7 @@ export interface components {
             job_id: string | null;
             execution?: components["schemas"]["OutlineExecution"] | null;
             /** Error Code */
-            error_code: ("queue_unavailable" | "input_load_failed" | "input_missing" | "travel_research_failed" | "travel_timeout" | "llm_not_configured" | "model_timeout" | "model_unavailable" | "model_auth_failed" | "model_rate_limited" | "model_request_rejected" | "invalid_model_output" | "invalid_outline" | "save_failed" | "unknown") | null;
+            error_code: ("queue_unavailable" | "input_load_failed" | "input_missing" | "travel_research_failed" | "travel_timeout" | "llm_not_configured" | "model_timeout" | "model_unavailable" | "model_auth_failed" | "model_rate_limited" | "model_request_rejected" | "invalid_model_output" | "invalid_outline" | "budget_exhausted" | "save_failed" | "unknown") | null;
             /** Error */
             error: string | null;
             /**
@@ -3555,7 +3555,7 @@ export interface components {
              */
             attempt: number;
             /** Error Code */
-            error_code?: ("queue_unavailable" | "input_load_failed" | "input_missing" | "travel_research_failed" | "travel_timeout" | "llm_not_configured" | "model_timeout" | "model_unavailable" | "model_auth_failed" | "model_rate_limited" | "model_request_rejected" | "invalid_model_output" | "invalid_outline" | "save_failed" | "unknown") | null;
+            error_code?: ("queue_unavailable" | "input_load_failed" | "input_missing" | "travel_research_failed" | "travel_timeout" | "llm_not_configured" | "model_timeout" | "model_unavailable" | "model_auth_failed" | "model_rate_limited" | "model_request_rejected" | "invalid_model_output" | "invalid_outline" | "budget_exhausted" | "save_failed" | "unknown") | null;
             /** Issues */
             issues?: components["schemas"]["OutlineIssue"][];
         };
@@ -5764,7 +5764,7 @@ export interface components {
             /** Stage Status */
             stage_status?: ("pending" | "started" | "succeeded" | "partial" | "retrying" | "failed" | "cancelled") | null;
             /** Error Code */
-            error_code?: ("queue_unavailable" | "input_load_failed" | "input_missing" | "travel_research_failed" | "travel_timeout" | "llm_not_configured" | "model_timeout" | "model_unavailable" | "model_auth_failed" | "model_rate_limited" | "model_request_rejected" | "invalid_model_output" | "invalid_outline" | "save_failed" | "unknown") | null;
+            error_code?: ("queue_unavailable" | "input_load_failed" | "input_missing" | "travel_research_failed" | "travel_timeout" | "llm_not_configured" | "model_timeout" | "model_unavailable" | "model_auth_failed" | "model_rate_limited" | "model_request_rejected" | "invalid_model_output" | "invalid_outline" | "budget_exhausted" | "save_failed" | "unknown") | null;
             /** Job Id */
             job_id?: string | null;
             /** Timestamp */

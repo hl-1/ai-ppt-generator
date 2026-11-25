@@ -59,6 +59,11 @@ ERRORS: dict[OutlineErrorCode, tuple[str, str, bool]] = {
         "请重新生成；持续失败时联系管理员检查生成规则。",
         True,
     ),
+    "budget_exhausted": (
+        "大纲生成达到任务预算上限",
+        "请减少页数或缩小材料范围后重新生成；持续失败时联系管理员调整任务预算。",
+        False,
+    ),
     "save_failed": ("生成结果未能保存", "请检查项目设置是否在生成期间被修改，然后重新生成。", True),
     "unknown": ("任务执行异常", "请重新生成；持续失败时提供任务编号联系管理员。", True),
 }

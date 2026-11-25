@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import httpx
+from arq import Retry
 from langchain_core.tools import tool
 from sqlalchemy import select
 
@@ -192,9 +194,22 @@ def build_tools(run: AgentRun, worker: dict):
         async def execute():
             from app.modules.outlines.models import ProjectOutline
             from app.modules.outlines.tasks import generate_outline as generate
+            from app.worker.retry import MAX_TRIES
 
             state = await prepare_domain(run, "outline")
-            await generate({**worker, "job_try": 1}, str(run.project_id), state["job_id"])
+            # This domain workflow runs inside an agent job, so its ARQ retry
+            # must be handled here rather than failing the enclosing executor.
+            for attempt in range(1, MAX_TRIES + 1):
+                context.check_budget()
+                try:
+                    await generate(
+                        {**worker, "job_try": attempt}, str(run.project_id), state["job_id"]
+                    )
+                    break
+                except Retry as retry:
+                    if attempt == MAX_TRIES:
+                        raise
+                    await asyncio.sleep((retry.defer_score or 0) / 1000)
             async with async_session_factory() as session:
                 row = await session.scalar(
                     select(ProjectOutline).where(ProjectOutline.project_id == run.project_id)

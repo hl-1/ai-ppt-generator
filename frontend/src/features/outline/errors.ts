@@ -16,6 +16,7 @@ const OUTLINE_ERROR_MESSAGES: Record<OutlineErrorCode, string> = {
   model_request_rejected: 'AI 服务不接受当前请求，请联系管理员检查模型与参数。',
   invalid_model_output: 'AI 返回结果无法识别，请重新生成。',
   invalid_outline: '生成的大纲结构不完整，请重新生成。',
+  budget_exhausted: '大纲生成达到任务预算上限，请减少页数或缩小材料范围，或联系管理员调整预算。',
   save_failed: '大纲保存失败，请稍后重试。',
   unknown: '大纲生成失败，请稍后重试。',
 }

@@ -6,8 +6,12 @@ import httpx
 import pytest
 from arq import Retry
 from redis.exceptions import RedisError
+from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
+from app.modules.agents.models import AgentRun
+from app.modules.agents.tasks import execute_agent_run
 from app.modules.outlines.progress import publish_outline_event
 from app.modules.outlines.schemas import OutlineEvent
 from app.modules.outlines.tasks import _error_code, generate_outline
@@ -85,6 +89,39 @@ async def test_retry_feedback_records_attempt_and_then_clears_failure(client, qu
     assert completed["failure"] is None
     assert completed["retry_at"] is None
     assert any(entry["error_code"] == "invalid_model_output" for entry in completed["history"])
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_agent_outline_completes_domain_retries(client, queue, monkeypatch, persistent):
+    monkeypatch.setattr(get_settings(), "agent_runs_enabled", True)
+    headers = await _sign_up(client)
+    project, _ = await _start_generating(client, headers)
+
+    class FlakyGenerator(FakeGenerator):
+        calls = 0
+
+        async def generate(self, payload):
+            self.calls += 1
+            if persistent or self.calls == 1:
+                return await BrokenGenerator().generate(payload)
+            return await super().generate(payload)
+
+    async with async_session_factory() as session:
+        run = await session.scalar(
+            select(AgentRun).where(AgentRun.project_id == uuid.UUID(project["id"]))
+        )
+    generator = FlakyGenerator()
+    await execute_agent_run({"outline_generator": generator, "chat_model": object()}, str(run.id))
+    async with async_session_factory() as session:
+        done = await session.get(AgentRun, run.id)
+    outline = await _get(client, headers, project)
+    execution = outline["execution"]
+    assert generator.calls == 2
+    assert execution["attempt"] == 2 and execution["finished_at"]
+    assert execution["retry_at"] is None
+    assert done.status == ("failed" if persistent else "completed"), done.error
+    assert outline["status"] == ("failed" if persistent else "draft")
+    assert all(step["status"] != "retrying" for step in execution["stages"])
 
 
 async def test_final_failure_has_action_and_does_not_claim_retry(client, queue):

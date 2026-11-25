@@ -300,6 +300,87 @@ async def test_outline_prepares_final_copy_and_generation_reuses_it(client, monk
     assert len(images.calls) == 5
 
 
+@pytest.mark.parametrize("capped", [False, True])
+async def test_agent_outline_budgets_all_pages_and_reports_exhaustion(client, monkeypatch, capped):
+    from app.engine.content.outline import OutlineDraft, OutlinePageDraft
+    from app.modules.agents.runtime import execution_context
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "image_content_pipeline_enabled", True)
+    if capped:
+        monkeypatch.setattr(settings, "agent_budget_max_tokens", 70_000)
+    headers = await _sign_up(client)
+    base = await project(client, headers, "baoyu-slide-deck")
+    identity = uuid.UUID(base.rsplit("/", 1)[1])
+    async with async_session_factory() as session:
+        row = await session.get(Project, identity)
+        template = row.outline.pages[0]
+        seed_pages = [
+            {
+                **template,
+                "title": f"验证第 {i} 页",
+                "key_points": ["提高效率", "解释依据"],
+            }
+            for i in range(1, 17)
+        ]
+        row.page_count = 16
+        row.outline.status = "failed"
+        row.outline.pages = [
+            {**page, "key_points": ["提高效率", "解释依据"]} for page in row.outline.pages
+        ]
+        await session.commit()
+
+    usage = {"input_tokens": 34_000, "output_tokens": 1_000, "total_tokens": 35_000}
+
+    class OutlineGenerator:
+        async def generate(self, payload):
+            current = execution_context.get()
+            assert current.timeout_seconds == settings.skill_deck_timeout_seconds
+            await current.before_model(40_000)
+            await current.after_model(AIMessage(content="大纲", usage_metadata=usage), 40_000)
+            return OutlineDraft(pages=[OutlinePageDraft.model_validate(p) for p in seed_pages])
+
+    class MeteredContentModel(ContentModel):
+        def with_structured_output(self, schema, **kwargs):
+            chain = super().with_structured_output(schema, **kwargs)
+
+            async def invoke(inputs):
+                value = await chain.ainvoke(inputs)
+                value["raw"].usage_metadata = usage.copy()
+                return value
+
+            return RunnableLambda(invoke)
+
+    response = await client.post(base + "/outline/generate", headers=headers)
+    assert response.status_code == 202, response.text
+    async with async_session_factory() as session:
+        run = await session.scalar(select(AgentRun).where(AgentRun.project_id == identity))
+    model = MeteredContentModel()
+    await execute_agent_run(
+        {"skill_outline_generator": OutlineGenerator(), "skill_chat_model": model}, str(run.id)
+    )
+    async with async_session_factory() as session:
+        done = await session.get(AgentRun, run.id)
+    outline = (await client.get(base + "/outline", headers=headers)).json()
+    assert done.state["usage"]["tokens"] > 64_000
+    if capped:
+        assert done.status == "budget_exhausted", done.error
+        assert outline["status"] == "failed"
+        execution = outline["execution"]
+        assert execution["failure"]["code"] == "budget_exhausted"
+        assert execution["failure"]["stage"] == "validate"
+        assert not execution["failure"]["retryable"]
+        assert execution["retry_at"] is None and execution["finished_at"]
+        assert all(step["status"] != "retrying" for step in execution["stages"])
+        assert not any(name == "PreparedContentBatch" for name, _ in model.calls)
+    else:
+        assert done.status == "completed", done.error
+        assert outline["status"] == "draft", outline
+        assert len(outline["pages"]) == 16
+        assert outline["content_preparation"]["prepared_pages"] == 16
+        assert len(outline["content_preparation"]["pages"]) == 16
+
+
 async def test_edited_page_reuses_unchanged_drafts_and_background_prepares(client, monkeypatch):
     from app.modules.image_decks.preparation_jobs import prepare_outline_content
 

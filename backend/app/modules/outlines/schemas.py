@@ -27,6 +27,7 @@ OutlineErrorCode = Literal[
     "model_request_rejected",
     "invalid_model_output",
     "invalid_outline",
+    "budget_exhausted",
     "save_failed",
     "unknown",
 ]

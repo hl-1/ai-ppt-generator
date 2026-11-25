@@ -18,6 +18,7 @@ from app.infrastructure.database.session import async_session_factory, engine
 from app.infrastructure.llm.client import create_chat_model
 from app.infrastructure.llm.skill import SKILL_METHODS, create_skill_chat_model
 from app.modules.agents.adapters import build_tools, edit_proposal
+from app.modules.agents.budgets import root_limits
 from app.modules.agents.models import AgentArtifact, AgentMessage, AgentRun, AgentStep
 from app.modules.agents.runtime import (
     BudgetExhausted,
@@ -110,17 +111,30 @@ async def _execute(worker, run, connection):
         state["presentation_rules"] = run.input["presentation_rules"]
     state.setdefault("sources", run.input["sources"])
     image_deck = run.skill_name in {"baoyu-slide-deck", "codex-ppt"}
+    outline_planning = run.skill_name == "outline-planning"
     local_repair = image_deck and run.input.get("image_action") == "repair"
-    pages = run.input.get("page_count", 1) if run.skill_name == "slide-writing" or image_deck else 1
+    pages = (
+        run.input.get("page_count", 1)
+        if run.skill_name == "slide-writing" or image_deck or outline_planning
+        else 1
+    )
+    # Outline planning also prepares and independently reviews every page's copy.
+    # Use the same configured deck budget as the standalone content pipeline.
+    model_calls = 0 if local_repair else min(500, 12 + pages * 4)
+    tokens = 0 if local_repair else min(2_000_000, 64_000 * pages)
+    if outline_planning:
+        limits = root_limits(pages)
+        model_calls, tokens = limits["model_calls"], limits["tokens"]
     context = ExecutionContext(
         skill=skill,
         state=state,
-        max_model_calls=0 if local_repair else min(500, 12 + pages * 4),
+        max_model_calls=model_calls,
         max_tool_calls=max(48, pages * 2) if image_deck else 48,
-        max_tokens=0 if local_repair else min(2_000_000, 64_000 * pages),
+        max_tokens=tokens,
         timeout_seconds=(
             get_settings().skill_deck_timeout_seconds
             if image_deck
+            or (outline_planning and run.input.get("generation_method") in SKILL_METHODS)
             else get_settings().agent_timeout_seconds
         ),
     )
