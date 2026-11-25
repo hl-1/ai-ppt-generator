@@ -48,6 +48,7 @@ export interface ImagePage {
   title: string
   status: 'pending' | 'generating' | 'ready' | 'failed' | 'awaiting_review'
   stage?: 'planning' | 'image' | 'reviewing' | 'repairing' | 'ready' | 'failed' | 'awaiting_review'
+  failure_phase?: 'preparation' | 'image'
   url?: string
   prompt?: string
   speaker_notes: string
@@ -93,7 +94,7 @@ export interface ImageDeck {
   sample_approved?: boolean
   sample_candidate_version_id?: string | null
   fast_sample_available?: boolean
-  workflow_review?: { status: string; error?: string | null }
+  workflow_review?: { run_id?: string; status: string; error?: string | null }
   active_run_id?: string
   pages: ImagePage[]
   repair_page_ids?: string[]

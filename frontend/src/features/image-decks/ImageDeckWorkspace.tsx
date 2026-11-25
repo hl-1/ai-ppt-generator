@@ -1,7 +1,7 @@
 import { projectTitle } from '@/features/projects/title'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Loader2, Maximize2, Minimize2, Scan, StickyNote } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { request, requestBinary } from '@/api/client'
 import { WorkspaceLayout } from '@/components/WorkspaceLayout'
 import { Dialog } from '@/components/ui/Dialog'
@@ -9,7 +9,7 @@ import { ImageDeckNotes } from './ImageDeckNotes'
 import { ImageDeckFilmstrip } from './ImageDeckFilmstrip'
 import { ImageDeckPagePicker } from './ImageDeckPagePicker'
 import { ImageDeckProjectHeader } from './ImageDeckProjectHeader'
-import { cancelAgentRun, useAgentRuns } from '@/features/agents/api'
+import { cancelAgentRun, useAgentRecovery, useAgentRuns } from '@/features/agents/api'
 import { useOutline, useUnconfirmOutline } from '@/features/outline/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
@@ -18,6 +18,8 @@ import { ImageDeckConversation } from './ImageDeckConversation'
 import { ImageDeckCanvas } from './ImageDeckCanvas'
 import { imageRunProgress, useImageRunClock } from './runProgress'
 import { reviewReasons } from './reviewReasons'
+import { ImageRunRecovery } from './ImageRunRecovery'
+import { recoveryActionLabel, recoveryTitle } from './recovery'
 import {
   refreshImageDeck,
   currentImageVersion,
@@ -89,6 +91,12 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const notes = notesDrafts[notesKey] ?? page?.speaker_notes ?? ''
   const run = runs.data?.find((r) => r.id === state?.active_run_id)
   const active = !!state?.active_run_id
+  const failedRun = !active ? runs.data?.find((item) =>
+    item.id === state?.workflow_review?.run_id &&
+    ['failed', 'budget_exhausted'].includes(item.status) && !item.input.preparation_only,
+  ) : undefined
+  const recovery = useAgentRecovery(project.id, failedRun)
+  const retryKeys = useRef<Record<string, string>>({})
   const now = useImageRunClock(active)
   const starting = generation?.status === 'pending'
   useEffect(() => {
@@ -97,6 +105,20 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     return () => document.removeEventListener('fullscreenchange', update)
   }, [])
   const refresh = () => refreshImageDeck(cache, project.id)
+  const resume = useMutation({
+    mutationFn: async () => {
+      if (!failedRun || !recovery.data?.eligible) throw new Error('请先检查任务恢复条件')
+      const requestKey = retryKeys.current[failedRun.id] ??= crypto.randomUUID()
+      return request(`/projects/${project.id}/agent-runs/${failedRun.id}/retry`, {
+        method: 'POST', body: JSON.stringify({ request_key: requestKey }),
+      })
+    },
+    onSuccess: async () => {
+      if (failedRun) delete retryKeys.current[failedRun.id]
+      await refresh()
+    },
+    onError: () => void recovery.refetch(),
+  })
   const action = useMutation({
     mutationFn: ({
       path,
@@ -113,8 +135,8 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       }),
     onSuccess: refresh,
   })
-  const launch = (mode: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review', regenerateAll = false, samplePlanning: 'standard' | 'combined' = 'standard', reviewAll = false) => {
-    const slideId = page?.id
+  const launch = (mode: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review', regenerateAll = false, samplePlanning: 'standard' | 'combined' = 'standard', reviewAll = false, targetPageId?: string) => {
+    const slideId = targetPageId ?? page?.id
     generate.mutate(
       {
         request_key: crypto.randomUUID(),
@@ -158,7 +180,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       setTimeout(() => URL.revokeObjectURL(url), 10000)
     },
   })
-  const busy = active || starting || action.isPending || unconfirm.isPending
+  const busy = active || starting || action.isPending || unconfirm.isPending || resume.isPending || generate.isPending
   const sampleNeeded =
     project.generation_method === 'codex-ppt' && (!state?.sample_approved || state.stale)
   const reviewPassed = !state?.workflow_review || state.workflow_review.status === 'completed'
@@ -168,6 +190,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     !state.stale &&
     !sampleNeeded && reviewPassed && !active
   const error =
+    resume.error ??
     action.error ??
     generation?.error ??
     cancel.error ??
@@ -188,7 +211,17 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const reviewAvailable = (state?.review_page_count ?? 0) > 0
   const continuationLabel = resumeSaved ? '沿用已有结果继续' : '生成剩余页面'
   const runError =
-    !active && runs.data?.[0]?.skill_name === project.generation_method ? runs.data[0].error : null
+    failedRun?.error ?? null
+  const continueFailed = () => {
+    if (!failedRun || !recovery.data || busy) return
+    if (recovery.data.action === 'resume' && recovery.data.eligible) resume.mutate()
+    else if (recovery.data.action === 'restart') {
+      const mode = failedRun.input.image_action
+      launch(mode === 'sample' || mode === 'slide' || mode === 'review' ? mode : 'all', false, 'standard', false, failedRun.input.slide_id)
+    }
+  }
+  const recoveryCard = failedRun ? <ImageRunRecovery run={failedRun} recovery={recovery.data}
+    error={resume.error || recovery.error ? errorMessage(resume.error ?? recovery.error) : undefined} /> : undefined
   const activeProgress = run ? imageRunProgress(run, now) : '任务已排队，正在生成…'
   const statusText = starting
     ? '正在启动图片生成…'
@@ -234,6 +267,14 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     }
   } else if (starting) {
     primary = { label: '正在启动', disabled: true, pending: true, onSelect: () => {} }
+  } else if (failedRun) {
+    primary = {
+      label: recovery.data ? recoveryActionLabel(failedRun, recovery.data) : '正在检查恢复条件',
+      disabled: busy || !state?.configured || !recovery.data || recovery.data.action === 'none' ||
+        (recovery.data.action === 'resume' && !recovery.data.eligible),
+      pending: resume.isPending || recovery.isLoading,
+      onSelect: continueFailed,
+    }
   } else if (repairCount > 0) {
     primary = {
       label: `批量修复（${repairCount} 页）`,
@@ -297,7 +338,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   }
   if (project.generation_method === 'codex-ppt' && state?.sample_id) {
     moreActions.push({
-      label: '重新生成样张',
+      label: '重新发起样张任务',
       disabled: busy || !state.configured,
       hint: '生成新的代表样张，重新确认整份风格',
       onSelect: () => launch('sample'),
@@ -349,6 +390,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const taskNeedsAttention = !!(error || runError || repairCount || awaitingReview || state?.stale ||
     state?.text_configured === false || state?.image_configured === false || !reviewPassed)
   const detail = ready ? `已生成 ${pages.length} 页，可以预览和导出`
+    : failedRun ? recoveryTitle(failedRun, recovery.data)
     : statusText ?? (runError ? '生成失败，可查看原因后重试' : `已生成 ${completed} / ${pages.length} 页`)
 
   return (
@@ -410,6 +452,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
         chat={
           <ImageDeckConversation
             project={project} pages={pages} page={page} runs={runs.data ?? []} now={now}
+            recoveryRunId={failedRun?.id} recoveryCard={recoveryCard}
             ready={ready} busy={busy} starting={starting}
             error={selectionError ?? (staleSelections ? '部分选区对应的页面版本已更新，请移除这些选区后重新框选。' : error ? errorMessage(error) : undefined)}
             canRegenerate={(!!selections.length || !!page?.url) && !staleSelections && !busy && !!instruction.trim() && !!state?.text_configured && !state.stale}
@@ -480,8 +523,10 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
                         ? starting
                           ? '正在启动生成…'
                           : activeProgress
+                        : failedRun
+                          ? recoveryTitle(failedRun, recovery.data)
                         : page.status === 'failed'
-                          ? '本页生成失败，可在更多操作中重新生成。'
+                          ? page.failure_phase === 'preparation' ? '生成准备中断，尚未生成图片' : '本页生成未完成，请查看任务记录。'
                           : '页面尚未生成'}
                     </p>
                   </div>

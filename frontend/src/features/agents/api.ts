@@ -54,6 +54,26 @@ export interface AgentRun {
   paused_seconds?: number
   usage: Record<string, number>
   limits: Record<string, number>
+  failure?: { code: string; message: string; used?: number; requested?: number; limit?: number; stage?: string }
+}
+
+export interface AgentRecovery {
+  run_id: string
+  eligible: boolean
+  code: string
+  action: 'resume' | 'restart' | 'none'
+  message: string
+  failure: AgentRun['failure']
+  no_images_generated: boolean
+}
+
+export function useAgentRecovery(projectId: string, run?: AgentRun) {
+  return useQuery({
+    queryKey: [...agentRunsKey(projectId), run?.id, 'recovery', run?.status, run?.event_seq],
+    enabled: !!run && ['failed', 'budget_exhausted'].includes(run.status),
+    queryFn: () => request<AgentRecovery>(`/projects/${projectId}/agent-runs/${run!.id}/recovery`),
+    refetchInterval: run && ['failed', 'budget_exhausted'].includes(run.status) ? 15000 : false,
+  })
 }
 
 export const AGENT_UI_ENABLED = import.meta.env.VITE_AGENT_RUNS_ENABLED !== 'false'

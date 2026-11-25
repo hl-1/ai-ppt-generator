@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Image as ImageIcon, Loader2, Send, Scan, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/Button'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
 import { AgentActivity } from '@/features/agents/AgentActivity'
@@ -32,6 +32,8 @@ export function ImageDeckConversation({
   onClearSelections,
   onApplyEdit,
   onFixPage,
+  recoveryRunId,
+  recoveryCard,
 }: {
   project: ProjectDetail
   pages: ImagePage[]
@@ -54,6 +56,8 @@ export function ImageDeckConversation({
   onClearSelections: () => void
   onApplyEdit: (run: AgentRun) => void
   onFixPage: (id: string) => void
+  recoveryRunId?: string
+  recoveryCard?: ReactNode
 }) {
   const [historyLimit, setHistoryLimit] = useState(6)
   const historyRef = useRef<HTMLDivElement>(null)
@@ -78,6 +82,7 @@ export function ImageDeckConversation({
         aria-relevant="additions text"
         className="conversation-scroll space-y-7"
       >
+        {recoveryRunId && !visibleHistory.some((run) => run.id === recoveryRunId) && recoveryCard}
         {!history.length && <div className="text-sm leading-6 text-ink-soft">
           <p className="mb-2 flex items-center gap-2 font-medium text-ink">
             <ImageIcon className="size-4 text-accent" />
@@ -163,6 +168,7 @@ export function ImageDeckConversation({
                   onSelect={() => { close(); const target = pages.find((p) => p.position === item.position); if (target) onFixPage(target.id) }}>框选修复第 {item.position} 页</MenuItem>)}
               </MenuPopover>}
               {edit && <RunEditPreviews run={run} busy={busy} onApply={() => onApplyEdit(run)} onSelectPage={onSelectPage} />}
+              {run.id === recoveryRunId && recoveryCard}
               <AgentActivity key={run.id} projectId={project.id} run={run} />
             </article>
           )

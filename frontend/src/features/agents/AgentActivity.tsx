@@ -61,7 +61,7 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
     <summary className="activity-entity-row cursor-pointer list-none">
       <ActivityIdentity kind={child.agent_role ? 'agent' : 'skill'}
         name={child.agent_role ? roleLabels[child.agent_role] ?? child.agent_role : skillLabels[child.skill_name] ?? child.skill_name}
-        identifier={child.agent_role ?? child.skill_name}
+        identifier={`${child.agent_role ?? child.skill_name} · ${stageLabels[child.stage ?? ''] ?? child.stage ?? ''}`}
         description={[child.stage ? stageLabels[child.stage] ?? child.stage : '', child.input.page_position ? `第 ${child.input.page_position} 页` : ''].filter(Boolean).join(' · ')}
         status={statusLabels[status] ?? status} working={active} failed={['failed', 'waiting_user', 'budget_exhausted'].includes(status)} />
       <ChevronDown aria-hidden="true" className="activity-row-chevron activity-entity-chevron transition-transform group-open/agent:rotate-180" />
@@ -106,7 +106,9 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
       <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
     </summary>
     {open && <div className="activity-body">
-      <AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open} showSkill showAgent />
+      {run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">总体进度 · {statusLabels[run.status] ?? run.status}</p>}
+      <AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open}
+        showSkill={run.execution_mode !== 'multi'} showAgent={run.execution_mode !== 'multi'} />
       {children.isPending && run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">正在读取协作记录…</p>}
       {children.error && <p role="alert" className="activity-line text-negative">{errorMessage(children.error)}</p>}
       {children.data?.map((child) => <AgentRow key={child.id} child={child} root={run} projectId={projectId} />)}
