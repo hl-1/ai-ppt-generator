@@ -13,7 +13,12 @@ from app.modules.agents import outbox
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.leases import fenced
 from app.modules.agents.models import AgentArtifact, AgentDependency, AgentRun
-from app.modules.agents.react_capabilities import CAPABILITIES, stages_for
+from app.modules.agents.react_capabilities import (
+    CAPABILITIES,
+    SINGLE_STAGES,
+    stages_for,
+    validate_page_scope,
+)
 from app.modules.agents.runtime import execution_context
 from app.modules.agents.service import TERMINAL, add_event
 
@@ -170,38 +175,7 @@ async def delegate(run, stage, task_key, page_ids, dependency_keys, instruction,
         ids = list(dict.fromkeys(page_ids))
         if set(ids) - allowed or len(ids) != len(page_ids):
             raise ValueError("页面必须属于本次项目且不能重复")
-        single = {
-            "approved_content",
-            "content",
-            "design",
-            "assets",
-            "visual_plan",
-            "image",
-            "review_image",
-        }
-        if stage in single and (len(ids) != 1 or ids[0] not in root.state["targets"]):
-            raise ValueError("本阶段必须指定一个本次授权的目标页")
-        if stage in {"content_batch", "content_batch_review"} and not 1 <= len(ids) <= 3:
-            raise ValueError("内容生成和分片审核每批必须为 1–3 页")
-        if stage in {"content_research", "dependency_review"} and not ids:
-            raise ValueError("必须指定需要处理的页面")
-        if stage in {"flowchart", "visual_assets"} and not ids:
-            raise ValueError("辅助设计任务必须指定受益页面，后续内容或设计任务显式引用其依赖")
-        if (
-            stage
-            in {
-                "content_baseline",
-                "content_plan_review",
-                "visual_system",
-                "plan",
-                "sample_review",
-                "review",
-                "outline_proposal",
-                "outline_draft",
-            }
-            and ids
-        ):
-            raise ValueError("全局阶段的 page_ids 必须为空，执行器会绑定完整规划或交付范围")
+        validate_page_scope(stage, ids, root.state["targets"])
         if stage == "dependency_review" and any(
             not related_pages(root, sid) <= set(ids) for sid in ids
         ):
@@ -370,7 +344,7 @@ async def delegate(run, stage, task_key, page_ids, dependency_keys, instruction,
                 )
             },
         }
-        if stage in single:
+        if stage in SINGLE_STAGES:
             data["page_id"] = ids[0]
             data["reuse_saved"] = not old and ids[0] in root.input.get("saved_candidates", {})
         if stage == "review_image":

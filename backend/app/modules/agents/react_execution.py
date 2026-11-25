@@ -15,6 +15,7 @@ from app.modules.agents.contracts import EvidenceBundle, PageContentDraft, Revie
 from app.modules.agents.models import AgentRun
 from app.modules.agents.react_capabilities import (
     CAPABILITIES,
+    page_scope,
     stages_for,
 )
 from app.modules.agents.registry import AgentSpec
@@ -392,6 +393,7 @@ class RoleTools:
                         "role": CAPABILITIES[s][0],
                         "tool": CAPABILITIES[s][1],
                         "description": CAPABILITIES[s][2],
+                        "page_scope": page_scope(s),
                     }
                     for s in stages_for(role.root)
                 },
@@ -413,8 +415,13 @@ class RoleTools:
             }
 
         @tool
-        async def read_task_artifact(task_key: str = "current") -> dict:
-            """读取本次任务绑定的材料、候选、输出结构；协调角色也可读取子任务产物。"""
+        async def read_task_artifact(task_key: str = "current", source_ref: str = "") -> dict:
+            """读取绑定材料摘要、候选和输出结构；用 source_ref 按需读取精确来源全文。"""
+            if source_ref:
+                source = next((s for s in role.sources() if s["ref"] == source_ref), None)
+                if not source:
+                    raise ValueError("来源不存在，请使用检索返回的 ref")
+                return {"source": source}
             if task_key == "current":
                 role.candidate["read_current"] = True
                 pages = [
@@ -442,7 +449,7 @@ class RoleTools:
                     "native_inputs": native_inputs,
                     "sources": [
                         {
-                            k: s[k]
+                            k: (s[k][:1600] if k == "text" else s[k])
                             for k in ("ref", "text", "heading", "title", "url", "locator")
                             if k in s
                         }
@@ -491,7 +498,10 @@ class RoleTools:
             instruction: str = "",
             feedback: list[dict] | None = None,
         ) -> dict:
-            """委派专业 Agent 任务，依赖用已创建的 task_key；每批文案最多三页。"""
+            """委派任务；先 list_capabilities 查看 page_scope，全局阶段 page_ids=[]。
+
+            单页阶段指定一个目标页；文案批次 1–3 页。依赖只能引用成功创建的 task_key。
+            """
             from app.modules.agents.react_scheduler import delegate
 
             return await delegate(
@@ -512,7 +522,7 @@ class RoleTools:
             dependency_keys: list[str] | None = None,
             instruction: str = "",
         ) -> dict:
-            """将指定版本交给独立审核 Agent，可选规划、内容、跨页关系、图片或交付审核。"""
+            """独立审核；先查 page_scope，规划/交付/样张审核 page_ids=[]，分片审核 1–3 页。"""
             if stage not in {
                 "content_plan_review",
                 "content_batch_review",
@@ -591,19 +601,49 @@ class RoleTools:
 
             def wrapper(fn, async_, name):
                 async def invoke(**kwargs):
+                    search = name in {"search_project_sources", "search_web"}
+                    cache = role.candidate.setdefault("search_cache", {}) if search else {}
+                    cache_key = fingerprint([name, kwargs, role.root.input_hash])
+                    cached = cache.get(cache_key)
+                    if cached is not None:
+                        return {
+                            **cached,
+                            "cached": True,
+                            "new_evidence": 0,
+                            "guidance": "同一查询已检索过；请换关键词、按 ref 读取全文或报告缺口",
+                        }
                     value = await fn(**kwargs) if async_ else fn(**kwargs)
-                    if name in {"search_project_sources", "search_web"}:
-                        from app.modules.agents.contracts import fingerprint
-
+                    if search:
                         sources = value.get("matches", value.get("sources", []))
                         observed = role.candidate.setdefault("observed_sources", {})
+                        entries = []
+                        new = 0
                         for source in sources:
                             ref = source.get("ref") or "R:" + fingerprint(source)[:12]
+                            new += int(ref not in observed)
                             observed[ref] = {**source, "ref": ref}
-                        return {
-                            "entries": list(observed.values()),
+                            text = source.get("text", "")
+                            query = str(kwargs.get("query", "")).lower()
+                            start = max(0, text.lower().find(query) - 200) if query else 0
+                            entries.append(
+                                {
+                                    **source,
+                                    "ref": ref,
+                                    "text": text[start : start + 1200],
+                                    "truncated": len(text) > 1200,
+                                }
+                            )
+                        response = {
+                            "entries": entries,
+                            "new_evidence": new,
                             "available": value.get("available", True),
+                            "guidance": "用 read_task_artifact(source_ref=ref) 读原文并逐字引用"
+                            if new
+                            else "没有新证据；请更换关键词或报告 gaps，避免重复检索",
                         }
+                        if response["available"]:
+                            cache[cache_key] = response
+                        return response
                     from app.modules.agents.runtime import normalize_tool_result
 
                     normalized = normalize_tool_result(value)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 from collections.abc import Awaitable, Callable
@@ -22,7 +23,38 @@ EMPTY_EDIT_RESPONSE = "模型未返回修改方案，请重新发送。原图已
 
 
 class BudgetExhausted(InvalidSlideEditOutputError):
-    pass
+    def __init__(self, message, *, code="budget_exhausted", used=None, requested=None, limit=None):
+        super().__init__(message)
+        self.details = {"code": code, "message": message}
+        self.details.update(
+            {
+                k: v
+                for k, v in {"used": used, "requested": requested, "limit": limit}.items()
+                if v is not None
+            }
+        )
+
+
+class ToolRecoveryExhausted(ValueError):
+    """Stop repeated invalid or unrecoverable calls while retaining observations."""
+
+
+def model_reservation(messages, output_tokens=4096, tools=()):
+    """Estimate request content, excluding provider metadata and hidden reasoning."""
+    payload = [
+        {
+            "role": item["type"],
+            **{
+                k: v
+                for k, v in item["data"].items()
+                if k in {"content", "tool_calls", "tool_call_id"}
+            },
+        }
+        for item in safe_messages(messages)
+    ]
+    schemas = [{"name": t.name, "description": t.description, "parameters": t.args} for t in tools]
+    size = len(json.dumps({"messages": payload, "tools": schemas}, ensure_ascii=False))
+    return max(256, size // 2) + output_tokens
 
 
 class RunCancelled(Exception):
@@ -70,16 +102,32 @@ class ExecutionContext:
 
     def check_budget(self) -> None:
         if self.elapsed >= self.timeout_seconds:
-            raise BudgetExhausted("任务达到耗时上限")
+            raise BudgetExhausted(
+                "任务达到耗时上限",
+                code="time_limit",
+                used=int(self.elapsed),
+                limit=self.timeout_seconds,
+            )
 
     async def before_model(
         self, estimated_tokens: int = 0, *, message: str = "正在整理内容"
     ) -> None:
         self.check_budget()
         if self.usage["model_calls"] >= self.max_model_calls:
-            raise BudgetExhausted("任务达到模型调用次数上限")
+            raise BudgetExhausted(
+                "任务达到模型调用次数上限",
+                code="model_calls",
+                used=self.usage["model_calls"],
+                limit=self.max_model_calls,
+            )
         if self.usage["tokens"] + estimated_tokens > self.max_tokens:
-            raise BudgetExhausted("任务达到 Token 预算上限")
+            raise BudgetExhausted(
+                "任务达到 Token 预算上限",
+                code="tokens",
+                used=self.usage["tokens"],
+                requested=estimated_tokens,
+                limit=self.max_tokens,
+            )
         if self.durable_run:
             from app.modules.agents.budgets import reserve
 
@@ -172,6 +220,7 @@ async def tool_loop(
     checkpoint = context.state.setdefault("loops", {}).get(phase)
     rounds = 0
     pending: list = []
+    failed_task_keys = set(checkpoint.get("failed_task_keys", [])) if checkpoint else set()
     use_non_streaming = bool(checkpoint and checkpoint.get("use_non_streaming"))
     if checkpoint:
         restore(checkpoint["candidate"])
@@ -185,6 +234,7 @@ async def tool_loop(
             "candidate": snapshot(),
             "rounds": rounds,
             "pending": pending,
+            "failed_task_keys": sorted(failed_task_keys),
             **({"use_non_streaming": True} if use_non_streaming else {}),
         }
         await context.emit(kind, data)
@@ -193,6 +243,7 @@ async def tool_loop(
         nonlocal use_non_streaming
         message = "正在整理内容"
         while True:
+            context.state["next_model_reservation"] = reserved
             await context.before_model(reserved, message=message)
             try:
                 options = {"stream": False} if use_non_streaming else {}
@@ -233,14 +284,15 @@ async def tool_loop(
                 tool_map = {t.name: t for t in active_tools if t.name in allowed}
                 bound = model.bind_tools(list(tool_map.values()))
             if not pending:
-                reserved = max(256, len(str(messages)) // 2) + (
-                    getattr(model, "max_tokens", None) or 4096
+                reserved = model_reservation(
+                    messages, getattr(model, "max_tokens", None) or 4096, tool_map.values()
                 )
                 response = await invoke_model(reserved)
                 messages.append(response)
                 rounds += 1
                 pending = list(getattr(response, "tool_calls", None) or [])
-                await save("decision", {"message": "正在检查修改步骤", "round": rounds})
+                failed_task_keys.clear()
+                await save("decision", {"message": "正在检查下一步操作", "round": rounds})
                 if not pending:
                     if require_submission:
                         messages.append(
@@ -264,14 +316,26 @@ async def tool_loop(
                     )
                     tool_map = {t.name: t for t in tools_provider() if t.name in allowed}
                 if context.usage["tool_calls"] >= context.max_tool_calls:
-                    raise BudgetExhausted("任务达到工具调用次数上限")
+                    raise BudgetExhausted(
+                        "任务达到工具调用次数上限",
+                        code="tool_calls",
+                        used=context.usage["tool_calls"],
+                        limit=context.max_tool_calls,
+                    )
                 call = pending[0]
                 name, args, call_id = call.get("name", ""), call.get("args", {}), call.get("id", "")
                 context.usage["tool_calls"] += 1
                 await save("tool_started", {"tool": name, "call_id": call_id, "round": rounds})
                 before = snapshot()
                 tool = tool_map.get(name)
-                if tool is None:
+                if failed_task_keys.intersection(args.get("dependency_keys") or []):
+                    result = ToolResult(
+                        ok=False,
+                        code="upstream_failed",
+                        retryable=True,
+                        message="本轮依赖任务创建失败，请先修正前序委派，再安排本任务",
+                    )
+                elif tool is None:
                     result = ToolResult(
                         ok=False,
                         code="unknown_tool",
@@ -282,15 +346,54 @@ async def tool_loop(
                     tool_reservation = None
                     try:
                         if require_submission and context.durable_run:
-                            from app.modules.agents.budgets import reserve
+                            from app.modules.agents.budgets import reserve, settle
 
                             tool_reservation = await reserve(context.durable_run, "tool")
-                        result = normalize_tool_result(
-                            await asyncio.wait_for(
-                                tool.ainvoke(args),
-                                timeout=min(900, max(1, context.timeout_seconds - context.elapsed)),
-                            )
+                        # Only read operations can be retried without duplicating side effects.
+                        attempts = (
+                            2
+                            if name
+                            in {
+                                "search_project_sources",
+                                "search_web",
+                                "read_source",
+                                "read_task_artifact",
+                                "get_task_results",
+                                "list_capabilities",
+                            }
+                            else 1
                         )
+                        for attempt in range(attempts):
+                            try:
+                                value = await asyncio.wait_for(
+                                    tool.ainvoke(args),
+                                    timeout=min(
+                                        900, max(1, context.timeout_seconds - context.elapsed)
+                                    ),
+                                )
+                                result = normalize_tool_result(value)
+                                break
+                            except (ConnectionError, TimeoutError):
+                                if attempt + 1 == attempts:
+                                    raise
+                                context.check_budget()
+                                if tool_reservation:
+                                    await settle(context.durable_run, tool_reservation)
+                                    tool_reservation = None
+                                if context.usage["tool_calls"] >= context.max_tool_calls:
+                                    raise BudgetExhausted(
+                                        "任务达到工具调用次数上限",
+                                        code="tool_calls",
+                                        used=context.usage["tool_calls"],
+                                        limit=context.max_tool_calls,
+                                    ) from None
+                                context.usage["tool_calls"] += 1
+                                if require_submission and context.durable_run:
+                                    tool_reservation = await reserve(context.durable_run, "tool")
+                                await save(
+                                    "decision",
+                                    {"message": "读取暂时失败，正在重试", "round": rounds},
+                                )
                     except (RunCancelled, BudgetExhausted, ToolExecutionStopped):
                         raise
                     except (ValidationError, ValueError, TypeError) as error:
@@ -316,6 +419,13 @@ async def tool_loop(
                         result = ToolResult(
                             ok=False, code="tool_timeout", retryable=True, message="工具执行超时"
                         )
+                    except ConnectionError:
+                        result = ToolResult(
+                            ok=False,
+                            code="tool_unavailable",
+                            retryable=True,
+                            message="工具暂时无法连接，请稍后重试或报告阻塞",
+                        )
                     except Exception as error:
                         from app.modules.agents.budgets import CapacityDeferred
 
@@ -331,6 +441,10 @@ async def tool_loop(
                             await settle(context.durable_run, tool_reservation)
                 if not result.ok:
                     restore(before)
+                    if name in {"delegate_task", "request_review"} and args.get("task_key"):
+                        failed_task_keys.add(args["task_key"])
+                elif args.get("task_key"):
+                    failed_task_keys.discard(args["task_key"])
                 messages.append(ToolMessage(content=result.model_dump_json(), tool_call_id=call_id))
                 pending = pending[1:]
                 await save(
@@ -342,19 +456,46 @@ async def tool_loop(
                         "ok": result.ok,
                         "code": result.code,
                         "message": result.message[:300],
+                        "retryable": result.retryable,
                     },
                 )
+                if require_submission and not result.ok:
+                    key = hashlib.sha256(
+                        json.dumps([name, args], sort_keys=True, ensure_ascii=False).encode()
+                    ).hexdigest()
+                    failures = context.state.setdefault("tool_failures", {})
+                    failures[key] = failures.get(key, 0) + 1
+                    if not result.retryable or failures[key] >= 3:
+                        message = f"{name} 未能恢复：{result.message}；已保存执行记录，可调整后继续"
+                        context.state["failure"] = {
+                            "code": result.code,
+                            "message": message,
+                            "tool": name,
+                        }
+                        raise ToolRecoveryExhausted(message)
                 if stop_when and stop_when():
                     # Finish the accepted action; never run later calls from the same response.
                     pending = []
                     await save("role_submitted", {"message": "角色成果已提交"})
                     return "completed"
         context.finish_reason = "budget_exhausted"
-        await save("budget_exhausted", {"message": "已达到本轮处理上限，保留已校验的修改"})
+        error = BudgetExhausted(
+            f"已达到本轮决策上限（{rounds}/{max_rounds} 轮），执行记录和候选成果已保存",
+            code="rounds",
+            used=rounds,
+            limit=max_rounds,
+        )
+        context.state["failure"] = error.details
+        if require_submission:
+            raise error
+        await save("budget_exhausted", error.details)
         return "budget_exhausted"
-    except BudgetExhausted:
+    except BudgetExhausted as error:
         context.finish_reason = "budget_exhausted"
-        await save("budget_exhausted", {"message": "任务预算已用尽"})
+        context.state["failure"] = error.details
+        await save("budget_exhausted", error.details)
+        if require_submission:
+            raise
         return "budget_exhausted"
 
 

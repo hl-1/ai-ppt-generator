@@ -33,6 +33,45 @@ CAPABILITIES = {
 CONTROL_TOOLS = {"list_capabilities", "load_skill", "submit_result", "read_task_artifact"}
 COORDINATOR_TOOLS = {"delegate_task", "get_task_results", "request_review"}
 
+GLOBAL_STAGES = {
+    "content_baseline",
+    "content_plan_review",
+    "visual_system",
+    "plan",
+    "sample_review",
+    "review",
+    "outline_proposal",
+    "outline_draft",
+}
+SINGLE_STAGES = {
+    "approved_content",
+    "content",
+    "design",
+    "assets",
+    "visual_plan",
+    "image",
+    "review_image",
+}
+BATCH_STAGES = {"content_batch", "content_batch_review"}
+
+
+def page_scope(stage):
+    if stage in GLOBAL_STAGES:
+        return {"min": 0, "max": 0, "description": "全局阶段，page_ids 必须为 []"}
+    if stage in SINGLE_STAGES:
+        return {"min": 1, "max": 1, "description": "指定一个本次授权的目标页"}
+    if stage in BATCH_STAGES:
+        return {"min": 1, "max": 3, "description": "指定 1–3 页"}
+    return {"min": 1, "max": None, "description": "指定受益页面；跨页审核须覆盖完整关联分量"}
+
+
+def validate_page_scope(stage, ids, targets):
+    scope = page_scope(stage)
+    if len(ids) < scope["min"] or (scope["max"] is not None and len(ids) > scope["max"]):
+        raise ValueError(f"{stage}：{scope['description']}；收到 {len(ids)} 页，请修正 page_ids")
+    if stage in SINGLE_STAGES and ids[0] not in targets:
+        raise ValueError(f"{stage}：必须指定本次授权的一个目标页")
+
 
 def stages_for(root):
     phase = root.input.get("workflow_phase")
