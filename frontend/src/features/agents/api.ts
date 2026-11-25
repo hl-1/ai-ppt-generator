@@ -21,6 +21,7 @@ export interface AgentRun {
   repair_round: number
   role_progress: Record<string, { total: number; completed: number; failed: number; blocked?: number }>
   skill_name: string
+  loaded_skills?: string[]
   status: string
   instruction: string
   input: {

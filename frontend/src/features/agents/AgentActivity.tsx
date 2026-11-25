@@ -1,4 +1,4 @@
-import { ChevronDown, Layers, Loader2, Sparkles } from 'lucide-react'
+import { ChevronDown, Layers, Loader2, Package, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { request } from '@/api/client'
@@ -13,7 +13,7 @@ import { useAgentEvents } from './useAgentEvents'
 export function AgentEventRows({ projectId, run, enabled, showSkill = false, showAgent = false }: { projectId: string; run: AgentRun; enabled: boolean; showSkill?: boolean; showAgent?: boolean }) {
   const { events, error, loading } = useAgentEvents(projectId, run, enabled)
   const entries = activityEntries(events, runIsActive(run), run.status)
-  const skillStatus = error ? '状态未确认' : loading ? '正在读取记录' : skillExecutionStatus(events, run.status)
+  const skillStatus = error ? '状态未确认' : loading ? '正在读取记录' : skillExecutionStatus(events, run.status, run.id)
   return <>
     {showAgent && run.agent_role && <div className="activity-entity-row"><ActivityIdentity kind="agent" name={roleLabels[run.agent_role] ?? run.agent_role}
       identifier={run.agent_role} status={statusLabels[run.status] ?? run.status} /></div>}
@@ -26,6 +26,10 @@ export function AgentEventRows({ projectId, run, enabled, showSkill = false, sho
 }
 
 function EventRow({ entry }: { entry: ActivityEntry }) {
+  if (entry.kind === 'skill') return <div className="activity-line text-ink-muted">
+    <Package aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+    <span className="min-w-0 break-words">{entry.label}</span>
+  </div>
   if (entry.kind === 'model') {
     const status = { running: '正在请求模型', completed: '模型已返回', failed: '模型请求失败', cancelled: '取消时模型未返回', interrupted: '模型结果未确认' }[entry.status]
     return <div className="activity-line text-ink-muted">
@@ -58,7 +62,7 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
   const blocked = child.status === 'pending' && !runIsActive(root) && root.status !== 'completed'
   const status = blocked ? 'blocked' : child.status
   const active = runIsActive(child) && child.status !== 'waiting_user' && !blocked
-  return <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="group/agent">
+  return <div><details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="group/agent">
     <summary className="activity-entity-row cursor-pointer list-none">
       <ActivityIdentity kind={child.agent_role ? 'agent' : 'skill'}
         name={child.agent_role ? roleLabels[child.agent_role] ?? child.agent_role : skillLabels[child.skill_name] ?? child.skill_name}
@@ -70,9 +74,14 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
     <div className="activity-detail">
       <p className="mb-1">{stageLabels[child.stage ?? ''] ?? child.stage}{child.input.page_title ? ` · ${child.input.page_title}` : ''}</p>
       {child.error && <p className="mb-2 whitespace-pre-wrap break-words text-negative">{child.error}</p>}
-      {open && <AgentEventRows key={child.id} projectId={projectId} run={child} enabled={open} showSkill={!!child.agent_role && !root.input.skill_session_id} />}
+      {open && <AgentEventRows key={child.id} projectId={projectId} run={child} enabled={open} showSkill />}
     </div>
   </details>
+    <div className="activity-line pl-5 text-ink-muted">
+      <Package aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+      <span className="min-w-0 break-words">Skill · {child.loaded_skills?.join('、') || child.skill_name} · {child.loaded_skills?.length ? '已加载' : ['pending', 'queued'].includes(child.status) ? '等待加载' : '未记录加载'}</span>
+    </div>
+  </div>
 }
 
 export function AgentActivity({ projectId, run, defaultOpen = false }: { projectId: string; run: AgentRun; defaultOpen?: boolean }) {
@@ -109,6 +118,8 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
     </summary>
     {open && <div className="activity-body">
       {(run.attempt ?? 1) > 1 && <p className="activity-line text-ink-muted">已接续原任务 · 第 {run.attempt} 次执行 · 已保留完成阶段与累计用量</p>}
+      {run.execution_mode === 'multi' && <div className="activity-entity-row"><ActivityIdentity kind="skill"
+        name={skillLabels[run.skill_name] ?? run.skill_name} identifier={run.skill_name} status="流程技能" /></div>}
       {run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">总体进度 · {statusLabels[run.status] ?? run.status}</p>}
       <AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open}
         showSkill={run.execution_mode !== 'multi'} showAgent={run.execution_mode !== 'multi'} />

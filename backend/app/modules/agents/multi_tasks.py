@@ -850,6 +850,9 @@ async def execute_multi_agent_run(worker, run_id):
                         "used",
                         "requested",
                         "limit",
+                        "skill",
+                        "version",
+                        "content_hash",
                     )
                     if k in data
                 }

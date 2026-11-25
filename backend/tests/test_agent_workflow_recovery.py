@@ -68,6 +68,7 @@ class ReactModel(ContentModel):
     def bind_tools(self, tools):
         async def invoke(messages):
             context = execution_context.get()
+            assert context.skill.instructions in messages[0].content
             stage = context.durable_run.stage
             initial = json.loads(messages[1].content)
             observations = [m for m in messages if m.type == "tool"]
@@ -192,6 +193,20 @@ async def test_fifteen_page_sample_corrects_scope_and_finishes_one_image(client,
     assert len(images.calls) == 1
     deck = (await client.get(base + "/image-deck", headers=headers)).json()
     assert sum(p["status"] == "ready" for p in deck["pages"]) == 1
+    children = (
+        await client.get(base + f"/agent-runs/{run_id}/children", headers=headers)
+    ).json()
+    assert any(c["loaded_skills"] == ["slide-content"] for c in children)
+    async with async_session_factory() as session:
+        from app.modules.agents.models import AgentEvent
+
+        event = await session.scalar(
+            select(AgentEvent).where(
+                AgentEvent.run_id.in_([uuid.UUID(c["id"]) for c in children]),
+                AgentEvent.kind == "skill_loaded",
+            )
+        )
+        assert event.data["skill"] and event.data["version"] and event.data["content_hash"]
 
 
 async def test_retry_resumes_same_root_keeps_artifacts_usage_and_pending_child(client, monkeypatch):

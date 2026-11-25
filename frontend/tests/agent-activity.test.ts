@@ -85,6 +85,25 @@ test('Skill state follows execution evidence, including cancellation before and 
   assert.equal(skillExecutionStatus(started, 'cancelled'), '已取消')
   assert.equal(skillExecutionStatus([...started, { seq: 2, type: 'completed' }], 'running'), '已完成')
   assert.equal(skillExecutionStatus([], 'failed'), '状态未确认')
+  assert.equal(skillExecutionStatus([
+    { seq: 1, type: 'skill_loaded', child_run_id: 'self', skill: 'slide-content' },
+    { seq: 2, type: 'completed', child_run_id: 'self' },
+  ], 'completed', 'self'), '已完成')
+  assert.equal(skillExecutionStatus([
+    { seq: 1, type: 'skill_loaded', child_run_id: 'other', skill: 'slide-content' },
+  ], 'failed', 'self'), '状态未确认')
+})
+
+test('Skill versions, reused results and recovery remain visible in activity history', () => {
+  const rows = activityEntries([
+    { seq: 1, type: 'skill_loaded', skill: 'slide-content', version: '2.0.0', message: '已加载 slide-content · v2.0.0' },
+    { seq: 2, type: 'cache_hit', message: '已复用同版本的规划结果' },
+    { seq: 3, type: 'retry_requested', message: '只补做失败任务，保留已有产物和累计用量' },
+  ], false)
+  assert.deepEqual(rows.map((row) => row.kind), ['skill', 'thought', 'thought'])
+  assert.match(rows[0].label, /v2.0.0/)
+  assert.match(rows[1].label, /复用/)
+  assert.match(rows[2].label, /保留/)
 })
 
 test('SSE parsing retains split messages and ignores heartbeat frames', () => {

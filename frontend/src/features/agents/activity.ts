@@ -66,11 +66,12 @@ export interface ActivityEvent {
   ok?: boolean
   acceptable?: boolean
   skill?: string
+  version?: string
 }
 
 export interface ActivityEntry {
   id: string
-  kind: 'thought' | 'tool' | 'model'
+  kind: 'thought' | 'tool' | 'model' | 'skill'
   label: string
   name?: string
   message?: string
@@ -78,9 +79,10 @@ export interface ActivityEntry {
 }
 
 /** A queued or cancelled-before-start run must not imply that its Skill executed. */
-export function skillExecutionStatus(events: ActivityEvent[], runStatus: string): string {
-  const started = events.some((event) => ['running', 'model_started', 'tool_started'].includes(event.type) && !event.child_run_id)
-  const terminal = [...events].reverse().find((event) => ['completed', 'cancelled', 'failed', 'budget_exhausted', 'superseded'].includes(event.type) && !event.child_run_id)
+export function skillExecutionStatus(events: ActivityEvent[], runStatus: string, runId?: string): string {
+  const own = (event: ActivityEvent) => !event.child_run_id || event.child_run_id === runId
+  const started = events.some((event) => ['running', 'skill_loaded', 'model_started', 'tool_started'].includes(event.type) && own(event))
+  const terminal = [...events].reverse().find((event) => ['completed', 'cancelled', 'failed', 'budget_exhausted', 'superseded'].includes(event.type) && own(event))
   if (!started) return terminal?.type === 'cancelled' ? '未执行' : ['queued', 'pending', 'waiting_dependencies'].includes(runStatus) ? '等待执行' : '状态未确认'
   if (!terminal && ['queued', 'pending'].includes(runStatus)) return '执行中'
   return statusLabels[terminal?.type ?? runStatus] ?? '执行中'
@@ -111,7 +113,10 @@ export function activityEntries(events: ActivityEvent[], active: boolean, runSta
       const pending = entries.filter((entry) => entry.kind === 'model' && entry.status === 'running' && (!event.call_id || entry.id === event.call_id))
       // Without call ids, associate only an unambiguous request.
       if (pending.length === 1) pending[0].status = 'completed'
-    } else if (event.type === 'decision') {
+    } else if (event.type === 'skill_loaded') {
+      entries.push({ id: `skill-${event.seq}`, kind: 'skill', name: event.skill,
+        label: event.message || `已加载 ${event.skill ?? '任务技能'}${event.version ? ` · v${event.version}` : ''}`, status: 'completed' })
+    } else if (['decision', 'cache_hit', 'retry_requested'].includes(event.type)) {
       const label = event.message || '检查下一步操作'
       // Repeated progress messages do not add another indistinguishable line.
       if (entries.at(-1)?.kind === 'thought' && entries.at(-1)?.label === label) continue

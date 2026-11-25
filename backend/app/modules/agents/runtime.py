@@ -224,7 +224,10 @@ async def tool_loop(
     use_non_streaming = bool(checkpoint and checkpoint.get("use_non_streaming"))
     if checkpoint:
         restore(checkpoint["candidate"])
+        system = messages[0] if messages and messages[0].type == "system" else None
         messages = messages_from_dict(checkpoint["messages"])
+        if require_submission and system and messages and messages[0].type == "system":
+            messages[0] = system
         rounds = checkpoint["rounds"]
         pending = checkpoint.get("pending", [])
 

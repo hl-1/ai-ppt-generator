@@ -56,6 +56,9 @@ def public_run(run: AgentRun) -> RunPublic:
     result.usage = run.state.get("usage", {})
     result.limits = run.state.get("limits", {})
     result.progress = run.state.get("progress", "")
+    result.loaded_skills = run.state.get("loaded_skills", []) or (
+        [run.state["active_skill"]] if run.state.get("active_skill") else []
+    )
     result.failure = run.state.get("failure", {})
     result.paused_at = (
         datetime.fromisoformat(run.state["paused_at"]) if run.state.get("paused_at") else None

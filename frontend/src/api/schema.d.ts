@@ -4297,6 +4297,8 @@ export interface components {
             repair_round: number;
             /** Skill Name */
             skill_name: string;
+            /** Loaded Skills */
+            loaded_skills?: string[];
             /** Status */
             status: string;
             /** Instruction */
@@ -4329,6 +4331,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Finished At */
+            finished_at?: string | null;
             /** Usage */
             usage?: {
                 [key: string]: unknown;
