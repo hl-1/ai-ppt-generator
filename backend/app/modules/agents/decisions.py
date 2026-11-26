@@ -29,6 +29,20 @@ async def retry_workflow(session, project, root, request_key):
     assessment, rows, limits = await recovery_plan(session, project, root)
     if not assessment["eligible"]:
         raise HTTPException(409, assessment["message"])
+    from app.modules.agents.budgets import refresh_token_accounting
+
+    await refresh_token_accounting(session, root, close_stale=True)
+    if delivery_id := root.input.get("delivery_id"):
+        import uuid
+
+        from app.modules.agents.models import AgentDelivery
+
+        delivery = await session.get(AgentDelivery, uuid.UUID(delivery_id), with_for_update=True)
+        shared = copy.deepcopy(delivery.state)
+        shared["limits"] = {
+            key: max(value, shared["limits"].get(key, 0)) for key, value in limits.items()
+        }
+        delivery.state = shared
     failed = [r for r in rows if retryable_child(root, r)]
     react = root.executor_version == "multi-react-v1"
     now = datetime.now(UTC)

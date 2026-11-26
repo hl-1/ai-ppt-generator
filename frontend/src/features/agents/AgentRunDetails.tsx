@@ -69,6 +69,7 @@ export function AgentRunDetails({ projectId, run, compact = false }: { projectId
         {run.usage && <div className="space-y-1 text-xs text-ink-muted">
           <p>模型调用 {run.usage.model_calls ?? 0}{run.limits?.model_calls ? ` / ${run.limits.model_calls}` : ''} 次 · 图片 {run.usage.images ?? 0}{run.limits?.images ? ` / ${run.limits.images}` : ''} 张</p>
           <p>任务 Token 预算使用 {(run.usage.tokens ?? 0).toLocaleString()}{run.limits?.tokens ? ` / ${run.limits.tokens.toLocaleString()}` : ''}{run.usage.reserved_tokens ? `（其中 ${run.usage.reserved_tokens.toLocaleString()} 为待结算预留）` : ''}，不代表服务商账户余额</p>
+          {run.usage.actual_tokens !== undefined && <p>已结算 {run.usage.actual_tokens.toLocaleString()} · 在途预留 {(run.usage.reserved_tokens ?? 0).toLocaleString()} · 用量未知估算 {(run.usage.uncertain_tokens ?? 0).toLocaleString()}（仍计入任务预算）</p>}
         </div>}
       </div>
     </details>

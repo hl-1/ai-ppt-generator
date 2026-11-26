@@ -521,6 +521,9 @@ async def finish_root(session, project, root, status, error=None):
         child.fencing_token += 1
         child.lease_owner, child.lease_until = None, None
         await add_event(session, child, "cancelled", {"message": "根任务已结束，停止当前阶段"})
+    from app.modules.agents.budgets import refresh_token_accounting
+
+    await refresh_token_accounting(session, root, close_stale=True)
     root.status, root.finish_reason, root.error = status, status, error
     root.lease_owner, root.lease_until = None, None
     if root.input.get("preparation_only"):

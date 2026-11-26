@@ -1,5 +1,6 @@
 """One recovery assessment for UI discovery and locked retry admission."""
 
+import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -139,6 +140,15 @@ async def recovery_plan(session, project, root):
             )
         return blocked("no_failed_work", "没有可接续的失败子任务，请重新发起", "restart")
     usage = root.state.get("usage", {})
+    if delivery_id := root.input.get("delivery_id"):
+        from app.modules.agents.models import AgentDelivery
+
+        delivery = await session.get(AgentDelivery, uuid.UUID(delivery_id))
+        if delivery:
+            usage = {
+                key: max(usage.get(key, 0), delivery.state.get("usage", {}).get(key, 0))
+                for key in limits
+            }
     requested = max(
         (
             r.state.get("failure", {}).get("requested", 0)

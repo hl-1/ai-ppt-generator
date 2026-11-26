@@ -18,7 +18,7 @@ from app.infrastructure.llm.errors import InvalidModelOutputError, ModelOutputTr
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key
 from app.modules.agents import image_workflow, outbox, planning_cache
 from app.modules.agents.artifacts import inputs_for, publish
-from app.modules.agents.budgets import CapacityDeferred
+from app.modules.agents.budgets import CapacityDeferred, TokenSettlementDeferred
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.leases import claim, fenced, renew
 from app.modules.agents.models import AgentCall, AgentRun
@@ -950,7 +950,11 @@ async def execute_multi_agent_run(worker, run_id):
             else:
                 kind, result = await perform(run, root, refs, worker)
                 await finish_child(run, context, refs, kind, result)
-    except CapacityDeferred:
+    except CapacityDeferred as error:
+        if isinstance(error, TokenSettlementDeferred):
+            await context.emit(
+                "budget_waiting", {"message": "等待在途模型调用结算 Token 预留，已有任务继续执行"}
+            )
         async with async_session_factory() as session:
             await session.get(AgentRun, root.id, with_for_update=True)
             row = await fenced(session, run.id, run.lease_owner, run.fencing_token)

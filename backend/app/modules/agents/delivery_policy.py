@@ -12,12 +12,21 @@ def automatic(project):
 
 
 def limits(pages):
+    from app.core.config import get_settings
+
+    cfg = get_settings()
+    # The previous 40K/page allowance predates 64K review responses. Reuse the
+    # project budget settings and cover two reviews plus one content response.
+    per_page = max(
+        cfg.agent_budget_tokens_per_page,
+        2 * cfg.skill_review_max_output_tokens + cfg.skill_content_max_output_tokens,
+    )
     batches = (pages + 2) // 3
     return {
         "model_calls": 8 + batches * 6 + pages * 2,
         "tool_calls": 30 + pages * 12,
         "images": pages + min(4, pages),
-        "tokens": 256000 + pages * 40000,
+        "tokens": min(cfg.agent_budget_max_tokens, cfg.agent_budget_base_tokens + pages * per_page),
     }
 
 

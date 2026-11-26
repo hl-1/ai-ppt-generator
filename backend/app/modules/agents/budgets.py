@@ -17,6 +17,10 @@ class CapacityDeferred(Exception):
     pass
 
 
+class TokenSettlementDeferred(CapacityDeferred):
+    """Wait for live reservations to settle without cancelling their requests."""
+
+
 def root_limits(page_count, *, react=False, shared_page_count=0):
     cfg = get_settings()
     pages = max(1, page_count)
@@ -66,6 +70,70 @@ def check_limits(usage, limits, kind, tokens):
             requested=tokens,
             limit=limits["tokens"],
         )
+
+
+async def check_admission(session, root, usage, limits, kind, tokens, *, delivery_id=None):
+    try:
+        check_limits(usage, limits, kind, tokens)
+    except BudgetExhausted as error:
+        if error.details["code"] != "tokens":
+            raise
+        scope = (
+            AgentCall.data["delivery_id"].as_string() == delivery_id
+            if delivery_id
+            else AgentCall.root_run_id == root.id
+        )
+        pending = await session.scalar(
+            select(func.coalesce(func.sum(AgentCall.reserved_tokens), 0))
+            .join(AgentRun, AgentRun.id == AgentCall.run_id)
+            .where(
+                scope,
+                AgentCall.kind == "model",
+                AgentCall.status == "reserved",
+                AgentCall.data["fencing_token"].as_integer() == AgentRun.fencing_token,
+                AgentRun.status == "running",
+                AgentRun.lease_until > datetime.now(UTC),
+            )
+        )
+        # Unknown/ended requests remain charged. Only a live request can release
+        # its reservation through settlement; no quota is granted speculatively.
+        if pending and usage.get("tokens", 0) - pending + tokens <= limits["tokens"]:
+            raise TokenSettlementDeferred() from None
+        raise
+
+
+async def refresh_token_accounting(session, root, *, close_stale=False):
+    calls = list(
+        await session.scalars(
+            select(AgentCall).where(AgentCall.root_run_id == root.id, AgentCall.kind == "model")
+        )
+    )
+    if close_stale:
+        runs = {
+            row.id: row
+            for row in await session.scalars(
+                select(AgentRun).where(AgentRun.id.in_([c.run_id for c in calls]))
+            )
+        }
+        now = datetime.now(UTC)
+        for call in calls:
+            run = runs[call.run_id]
+            if call.status == "reserved" and (
+                run.status != "running"
+                or not run.lease_until
+                or run.lease_until <= now
+                or call.data.get("fencing_token") != run.fencing_token
+            ):
+                call.status = "external_outcome_unknown"
+    state = copy.deepcopy(root.state)
+    usage = state.setdefault("usage", {})
+    usage["actual_tokens"] = sum(c.actual_tokens or 0 for c in calls)
+    usage["reserved_tokens"] = sum(c.reserved_tokens for c in calls if c.status == "reserved")
+    usage["uncertain_tokens"] = sum(
+        c.reserved_tokens for c in calls if c.actual_tokens is None and c.status != "reserved"
+    )
+    # Keep the original charged total, including all unknown provider outcomes.
+    root.state = state
 
 
 async def reserve(run, kind, tokens=0):
@@ -126,7 +194,15 @@ async def reserve(run, kind, tokens=0):
             if datetime.now(UTC) >= delivery.deadline:
                 raise BudgetExhausted("整稿达到提交后 600 秒期限", code="time_limit")
             shared = copy.deepcopy(delivery.state)
-            check_limits(shared["usage"], shared["limits"], kind, tokens)
+            await check_admission(
+                session,
+                root,
+                shared["usage"],
+                shared["limits"],
+                kind,
+                tokens,
+                delivery_id=delivery_id,
+            )
             if kind in {"model", "image"}:
                 attempts = shared.setdefault("call_attempts", {})
                 for scope in run.input.get("page_ids") or ["shared"]:
@@ -138,7 +214,7 @@ async def reserve(run, kind, tokens=0):
             shared["usage"][key] = shared["usage"].get(key, 0) + 1
             shared["usage"]["tokens"] = shared["usage"].get("tokens", 0) + tokens
             delivery.state = shared
-        check_limits(usage, limits, kind, tokens)
+        await check_admission(session, root, usage, limits, kind, tokens)
         usage[key] = usage.get(key, 0) + 1
         usage["tokens"] = usage.get("tokens", 0) + tokens
         usage["reserved_tokens"] = usage.get("reserved_tokens", 0) + tokens
@@ -170,13 +246,9 @@ async def settle(run, call_id, actual=None, data=None, status="completed"):
         call = await session.get(AgentCall, uuid.UUID(call_id), with_for_update=True)
         if call.run_id != run.id or call.status != "reserved":
             raise RunCancelled()
+        state = copy.deepcopy(root.state)
         if actual is not None:
-            state = copy.deepcopy(root.state)
             state["usage"]["tokens"] += actual - call.reserved_tokens
-            state["usage"]["reserved_tokens"] = max(
-                0, state["usage"].get("reserved_tokens", 0) - call.reserved_tokens
-            )
-            root.state = state
             if delivery_id := root.input.get("delivery_id"):
                 from app.modules.agents.models import AgentDelivery
 
@@ -187,6 +259,16 @@ async def settle(run, call_id, actual=None, data=None, status="completed"):
                 shared["usage"]["tokens"] += actual - call.reserved_tokens
                 delivery.state = shared
             call.actual_tokens = actual
+        if call.kind == "model":
+            usage = state["usage"]
+            usage["reserved_tokens"] = max(
+                0, usage.get("reserved_tokens", 0) - call.reserved_tokens
+            )
+            usage["actual_tokens"] = usage.get("actual_tokens", 0) + (actual or 0)
+            usage["uncertain_tokens"] = usage.get("uncertain_tokens", 0) + (
+                call.reserved_tokens if actual is None else 0
+            )
+        root.state = state
         call.status = status
         if data is not None:
             call.data = {**call.data, "result": data}
