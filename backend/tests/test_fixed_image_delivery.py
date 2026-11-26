@@ -271,7 +271,9 @@ async def test_cross_page_repair_rechecks_exact_versions(client, monkeypatch):
         )
     for check in checks:
         # The immutable task fingerprint includes the exact versions it reviewed.
-        deps = [root.state["plan_review_task"], *check.input["approval_runs"].values()]
+        deps = list(
+            dict.fromkeys([root.state["plan_review_task"], *check.input["approval_runs"].values()])
+        )
         assert check.input_hash == fingerprint(
             {"root": root.input_hash, "key": check.task_key, "data": check.input, "deps": deps}
         )

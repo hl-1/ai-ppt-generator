@@ -82,10 +82,11 @@ SKILL_DELIVERY_REASONING_EFFORT=medium
 已有一次真实文本请求返回 HTTP 402；尚未取得真实整稿达标记录。
 目前事件覆盖排队、阶段执行、输入 hash 和产物引用；进程启动及模型/网络耗时细分仍待补齐。
 
-验证记录：此前相关回归 192 项、补充专项 12 项通过；本轮指令边界测试 10 项通过，
-前端构建与 lint 通过（保留既有警告）。最新数据库集成复跑在建测试库前连接超时，
-PostgreSQL、共享 Redis 均未响应协议请求；最新审核绑定及交接事件调整尚未完成集成复验。
-未重启共享服务；应用尚未加载本轮完整改动。
+验证记录：此前相关回归 192 项、补充专项 12 项通过；最新 Skill 会话及固定工作流
+集成回归 29 项全部通过（43.75 秒），包含指令边界、跨页版本绑定、两种 Skill 的 20 页
+提交到鉴权下载和 10 路图片并发。模型与图片使用脚本提供方，测试耗时不代表真实服务耗时。
+前端构建与 lint 通过（保留既有警告）。本地 API、Worker、前端已重载；健康检查确认
+PostgreSQL、共享 Redis 正常，前端返回 HTTP 200。复用既有服务，测试库及 Redis 前缀已清理。
 
 ```sh
 backend/.venv/bin/python scripts/test_local.py -q tests/test_fixed_image_delivery.py tests/test_skill_sessions.py
