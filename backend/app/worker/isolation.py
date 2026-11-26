@@ -3,6 +3,7 @@
 import asyncio
 import functools
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -12,10 +13,15 @@ from contextlib import suppress
 from pathlib import Path
 
 from arq import Retry
+from redis.exceptions import RedisError
 
 from app.core.paths import BACKEND_DIR
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.redis.namespace import redis_key
+
+logger = logging.getLogger(__name__)
+WATCHDOG_POLL_TIMEOUT = 0.5
+WATCHDOG_REDIS_GRACE = 5.0
 
 AGENT_JOBS = {"execute_agent_run", "execute_multi_agent_run"}
 PROJECT_JOBS = {
@@ -147,18 +153,37 @@ async def supervise(queue, project_id, scope, function_path, args, kwargs, conte
                 )
 
                 async def watch():
+                    last_healthy = time.monotonic()
+                    disconnected = False
                     try:
                         while True:
-                            # Fail closed if Redis stalls while a request is in flight.
-                            async with asyncio.timeout(0.5):
-                                if await queue.exists(stop_key(scope)):
-                                    break
-                                await queue.zadd(key, {member: time.time()})
-                                message = await pubsub.get_message(
-                                    ignore_subscribe_messages=True, timeout=0.1
-                                )
-                                if message and message["type"] == "message":
-                                    break
+                            try:
+                                async with asyncio.timeout(WATCHDOG_POLL_TIMEOUT):
+                                    if await queue.exists(stop_key(scope)):
+                                        break
+                                    await queue.zadd(key, {member: time.time()})
+                                    message = await pubsub.get_message(
+                                        ignore_subscribe_messages=True, timeout=0.1
+                                    )
+                                    if message and message["type"] == "message":
+                                        break
+                                last_healthy = time.monotonic()
+                                if disconnected:
+                                    logger.info("Job stop monitor reconnected scope=%s", scope)
+                                disconnected = False
+                            except (TimeoutError, RedisError):
+                                if time.monotonic() - last_healthy >= WATCHDOG_REDIS_GRACE:
+                                    raise TimeoutError(
+                                        "任务停止监控持续失联，已终止执行进程"
+                                    ) from None
+                                if not disconnected:
+                                    logger.warning(
+                                        "Job stop monitor temporarily unavailable scope=%s", scope
+                                    )
+                                disconnected = True
+                                # Retain in-flight requests during a bounded reconnect window.
+                                # Every attempt checks the durable stop key before pub/sub.
+                                await asyncio.sleep(0.1)
                     except asyncio.CancelledError:
                         raise
                     finally:

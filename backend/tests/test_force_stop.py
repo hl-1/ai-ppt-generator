@@ -275,6 +275,131 @@ async def test_isolated_job_preserves_retry_and_result(queue):
     assert await queue.zcard(process_key(project_id)) == 0
 
 
+@pytest.mark.parametrize("failure", ["timeout", "connection"])
+async def test_transient_redis_monitor_failure_keeps_inflight_processes(
+    queue, peer, tmp_path, failure
+):
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    url, metrics = peer
+    project_id, scope = str(uuid.uuid4()), f"job:{uuid.uuid4()}"
+    marker = tmp_path / "transient-pids.json"
+    inject, seen, recovered = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class Pubsub:
+        def __init__(self):
+            self.actual = queue.pubsub()
+
+        async def __aenter__(self):
+            await self.actual.__aenter__()
+            return self
+
+        async def __aexit__(self, *args):
+            return await self.actual.__aexit__(*args)
+
+        async def subscribe(self, *args):
+            return await self.actual.subscribe(*args)
+
+        async def get_message(self, **kwargs):
+            if inject.is_set():
+                inject.clear()
+                seen.set()
+                if failure == "connection":
+                    raise RedisConnectionError("injected monitor connection loss")
+                await asyncio.sleep(2)
+            result = await self.actual.get_message(**kwargs)
+            if seen.is_set():
+                recovered.set()
+            return result
+
+    class Queue:
+        def __getattr__(self, name):
+            return getattr(queue, name)
+
+        def pubsub(self):
+            return Pubsub()
+
+    runner = asyncio.create_task(
+        supervise(
+            Queue(),
+            project_id,
+            scope,
+            "tests.force_stop_probe:probe",
+            [str(marker), url],
+            {},
+            {"job_try": 1},
+        )
+    )
+    try:
+        await eventually(
+            lambda: marker.exists() and metrics["connections"] == 1 and metrics["ticks"] > 2
+        )
+        pids = json.loads(marker.read_text())
+        ticks = metrics["ticks"]
+        inject.set()
+        await asyncio.wait_for(recovered.wait(), timeout=3)
+        assert all(alive(pid) for pid in pids)
+        assert not runner.done()
+        assert metrics["connections"] == 1 and metrics["ticks"] > ticks
+        started = time.monotonic()
+        await signal_stop(queue, {scope})
+        await asyncio.wait_for(runner, timeout=1)
+        assert time.monotonic() - started < 1
+        assert not any(alive(pid) for pid in pids)
+        await eventually(lambda: metrics["connections"] == 0, timeout=1)
+        assert await queue.zcard(process_key(project_id)) == 0
+    finally:
+        await signal_stop(queue, {scope})
+        await asyncio.gather(runner, return_exceptions=True)
+
+
+async def test_sustained_redis_monitor_failure_still_kills_process_tree(
+    queue, peer, tmp_path, monkeypatch
+):
+    from app.worker import isolation
+
+    monkeypatch.setattr(isolation, "WATCHDOG_REDIS_GRACE", 1.2)
+    url, metrics = peer
+    project_id, scope = str(uuid.uuid4()), f"job:{uuid.uuid4()}"
+    marker = tmp_path / "disconnected-pids.json"
+    inject = asyncio.Event()
+
+    class Queue:
+        def __getattr__(self, name):
+            return getattr(queue, name)
+
+        async def exists(self, key):
+            if inject.is_set():
+                await asyncio.sleep(2)
+            return await queue.exists(key)
+
+    runner = asyncio.create_task(
+        supervise(
+            Queue(),
+            project_id,
+            scope,
+            "tests.force_stop_probe:probe",
+            [str(marker), url],
+            {},
+            {"job_try": 1},
+        )
+    )
+    try:
+        await eventually(
+            lambda: marker.exists() and metrics["connections"] == 1 and metrics["ticks"] > 2
+        )
+        pids = json.loads(marker.read_text())
+        inject.set()
+        with pytest.raises(TimeoutError, match="监控持续失联"):
+            await asyncio.wait_for(runner, timeout=4)
+        assert not any(alive(pid) for pid in pids)
+        await eventually(lambda: metrics["connections"] == 0, timeout=1)
+        assert await queue.zcard(process_key(project_id)) == 0
+    finally:
+        await signal_stop(queue, {scope})
+        await asyncio.gather(runner, return_exceptions=True)
+
+
 async def test_real_arq_initializes_sample_in_fresh_process(queue, monkeypatch):
     from arq.worker import Worker, func
 
