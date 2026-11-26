@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -9,7 +10,11 @@ from pydantic import BaseModel
 
 from app.core.config import get_settings
 from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
-from app.infrastructure.llm.errors import InvalidModelOutputError
+from app.infrastructure.llm.errors import (
+    InvalidModelOutputError,
+    ModelOutputTruncatedError,
+    safe_error_details,
+)
 from app.infrastructure.llm.factory import create_outline_generator
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key, skill_model_config
 from app.modules.agents.runtime import ExecutionContext, execution_context
@@ -17,6 +22,15 @@ from app.modules.image_decks.planner import plan_visual_slide
 from app.modules.image_decks.schemas import VisualSlidePlan
 from app.modules.image_decks.tasks import _run_jobs
 from app.worker.context import shutdown, startup
+
+
+@pytest.fixture(autouse=True)
+def skill_transport_defaults(monkeypatch):
+    # Transport fixtures must not depend on the developer's selected provider.
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "skill_llm_base_url", "https://codex.wlbclub.com")
+    monkeypatch.setattr(cfg, "skill_llm_model", "gpt-6.1-sol")
+    monkeypatch.setattr(cfg, "skill_llm_reasoning_effort", "xhigh")
 
 
 async def test_failed_planning_cancels_and_drains_other_page_jobs():
@@ -141,8 +155,101 @@ async def test_incomplete_responses_json_is_rejected(monkeypatch):
         chat = StructuredChatClient(
             model=create_skill_chat_model(http_async_client=client), api_key="skill-text-key"
         )
-        with pytest.raises(InvalidModelOutputError, match="截断"):
+        with pytest.raises(ModelOutputTruncatedError, match="截断") as caught:
             await chat.complete(Result, system="Return JSON", user="check", purpose="check")
+    assert safe_error_details(caught.value)["reason"] == "max_output_tokens"
+    assert caught.value.output_limit == 16384
+
+
+@pytest.mark.parametrize(
+    "stage", ["content_plan_review", "content_batch_review", "dependency_review"]
+)
+@pytest.mark.parametrize("retry", [False, True])
+async def test_fixed_reviews_send_enough_responses_output_space_and_settle_usage(
+    monkeypatch, stage, retry
+):
+    from app.modules.agents.contracts import ReviewReport
+
+    monkeypatch.setattr(get_settings(), "skill_llm_api_key", "skill-text-key")
+    cfg = {**skill_model_config(), "streaming": False}
+    requests, settled = [], []
+
+    async def reserve(*args):
+        return "review-call"
+
+    async def settle(*args, **kwargs):
+        settled.append((args, kwargs))
+
+    monkeypatch.setattr("app.modules.agents.budgets.reserve", reserve)
+    monkeypatch.setattr("app.modules.agents.budgets.settle", settle)
+
+    def respond(request):
+        assert request.url.path == "/responses"
+        payload = json.loads(request.content)
+        requests.append(payload)
+        return httpx.Response(
+            200,
+            json={
+                "id": "resp_review",
+                "object": "response",
+                "created_at": 0,
+                "model": cfg["model"],
+                "status": "completed",
+                "output": [
+                    {
+                        "id": "msg_review",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [
+                            {"type": "output_text", "text": '{"issues":[]}', "annotations": []}
+                        ],
+                    }
+                ],
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 3100,
+                    "total_tokens": 3200,
+                    "output_tokens_details": {"reasoning_tokens": 3000},
+                },
+            },
+        )
+
+    context = ExecutionContext(
+        skill=None,
+        durable_run=SimpleNamespace(stage=stage),
+        state={
+            "execution_policy": "fixed-image-v1",
+            "contract_retry": int(retry),
+            "text_model_config": {"reasoning_effort": cfg["reasoning_effort"]},
+        },
+    )
+    token = execution_context.set(context)
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            model = create_skill_chat_model(cfg, http_async_client=client)
+            chat = StructuredChatClient(model=model, api_key="skill-text-key")
+            result = await chat.complete(
+                ReviewReport,
+                system="Return JSON",
+                user="Review pages",
+                purpose="review",
+                max_tokens=6000,
+            )
+            assert not result.issues
+            assert model.max_tokens == 16384
+    finally:
+        execution_context.reset(token)
+    assert len(requests) == 1
+    assert requests[0]["max_output_tokens"] == (12000 if retry else 6000)
+    assert requests[0]["model"] == cfg["model"]
+    assert requests[0]["reasoning"] == {"effort": cfg["reasoning_effort"]}
+    assert settled[0][0][2] == 3200
+    assert settled[0][1]["data"]["reasoning_tokens"] == 3000
+    assert settled[0][1]["data"]["output_tokens"] == 3100
+    assert settled[0][1]["data"]["output_limit"] == requests[0]["max_output_tokens"]
+    assert context.usage["model_calls"] == 1
+    assert context.usage["tokens"] == 3200
 
 
 async def test_streamed_responses_are_decoded_with_skill_credentials(monkeypatch):

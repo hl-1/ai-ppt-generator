@@ -14,7 +14,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
-from app.infrastructure.llm.errors import InvalidModelOutputError
+from app.infrastructure.llm.errors import InvalidModelOutputError, ModelOutputTruncatedError
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key
 from app.modules.agents import image_workflow, outbox, planning_cache
 from app.modules.agents.artifacts import inputs_for, publish
@@ -972,6 +972,13 @@ async def execute_multi_agent_run(worker, run_id):
         details = safe_error_details(error)
         if isinstance(error, BudgetExhausted):
             context.state["failure"] = error.details
+        elif isinstance(error, ModelOutputTruncatedError):
+            context.state["failure"] = {
+                "code": "invalid_output",
+                "reason": "max_output_tokens",
+                "output_limit": error.output_limit,
+                "message": "模型输出达到本次响应上限，未返回完整结果",
+            }
         elif isinstance(error, TimeoutError):
             context.state["failure"] = {
                 "code": "time_limit",

@@ -139,9 +139,21 @@ class ExecutionContext:
         self.usage["tokens"] += estimated_tokens
         await self.emit("model_started", {"message": message, "usage": self.usage})
 
-    async def after_model(self, response: Any, reserved: int = 0) -> None:
+    async def after_model(
+        self, response: Any, reserved: int = 0, *, output_limit: int | None = None
+    ) -> None:
         usage = getattr(response, "usage_metadata", None) or {}
         actual = usage.get("total_tokens")
+        metadata = getattr(response, "response_metadata", None) or {}
+        details = {
+            "output_limit": output_limit,
+            "input_tokens": usage.get("input_tokens"),
+            "output_tokens": usage.get("output_tokens"),
+            "reasoning_tokens": (usage.get("output_token_details") or {}).get("reasoning"),
+            "finish_reason": metadata.get("finish_reason"),
+            "status": metadata.get("status"),
+            "incomplete_reason": (metadata.get("incomplete_details") or {}).get("reason"),
+        }
         if self.durable_run and self.state.get("active_call_id"):
             from app.modules.agents.budgets import settle
 
@@ -149,6 +161,7 @@ class ExecutionContext:
                 self.durable_run,
                 self.state.pop("active_call_id"),
                 actual if isinstance(actual, int) else None,
+                data={key: value for key, value in details.items() if value is not None},
             )
         if isinstance(actual, int):
             self.usage["tokens"] += actual - reserved

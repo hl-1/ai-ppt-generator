@@ -131,6 +131,108 @@ async def start(client, monkeypatch, pages=5):
     return headers, base, response.json()["id"]
 
 
+@pytest.mark.parametrize("always_truncated", [False, True])
+async def test_review_truncation_retries_with_more_space_once_and_keeps_completed_work(
+    client, monkeypatch, always_truncated
+):
+    from langchain_core.messages import AIMessage
+    from langchain_core.runnables import RunnableLambda
+
+    from app.modules.agents.models import AgentArtifact, AgentCall
+    from app.modules.agents.runtime import execution_context
+
+    class TruncatedReviewModel(FixedModel):
+        def __init__(self):
+            super().__init__()
+            self.review_limits = []
+
+        def model_copy(self, *, update=None, **kwargs):
+            value = copy.copy(self)
+            value.__dict__.update(update or {})
+            return value
+
+        def with_structured_output(self, schema, **kwargs):
+            normal = super().with_structured_output(schema, **kwargs)
+
+            async def invoke(inputs):
+                stage = execution_context.get().durable_run.stage
+                if schema.__name__ == "ReviewReport" and stage == "content_plan_review":
+                    self.review_limits.append(self.max_tokens)
+                    if always_truncated or len(self.review_limits) == 1:
+                        return {
+                            "raw": AIMessage(
+                                content='{"issues":[',
+                                response_metadata={
+                                    "status": "incomplete",
+                                    "incomplete_details": {"reason": "max_output_tokens"},
+                                },
+                                usage_metadata={
+                                    "input_tokens": 100,
+                                    "output_tokens": self.max_tokens,
+                                    "total_tokens": 100 + self.max_tokens,
+                                    "output_token_details": {"reasoning": self.max_tokens},
+                                },
+                            )
+                        }
+                return await normal.ainvoke(inputs)
+
+            return RunnableLambda(invoke)
+
+    headers, base, root_id = await start(client, monkeypatch)
+    model, images = TruncatedReviewModel(), Images()
+    root = await drain(root_id, {"skill_chat_model": model, "skill_image_provider": images})
+    assert model.review_limits == [6000, 12000]
+    async with async_session_factory() as session:
+        children = list(
+            (
+                await session.scalars(
+                    select(AgentRun).where(AgentRun.root_run_id == uuid.UUID(root_id))
+                )
+            ).all()
+        )
+        preparation = [c for c in children if c.stage in {"content_baseline", "visual_system"}]
+        assert len(preparation) == 2
+        assert all(c.status == "completed" and c.attempt == 1 for c in preparation)
+        review = next(c for c in children if c.stage == "content_plan_review")
+        calls = list(
+            (
+                await session.scalars(
+                    select(AgentCall)
+                    .where(AgentCall.run_id == review.id, AgentCall.kind == "model")
+                    .order_by(AgentCall.created_at)
+                )
+            ).all()
+        )
+        assert len(calls) == 2
+        assert all(c.status == "completed" for c in calls)
+        assert calls[0].actual_tokens == 6100
+        assert calls[0].data["result"] == {
+            "output_limit": 6000,
+            "input_tokens": 100,
+            "output_tokens": 6000,
+            "reasoning_tokens": 6000,
+            "status": "incomplete",
+            "incomplete_reason": "max_output_tokens",
+        }
+        if always_truncated:
+            assert root.status == "failed"
+            assert root.state["failure"]["reason"] == "max_output_tokens"
+            assert root.state["failure"]["output_limit"] == 12000
+            assert not images.calls
+            assert not (
+                await session.scalars(
+                    select(AgentArtifact).where(AgentArtifact.run_id == review.id)
+                )
+            ).all()
+        else:
+            assert root.status == "completed", root.error
+    if not always_truncated:
+        download = await client.get(base + "/image-deck/export", headers=headers)
+        assert download.status_code == 200
+        assert len(Presentation(BytesIO(download.content)).slides) == 5
+        assert len(images.calls) == 5
+
+
 @pytest.mark.parametrize("pages", [5, 20])
 async def test_fixed_deck_has_no_coordination_calls_and_downloads_complete_pptx(
     client, monkeypatch, pages

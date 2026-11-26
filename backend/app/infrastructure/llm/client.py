@@ -21,6 +21,7 @@ from app.infrastructure.llm.errors import (
     LLMNotConfiguredError,
     LLMTimeoutError,
     LLMUnavailableError,
+    ModelOutputTruncatedError,
     safe_error_details,
 )
 from app.infrastructure.llm.normalization import model_output_feedback
@@ -105,8 +106,15 @@ class StructuredChatClient:
                 "outline_draft": 9000,
                 "content_baseline": 4000,
                 "visual_system": 3000,
+                "content_plan_review": 6000,
+                "content_batch_review": 6000,
+                "dependency_review": 6000,
             }.get(stage, 2500)
             max_tokens = min(max_tokens or cap, cap)
+            # Responses counts reasoning and JSON in this same limit. The one
+            # scheduler-owned contract retry must not repeat the truncated request.
+            if active_context.state.get("contract_retry"):
+                max_tokens = min(max_tokens * 2, 16384)
         model = (
             self._model
             if max_tokens is None
@@ -120,6 +128,7 @@ class StructuredChatClient:
                     }
                 }
             )
+        output_limit = max_tokens or getattr(model, "max_tokens", None)
         from app.modules.agents.runtime import EMPTY_STREAM_ERRORS, execution_context
 
         context = execution_context.get()
@@ -159,7 +168,7 @@ class StructuredChatClient:
             ]
         reserved = (
             max(256, (len(system) + len(user)) // 2)
-            + (max_tokens or 4096)
+            + (output_limit or 4096)
             + len(images or []) * 2048
         )
         try:
@@ -184,7 +193,7 @@ class StructuredChatClient:
                 else:
                     raw = response.get("raw") if isinstance(response, dict) else None
                     if context:
-                        await context.after_model(raw, reserved)
+                        await context.after_model(raw, reserved, output_limit=output_limit)
                     incomplete = isinstance(raw, BaseMessage) and (
                         raw.response_metadata.get("finish_reason") == "length"
                         or raw.response_metadata.get("status") == "incomplete"
@@ -199,11 +208,14 @@ class StructuredChatClient:
                     )
             if not isinstance(raw, BaseMessage):
                 raise InvalidModelOutputError("模型未返回可解析的内容")
-            if (
-                raw.response_metadata.get("finish_reason") == "length"
-                or raw.response_metadata.get("status") == "incomplete"
+            if raw.response_metadata.get("finish_reason") == "length" or (
+                raw.response_metadata.get("status") == "incomplete"
+                and (raw.response_metadata.get("incomplete_details") or {}).get("reason")
+                == "max_output_tokens"
             ):
-                raise InvalidModelOutputError("模型返回内容被截断，请缩短输出后重试")
+                raise ModelOutputTruncatedError(output_limit)
+            if raw.response_metadata.get("status") == "incomplete":
+                raise InvalidModelOutputError("模型返回未完成，未得到可校验的完整结果")
             content = raw.content
             if isinstance(content, list):
                 content = "".join(
@@ -227,7 +239,7 @@ class StructuredChatClient:
                 self.fatal_error_code, self._fatal_error = code, error
             raise LLMUnavailableError("模型服务暂不可用") from error
         except LengthFinishReasonError as error:
-            raise InvalidModelOutputError("模型返回内容被截断，请缩短输出后重试") from error
+            raise ModelOutputTruncatedError(output_limit) from error
         except InvalidModelOutputError:
             raise
         except json.JSONDecodeError as error:

@@ -20,6 +20,15 @@ class InvalidModelOutputError(ValueError):
     """模型返回内容无法通过契约校验。"""
 
 
+class ModelOutputTruncatedError(InvalidModelOutputError):
+    """A known response token limit stopped generation before a complete result."""
+
+    def __init__(self, output_limit: int | None = None):
+        self.output_limit = output_limit
+        limit = f"（本次上限 {output_limit:,} token）" if output_limit else ""
+        super().__init__(f"模型返回内容被截断{limit}，未得到完整结果")
+
+
 class InvalidOutlineOutputError(InvalidModelOutputError):
     pass
 
@@ -64,6 +73,8 @@ def safe_error_details(error: Exception) -> dict:
             code = value
             break
     details = {"error_code": code, "error_type": type(error).__name__}
+    if isinstance(error, ModelOutputTruncatedError):
+        details.update(reason="max_output_tokens", output_limit=error.output_limit)
     current: BaseException | None = error
     seen: set[int] = set()
     while current is not None and id(current) not in seen:
