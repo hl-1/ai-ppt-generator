@@ -255,6 +255,8 @@ async def review_candidates(
             max_tokens=6000,
         )
         if any(i.page_id not in candidates for i in semantic.issues):
-            raise ValueError("审核报告引用未知页面")
+            from app.infrastructure.llm.errors import ReviewScopeError
+
+            raise ReviewScopeError(semantic.model_dump(mode="json"), candidates)
         report.issues.extend(semantic.issues)
     return {**report.model_dump(mode="json"), "reviewed_manifest_hash": manifest_hash}

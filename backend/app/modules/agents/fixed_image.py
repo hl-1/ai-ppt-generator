@@ -322,6 +322,7 @@ async def advance(session, project, root, state, children, now):
             child.status == "failed"
             and child.stage != "image"
             and child.state.get("failure", {}).get("code") == "invalid_output"
+            and child.state.get("failure", {}).get("reason") != "review_page_scope"
             and not child.state.get("contract_retry")
             and (root.deadline - now).total_seconds() > 470
         ):

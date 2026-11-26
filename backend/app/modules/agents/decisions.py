@@ -78,6 +78,9 @@ async def retry_workflow(session, project, root, request_key):
             if draft:
                 # An explicit user retry grants one more local correction, preserving the draft.
                 draft["repair_attempt"] = 0
+            review = row.state.get("react_candidate", {}).get("review_draft")
+            if review:
+                review["repair_attempt"] = 0
     for row in rows:
         if row.status in ACTIVE:
             row.deadline = root.deadline

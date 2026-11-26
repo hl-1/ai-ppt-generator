@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
-from app.infrastructure.llm.errors import InvalidModelOutputError
+from app.infrastructure.llm.errors import InvalidModelOutputError, ReviewScopeError
 from app.modules.agents.contracts import EvidenceBundle, PageContentDraft, ReviewReport, fingerprint
 from app.modules.agents.models import AgentRun
 from app.modules.agents.react_capabilities import (
@@ -31,6 +31,9 @@ class CoordinatorResult(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
 
 
+REVIEW_STAGES = {"content_plan_review", "content_batch_review", "dependency_review"}
+
+
 def payloads_for(refs):
     payloads = {}
     for ref in refs:
@@ -41,6 +44,21 @@ def payloads_for(refs):
         else:
             payloads[kind] = value
     return payloads
+
+
+def bound_page_payload(refs, kind, producers):
+    """Project each page from its exact producer, regardless of artifact ordering."""
+    bound = [r for r in refs if r["kind"] == kind and r["producer_run_id"] in producers.values()]
+    result = payloads_for(bound).get(kind, {})
+    pages, issues = {}, []
+    for sid, producer in producers.items():
+        matching = [r for r in bound if r["producer_run_id"] == producer]
+        if len(matching) != 1 or sid not in matching[0]["payload"].get("pages", {}):
+            raise ValueError("审核输入缺少绑定页面的准确候选版本")
+        value = matching[0]["payload"]
+        pages[sid] = copy.deepcopy(value["pages"][sid])
+        issues.extend(copy.deepcopy(i) for i in value.get("issues", []) if i["page_id"] == sid)
+    return {**result, "pages": pages, "issues": issues}
 
 
 class RoleTools:
@@ -61,10 +79,35 @@ class RoleTools:
             "visual_plan": "visual_plan",
             "image": "image",
         }.items():
-            producers = set(bindings.get(mapping, {}).values())
+            page_producers = bindings.get(mapping, {})
+            if kind == "content_batch_review" and run.input.get("approval_runs"):
+                page_producers = run.input["approval_runs"]
+            producers = set(page_producers.values())
             bound = [r for r in refs if r["kind"] == kind and r["producer_run_id"] in producers]
+            required = (run.stage, kind) in {
+                ("dependency_review", "content_batch_review"),
+                ("content_batch_review", "content_batch"),
+            }
+            if (
+                page_producers
+                and kind in {"content_batch", "content_batch_review"}
+                and (bound or required)
+            ):
+                self.payloads[kind] = bound_page_payload(refs, kind, page_producers)
+                continue
             if bound:
                 self.payloads[kind] = payloads_for(bound)[kind]
+        if run.stage in REVIEW_STAGES:
+            allowed = set(run.input.get("page_ids", [])) or {p["id"] for p in root.input["pages"]}
+            for value in self.payloads.values():
+                if "pages" in value:
+                    value["pages"] = {sid: p for sid, p in value["pages"].items() if sid in allowed}
+                if "issues" in value:
+                    value["issues"] = [i for i in value["issues"] if i["page_id"] in allowed]
+                if "acceptable" in value:
+                    value["acceptable"] = not any(
+                        i["severity"] == "error" for i in value.get("issues", [])
+                    )
         active = self.context.state.get("active_skill", run.skill_name)
         self.context.skill = self.spec.skills.get(active, Skill.model_validate(run.skill))
         self.coordinator = run.stage == "react_coordinate"
@@ -273,7 +316,7 @@ class RoleTools:
                 "entries": [known[s["ref"]] for s in value.entries],
                 "source_entries": [known[s["ref"]] for s in value.entries],
             }
-        if stage in {"content_plan_review", "content_batch_review", "dependency_review"}:
+        if stage in REVIEW_STAGES:
             report = ReviewReport.model_validate(payload).model_dump(mode="json")
             from app.modules.agents.contracts import stable_issues
             from app.modules.agents.fixed_image import enabled
@@ -284,7 +327,7 @@ class RoleTools:
                 p["id"] for p in self.root.input["pages"]
             }
             if any(i["page_id"] not in allowed for i in report["issues"]):
-                raise ValueError("审核引用了任务范围以外的页面")
+                raise ReviewScopeError(report, allowed)
             if stage == "content_plan_review":
                 return stage, {
                     **report,
@@ -365,50 +408,58 @@ class RoleTools:
                 self.run.input.get("feedback") or [],
             )
         if stage in {"content_plan_review", "dependency_review"}:
-            value = await chat.complete(
-                ReviewReport,
-                system=(
-                    "独立审核当前绑定版本。事实冲突、推导错误和明确要求缺失列 error，"
-                    "可选背景列 warning；问题须定位页面、依据及验收条件。"
-                    "检查先前问题是否已被当前文案修复，不机械复制旧问题。只审核本次范围，不改写内容。"
-                    "有当前候选时审核实际文案与讲稿，大纲仅用于理解目标；"
-                    "候选已依据原文纠正的说法，不因旧大纲仍保留旧措辞而重复判错。"
-                    "rule_code 用稳定类别，anchor_id 用来源编号或文案字段，不使用错误描述或任务ID。"
-                    '只返回 issues 对象；无问题返回 {"issues":[]}。'
-                    "每项用短句，不复述通过的页面、完整原文或审核过程，保留全部阻断问题。"
-                ),
-                user=json.dumps(
-                    {
-                        "pages": [
-                            p
-                            for p in self.root.input["pages"]
-                            if not self.run.input.get("page_ids")
-                            or p["id"] in self.run.input["page_ids"]
-                        ],
-                        "inputs": payloads,
-                        "sources": self.sources(),
-                    },
-                    ensure_ascii=False,
-                ),
-                purpose="独立核对规划与跨页关系",
-                max_tokens=6000,
-            )
-            return await self.validate_submission(value.model_dump(mode="json"))
+            request = {
+                "allowed_page_ids": self.review_page_ids(),
+                "pages": [p for p in self.root.input["pages"] if p["id"] in self.review_page_ids()],
+                "inputs": payloads,
+                "sources": self.sources(),
+            }
+
+            async def produce():
+                value = await chat.complete(
+                    ReviewReport,
+                    system=(
+                        "独立审核当前绑定版本。事实冲突、推导错误和明确要求缺失列 error，"
+                        "可选背景列 warning；问题须定位页面、依据及验收条件。"
+                        "检查先前问题是否已被当前文案修复，不机械复制旧问题。只审核本次范围，不改写内容。"
+                        "有当前候选时审核实际文案与讲稿，大纲仅用于理解目标；"
+                        "候选已依据原文纠正的说法，不因旧大纲仍保留旧措辞而重复判错。"
+                        "rule_code 用稳定类别，anchor_id 用来源编号或文案字段，"
+                        "不使用错误描述或任务ID。"
+                        '只返回 issues 对象；无问题返回 {"issues":[]}。'
+                        "每项用短句，不复述通过的页面、完整原文或审核过程，保留全部阻断问题。"
+                        "page_id 必须使用 allowed_page_ids 中的完整ID，"
+                        "不得使用页码、标题或其他页面。"
+                    ),
+                    user=json.dumps(request, ensure_ascii=False),
+                    purpose="独立核对规划与跨页关系",
+                    max_tokens=6000,
+                )
+                return value.model_dump(mode="json")
+
+            return await self.validated_review(chat, request, produce)
         if stage == "content_batch_review":
             candidates = payloads["content_batch"]["pages"]
-            report = await native_review(
-                chat,
-                candidates,
-                self.sources(),
-                review_context={
-                    "brief": center.brief(self.root.input["content_context"]),
-                    "outline": center.outline_index(self.root.input["content_context"]),
-                    "scope": self.run.input["page_ids"],
-                    "requirements": "只审核当前候选页；其他页的职责和顺序以完整大纲为准。"
-                    "未生成其他页正文不等于页面缺失，不据此判定跨页承诺悬空。",
-                },
-            )
-            return await self.validate_submission(report)
+            review_context = {
+                "brief": center.brief(self.root.input["content_context"]),
+                "outline": center.outline_index(self.root.input["content_context"]),
+                "scope": self.run.input["page_ids"],
+                "requirements": "只审核当前候选页；其他页的职责和顺序以完整大纲为准。"
+                "未生成其他页正文不等于页面缺失，不据此判定跨页承诺悬空。",
+            }
+            request = {
+                "allowed_page_ids": self.review_page_ids(),
+                "candidates": candidates,
+                "sources": self.sources(),
+                "context": review_context,
+            }
+
+            async def produce():
+                return await native_review(
+                    chat, candidates, request["sources"], review_context=review_context
+                )
+
+            return await self.validated_review(chat, request, produce)
         if stage == "content_batch":
             ids = set(self.run.input["page_ids"])
             context = self.root.input["content_context"]
@@ -519,6 +570,77 @@ class RoleTools:
             self.refs if stage == "review" else adapted,
             worker,
         )
+
+    def review_page_ids(self):
+        return self.run.input.get("page_ids") or [p["id"] for p in self.root.input["pages"]]
+
+    async def validated_review(self, chat, request, produce):
+        from app.modules.agents.budgets import CapacityDeferred
+
+        key = fingerprint(["review-scope-v1", self.run.stage, request])
+        saved = self.candidate.get("review_draft", {})
+        if saved.get("input_hash") != key:
+            try:
+                report = await produce()
+            except ReviewScopeError as error:
+                report = error.report
+            saved = {
+                "input_hash": key,
+                "initial_payload": copy.deepcopy(report),
+                "payload": report,
+                "repair_attempt": 0,
+            }
+            self.candidate["review_draft"] = saved
+        await self.context.emit(
+            "review_candidate_saved", {"message": "审核候选已保存，正在校验范围"}
+        )
+        try:
+            return await self.validate_submission(saved["payload"])
+        except ReviewScopeError as error:
+            saved["scope_error"] = {
+                "allowed_page_ids": error.allowed_page_ids,
+                "invalid_page_ids": error.invalid_page_ids,
+            }
+            await self.context.emit("review_scope_invalid", {"message": "审核候选包含范围外页面"})
+            if saved["repair_attempt"] >= 1:
+                raise
+            saved["repair_attempt"] += 1
+            await self.context.emit(
+                "review_scope_repair", {"message": "仅纠正审核范围，保留有效阻断意见"}
+            )
+            try:
+                corrected = await chat.complete(
+                    ReviewReport,
+                    system="纠正审核报告的页面范围契约，不改写文案。"
+                    "page_id 只能使用 allowed_page_ids。"
+                    "对越界项核对原文和当前候选：ID或页码误用须改为正确ID；确属其他页的意见不纳入本次报告。"
+                    "保留全部范围内意见，不能删除或降级有效阻断问题。只返回完整 issues JSON。",
+                    user=json.dumps(
+                        {**request, "rejected_report": saved["payload"], **saved["scope_error"]},
+                        ensure_ascii=False,
+                    ),
+                    purpose="纠正审核页面范围",
+                    max_tokens=6000,
+                )
+            except CapacityDeferred:
+                saved["repair_attempt"] -= 1
+                await self.context.emit(
+                    "review_scope_deferred", {"message": "等待审核范围纠正调用槽"}
+                )
+                raise
+            saved["corrected_payload"] = corrected.model_dump(mode="json")
+            # A correction cannot erase or downgrade an already valid blocking finding.
+            retained = [
+                i for i in saved["payload"]["issues"] if i["page_id"] in self.review_page_ids()
+            ]
+            issues = [*retained, *saved["corrected_payload"]["issues"]]
+            saved["payload"] = {"issues": list({fingerprint(i): i for i in issues}.values())}
+            await self.context.emit("review_candidate_saved", {"message": "审核范围纠正结果已保存"})
+            try:
+                return await self.validate_submission(saved["payload"])
+            except ReviewScopeError as unresolved:
+                saved["scope_error"]["invalid_page_ids"] = unresolved.invalid_page_ids
+                raise
 
     async def selected_content(self, chat, system, request):
         from app.infrastructure.llm.errors import EvidenceValidationError
@@ -951,7 +1073,7 @@ async def perform_react(run, root, refs, worker):
         cache_context = root.input["content_context"]
         cache_key = fingerprint(
             {
-                "react_contract": 3,
+                "react_contract": 4 if run.stage in REVIEW_STAGES else 3,
                 "stage": run.stage,
                 "contract": center.contract(cache_context),
                 "pages": [

@@ -20,6 +20,16 @@ class InvalidModelOutputError(ValueError):
     """模型返回内容无法通过契约校验。"""
 
 
+class ReviewScopeError(InvalidModelOutputError):
+    """Keep the rejected report private while exposing only its invalid page IDs."""
+
+    def __init__(self, report: dict, allowed):
+        self.report = report
+        self.allowed_page_ids = sorted(allowed)
+        self.invalid_page_ids = sorted({i["page_id"] for i in report["issues"]} - set(allowed))
+        super().__init__("审核引用了任务范围以外的页面")
+
+
 class EvidenceValidationError(InvalidModelOutputError):
     """Located evidence failures; source text stays in the private run checkpoint."""
 

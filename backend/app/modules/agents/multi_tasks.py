@@ -970,12 +970,21 @@ async def execute_multi_agent_run(worker, run_id):
         from app.infrastructure.llm.errors import (
             MODEL_ERROR_LABELS,
             EvidenceValidationError,
+            ReviewScopeError,
             safe_error_details,
         )
 
         details = safe_error_details(error)
         if isinstance(error, BudgetExhausted):
             context.state["failure"] = error.details
+        elif isinstance(error, ReviewScopeError):
+            context.state["failure"] = {
+                "code": "invalid_output",
+                "reason": "review_page_scope",
+                "message": "审核页面范围校验未通过，已保留失败候选",
+                "allowed_page_ids": error.allowed_page_ids,
+                "invalid_page_ids": error.invalid_page_ids,
+            }
         elif isinstance(error, EvidenceValidationError):
             context.state["failure"] = {
                 "code": "evidence_invalid",
