@@ -29,7 +29,11 @@ export function useProject(id: string) {
   const query = useQuery({
     queryKey: detailKey(id),
     queryFn: () => request<ProjectDetail>(`/projects/${id}`),
-    refetchInterval: (query) => ['queued', 'running'].includes(query.state.data?.title_status ?? '') ? 2000 : false,
+    refetchInterval: (query) => {
+      const project = query.state.data
+      const delivery = project?.skill_session?.delivery as { status?: string } | undefined
+      return ['queued', 'running'].includes(project?.title_status ?? '') || delivery?.status === 'generating' ? 1000 : false
+    },
   })
   useAutomaticTitles(query.data ? [query.data] : undefined)
   return query

@@ -31,9 +31,10 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
   const [files, setFiles] = useState<File[]>([])
   const pending = useRef<{ key: string; value: string; revision: number } | null>(null)
   const uploadIds = useRef(new Set<File>())
+  const textAdded = useRef('')
   const reply = useMutation({
     mutationFn: async (value: string) => {
-      if (session.phase === 'material') {
+      if (session.phase === 'material' || session.phase === 'receiving') {
         for (const file of files) {
           if (uploadIds.current.has(file)) continue
           const form = new FormData()
@@ -41,6 +42,13 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
           await request(`/projects/${project.id}/sources/upload`, { method: 'POST', body: form })
           uploadIds.current.add(file)
         }
+      }
+      if (session.phase === 'receiving') {
+        if (value.trim() && textAdded.current !== value.trim()) {
+          await request(`/projects/${project.id}/sources`, { method: 'POST', body: JSON.stringify({ kind: 'text', content: value.trim() }) })
+          textAdded.current = value.trim()
+        }
+        return request<ProjectDetail>(`/projects/${project.id}/skill-session/submit`, { method: 'POST' })
       }
       const actual = value || (files.length ? '__uploaded__' : '')
       if (pending.current?.value !== actual || pending.current.revision !== session.revision) {
@@ -59,10 +67,11 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
   })
   const send = (value = draft.trim()) => { if (!reply.isPending) reply.mutate(value) }
   return <WorkspaceLayout previewAvailable={false} chat={<>
-    <ConversationHeader title={projectTitle(project)} detail={session.phase === 'ready' ? '确认制作方案' : '正在确认制作要求'} busy={reply.isPending} error={reply.isError} />
+    <ConversationHeader title={projectTitle(project)} detail={session.phase === 'receiving' ? '补充材料并开始自动制作' : session.phase === 'ready' ? '确认制作方案' : '正在确认制作要求'} busy={reply.isPending} error={reply.isError} />
     <ConversationLog projectId={project.id} className="py-6">
       <div className="mx-auto w-full max-w-3xl space-y-5">
         <SkillTranscript project={project} hideLastPrompt={session.phase === 'ready'} />
+        {session.phase === 'receiving' && <AssistantMessage><p>已保存 {project.sources.length} 份材料。可以继续上传，或直接开始制作 {project.page_count} 页。</p><Button className="mt-3" size="sm" disabled={reply.isPending || (!project.sources.length && !draft.trim() && !files.length)} onClick={() => send()}>开始自动制作</Button></AssistantMessage>}
         {session.phase === 'style' && <div className="flex flex-wrap gap-2" role="group" aria-label="选择视觉风格">
           {styles.map((style) => <Button key={style.id} variant="ghost" size="sm" disabled={reply.isPending} onClick={() => send(style.id)}>{style.name}</Button>)}
           {options.isPending && <p role="status" className="text-sm text-ink-muted">正在加载风格…</p>}
@@ -95,7 +104,7 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
       </div>
     </ConversationLog>
     {session.phase !== 'ready' && <SkillComposer value={draft} onChange={setDraft} onSend={() => send()} busy={reply.isPending}
-      canSend={!!draft.trim() || files.length > 0} onFiles={session.phase === 'material' ? (incoming) => setFiles((current) => [...current, ...incoming]) : undefined}
-      placeholder={session.phase === 'material' ? '描述主题、粘贴内容，或上传参考文档…' : session.phase === 'style' ? '选择上面的风格，或输入风格名称…' : '例如：12 页，或输入「自动规划」…'} />}
+      canSend={!!draft.trim() || files.length > 0} onFiles={['material', 'receiving'].includes(session.phase) ? (incoming) => setFiles((current) => [...current, ...incoming]) : undefined}
+      placeholder={['material', 'receiving'].includes(session.phase) ? '描述主题、粘贴内容，或上传参考文档…' : session.phase === 'style' ? '选择上面的风格，或输入风格名称…' : '例如：12 页，或输入「自动规划」…'} />}
   </>}><></></WorkspaceLayout>
 }

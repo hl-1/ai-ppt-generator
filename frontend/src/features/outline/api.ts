@@ -6,7 +6,7 @@ export const outlineKey = (projectId: string) => ['projects', projectId, 'outlin
 const projectKey = (projectId: string) => ['projects', projectId] as const
 const projectListKey = ['projects'] as const
 
-export function useOutline(projectId: string) {
+export function useOutline(projectId: string, automatic = false) {
   const queryClient = useQueryClient()
   return useQuery({
     queryKey: outlineKey(projectId),
@@ -26,7 +26,7 @@ export function useOutline(projectId: string) {
     },
     retry: false,
     refetchInterval: (query) => (
-      query.state.data?.status === 'generating' ||
+      (automatic && query.state.data?.status !== 'confirmed') || query.state.data?.status === 'generating' ||
       query.state.data?.content_preparation?.status === 'preparing' ? 2500 : false
     ),
   })

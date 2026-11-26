@@ -15,7 +15,7 @@ export default function CreatePage() {
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [chooseSkill, setChooseSkill] = useState(false)
-  const pending = useRef<{ key: string; command: string } | null>(null)
+  const pending = useRef<{ key: string; command: string; submittedAt: string } | null>(null)
   const created = useRef<ProjectDetail | null>(null)
   const uploaded = useRef(new Set<File>())
   const start = useMutation({
@@ -23,23 +23,31 @@ export default function CreatePage() {
       const parsed = parseSkillCommand(command)
       if (!parsed) throw new Error('请选择 /baoyu-slide-deck 或 /codex-ppt')
       if (pending.current?.command !== command) {
-        pending.current = { key: crypto.randomUUID(), command }
+        pending.current = { key: crypto.randomUUID(), command, submittedAt: new Date().toISOString() }
         created.current = null
         uploaded.current.clear()
       }
       let project = created.current
       if (!project) {
         project = await request<ProjectDetail>('/skill-sessions', {
-          method: 'POST', body: JSON.stringify({ ...parsed, request_key: pending.current.key }),
+          method: 'POST', body: JSON.stringify({ ...parsed, request_key: pending.current.key, submitted_at: pending.current.submittedAt }),
         })
         created.current = project
       }
-      for (const file of files) {
-        if (uploaded.current.has(file)) continue
-        const form = new FormData()
-        form.append('file', file)
-        await request(`/projects/${project.id}/sources/upload`, { method: 'POST', body: form })
-        uploaded.current.add(file)
+      const waiting = files.filter((file) => !uploaded.current.has(file))
+      const upload = async () => {
+        for (let file = waiting.shift(); file; file = waiting.shift()) {
+          const form = new FormData()
+          form.append('file', file)
+          await request(`/projects/${project.id}/sources/upload`, { method: 'POST', body: form })
+          uploaded.current.add(file)
+        }
+      }
+      const results = await Promise.allSettled(Array.from({ length: Math.min(3, waiting.length) }, upload))
+      const failed = results.find((result) => result.status === 'rejected')
+      if (failed?.status === 'rejected') throw failed.reason
+      if (project.skill_session.phase === 'receiving') {
+        return request<ProjectDetail>(`/projects/${project.id}/skill-session/submit`, { method: 'POST' })
       }
       if (files.length && project.skill_session.phase === 'material') {
         project = await request<ProjectDetail>(`/projects/${project.id}/skill-session/reply`, {

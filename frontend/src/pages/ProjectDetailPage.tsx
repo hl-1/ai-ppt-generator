@@ -26,7 +26,8 @@ export default function ProjectDetailPage() {
   const reviewRef = useRef<OutlineReviewHandle>(null)
   const [reviewStatus, setReviewStatus] = useState(INITIAL_REVIEW_STATUS)
   const project = useProject(projectId)
-  const outline = useOutline(projectId)
+  const automatic = !!project.data && skillSession(project.data)?.delivery?.status === 'generating'
+  const outline = useOutline(projectId, automatic)
 
   if (project.isPending || outline.isPending) {
     return (
@@ -100,7 +101,7 @@ export default function ProjectDetailPage() {
         />
       }
     >
-      {outline.data?.status === 'draft' && <OutlineWorkspace
+      {outline.data?.status === 'draft' && !automatic && <OutlineWorkspace
         project={project.data}
         reviewRef={reviewRef}
         onReviewStatusChange={setReviewStatus}

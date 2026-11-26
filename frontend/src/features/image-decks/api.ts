@@ -91,6 +91,7 @@ export interface ImageDeck {
   stale: boolean
   model: string
   sample_id?: string
+  auto_complete?: boolean
   sample_approved?: boolean
   sample_candidate_version_id?: string | null
   fast_sample_available?: boolean

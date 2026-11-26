@@ -37,7 +37,9 @@ export function ProjectBrief({
     queryKey: ['projects', project.id, 'instructions'],
     queryFn: () => request<Array<{ id: string; content: string }>>(`/projects/${project.id}/instructions`),
   })
-  const planningMessage = project.page_count_mode === 'auto'
+  const automatic = skillSession(project)?.delivery?.status === 'generating'
+  const planningMessage = automatic ? '正在整理大纲，完成后自动制作全部页面。'
+    : project.page_count_mode === 'auto'
     ? '收到，我正在展开逐页详细大纲。完成后会在这里请你确认，也可以提出调整要求。'
     : '收到，我正在梳理逐页方案。完成后会在这里请你确认。'
   const response = planning || outline?.status === 'generating'
@@ -184,7 +186,8 @@ export function OutlineConversation({
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
   })
-  const busy = outline?.status === 'generating' || update.isPending
+  const automatic = skillSession(project)?.delivery?.status === 'generating'
+  const busy = automatic || outline?.status === 'generating' || update.isPending
   const launching = confirming || reviewStatus.confirming
   const proposalReady = outline?.status === 'draft' && !busy
   const editorBusy = outline?.status === 'draft' && reviewStatus.busy

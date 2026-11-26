@@ -11,7 +11,8 @@ export interface SkillSession {
   id: string
   skill: string
   revision: number
-  phase: 'material' | 'style' | 'pages' | 'ready' | 'started'
+  phase: 'material' | 'style' | 'pages' | 'ready' | 'receiving' | 'started'
+  delivery?: { id: string; status: string; submitted_at: string; deadline: string; error?: string; available_at?: string }
   style_name?: string
   page_label?: string
   messages: { id: string; role: 'user' | 'assistant'; content: string }[]

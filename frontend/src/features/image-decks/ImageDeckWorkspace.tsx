@@ -181,7 +181,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   })
   const busy = active || starting || action.isPending || unconfirm.isPending || resume.isPending || generate.isPending
   const sampleNeeded =
-    project.generation_method === 'codex-ppt' && (!state?.sample_approved || state.stale)
+    project.generation_method === 'codex-ppt' && !state?.auto_complete && (!state?.sample_approved || state.stale)
   const reviewPassed = !state?.workflow_review || state.workflow_review.status === 'completed'
   const ready =
     !!state?.pages.length &&
