@@ -162,15 +162,25 @@ async def test_incomplete_responses_json_is_rejected(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "stage", ["content_plan_review", "content_batch_review", "dependency_review"]
+    "stage",
+    [
+        "content_plan_review",
+        "content_batch_review",
+        "dependency_review",
+        "review_image",
+        "sample_review",
+    ],
 )
 @pytest.mark.parametrize("retry", [False, True])
+@pytest.mark.parametrize("output_limits", [(65_536, 131_072), (32_768, 65_536)])
 async def test_fixed_reviews_send_enough_responses_output_space_and_settle_usage(
-    monkeypatch, stage, retry
+    monkeypatch, stage, retry, output_limits
 ):
     from app.modules.agents.contracts import ReviewReport
 
     monkeypatch.setattr(get_settings(), "skill_llm_api_key", "skill-text-key")
+    monkeypatch.setattr(get_settings(), "skill_review_max_output_tokens", output_limits[0])
+    monkeypatch.setattr(get_settings(), "skill_review_retry_max_output_tokens", output_limits[1])
     cfg = {**skill_model_config(), "streaming": False}
     requests, settled = [], []
 
@@ -217,6 +227,7 @@ async def test_fixed_reviews_send_enough_responses_output_space_and_settle_usage
 
     context = ExecutionContext(
         skill=None,
+        max_tokens=300_000,
         durable_run=SimpleNamespace(stage=stage),
         state={
             "execution_policy": "fixed-image-v1",
@@ -241,7 +252,7 @@ async def test_fixed_reviews_send_enough_responses_output_space_and_settle_usage
     finally:
         execution_context.reset(token)
     assert len(requests) == 1
-    assert requests[0]["max_output_tokens"] == (12000 if retry else 6000)
+    assert requests[0]["max_output_tokens"] == output_limits[int(retry)]
     assert requests[0]["model"] == cfg["model"]
     assert requests[0]["reasoning"] == {"effort": cfg["reasoning_effort"]}
     assert settled[0][0][2] == 3200

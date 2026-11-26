@@ -101,20 +101,29 @@ class StructuredChatClient:
         active_context = execution_context.get()
         if active_context and active_context.state.get("execution_policy") == "fixed-image-v1":
             stage = active_context.durable_run.stage
-            cap = {
-                "content_batch": 8000,
-                "outline_draft": 9000,
-                "content_baseline": 4000,
-                "visual_system": 3000,
-                "content_plan_review": 6000,
-                "content_batch_review": 6000,
-                "dependency_review": 6000,
-            }.get(stage, 2500)
-            max_tokens = min(max_tokens or cap, cap)
-            # Responses counts reasoning and JSON in this same limit. The one
-            # scheduler-owned contract retry must not repeat the truncated request.
-            if active_context.state.get("contract_retry"):
-                max_tokens = min(max_tokens * 2, 16384)
+            if stage in {
+                "content_plan_review",
+                "content_batch_review",
+                "dependency_review",
+                "review_image",
+                "sample_review",
+            }:
+                cfg = get_settings()
+                # This stage budget includes reasoning and JSON. Legacy per-call
+                # prose limits and the base model's 16K default must not clip it.
+                max_tokens = cfg.skill_review_max_output_tokens
+                if active_context.state.get("contract_retry"):
+                    max_tokens = max(max_tokens, cfg.skill_review_retry_max_output_tokens)
+            else:
+                cap = {
+                    "content_batch": 8000,
+                    "outline_draft": 9000,
+                    "content_baseline": 4000,
+                    "visual_system": 3000,
+                }.get(stage, 2500)
+                max_tokens = min(max_tokens or cap, cap)
+                if active_context.state.get("contract_retry"):
+                    max_tokens = min(max_tokens * 2, 16384)
         model = (
             self._model
             if max_tokens is None

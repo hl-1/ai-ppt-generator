@@ -181,7 +181,7 @@ async def test_review_truncation_retries_with_more_space_once_and_keeps_complete
     headers, base, root_id = await start(client, monkeypatch)
     model, images = TruncatedReviewModel(), Images()
     root = await drain(root_id, {"skill_chat_model": model, "skill_image_provider": images})
-    assert model.review_limits == [6000, 12000]
+    assert model.review_limits == [65_536, 131_072]
     async with async_session_factory() as session:
         children = list(
             (
@@ -205,19 +205,19 @@ async def test_review_truncation_retries_with_more_space_once_and_keeps_complete
         )
         assert len(calls) == 2
         assert all(c.status == "completed" for c in calls)
-        assert calls[0].actual_tokens == 6100
+        assert calls[0].actual_tokens == 65_636
         assert calls[0].data["result"] == {
-            "output_limit": 6000,
+            "output_limit": 65_536,
             "input_tokens": 100,
-            "output_tokens": 6000,
-            "reasoning_tokens": 6000,
+            "output_tokens": 65_536,
+            "reasoning_tokens": 65_536,
             "status": "incomplete",
             "incomplete_reason": "max_output_tokens",
         }
         if always_truncated:
             assert root.status == "failed"
             assert root.state["failure"]["reason"] == "max_output_tokens"
-            assert root.state["failure"]["output_limit"] == 12000
+            assert root.state["failure"]["output_limit"] == 131_072
             assert not images.calls
             assert not (
                 await session.scalars(
