@@ -57,7 +57,11 @@ class ContentModel(Model):
         self.release = asyncio.Event()
 
     def with_structured_output(self, schema, **kwargs):
-        if schema.__name__ not in {"ContentBaseline", "PreparedContentBatch"}:
+        if schema.__name__ not in {
+            "ContentBaseline",
+            "PreparedContentBatch",
+            "SelectedContentBatch",
+        }:
             return super().with_structured_output(schema, **kwargs)
 
         async def invoke(inputs):

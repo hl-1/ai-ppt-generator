@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     skill_llm_timeout_seconds: float = 300
     skill_llm_streaming: bool = True
     skill_llm_concurrency: int = 3
+    # 内容预算同样包含推理；已观测到单页完整响应需要超过 8K。
+    skill_content_max_output_tokens: int = Field(default=16_384, ge=1024, le=393_216)
+    skill_content_retry_max_output_tokens: int = Field(default=32_768, ge=1024, le=393_216)
     # 审核响应包含推理和最终 JSON，不能按可见文案长度设置输出上限。
     skill_review_max_output_tokens: int = Field(default=65_536, ge=1024, le=393_216)
     skill_review_retry_max_output_tokens: int = Field(default=131_072, ge=1024, le=393_216)

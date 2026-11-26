@@ -69,7 +69,7 @@ async def test_empty_timeout_keeps_the_failure_reason_and_never_claims_an_artifa
 
     class TimeoutModel(FixedModel):
         def with_structured_output(self, schema, **kwargs):
-            if schema.__name__ != "PreparedContentBatch":
+            if schema.__name__ != "SelectedContentBatch":
                 return super().with_structured_output(schema, **kwargs)
 
             async def invoke(inputs):
@@ -385,7 +385,7 @@ async def test_cross_page_repair_rechecks_exact_versions(client, monkeypatch):
 
         def with_structured_output(self, schema, **kwargs):
             original = super().with_structured_output(schema, **kwargs)
-            if schema.__name__ == "PreparedContentBatch":
+            if schema.__name__ == "SelectedContentBatch":
 
                 async def draft(inputs):
                     result = await original.ainvoke(inputs)
@@ -493,7 +493,7 @@ async def test_ten_images_overlap_and_slow_copy_does_not_block_other_pages(clien
     class SlowCopy(FixedModel):
         def with_structured_output(self, schema, **kwargs):
             original = super().with_structured_output(schema, **kwargs)
-            if schema.__name__ != "PreparedContentBatch":
+            if schema.__name__ != "SelectedContentBatch":
                 return original
 
             async def invoke(inputs):

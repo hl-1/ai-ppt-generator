@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 import time
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
+from app.infrastructure.llm.errors import InvalidModelOutputError
 from app.modules.agents.contracts import EvidenceBundle, PageContentDraft, ReviewReport, fingerprint
 from app.modules.agents.models import AgentRun
 from app.modules.agents.react_capabilities import (
@@ -114,6 +116,30 @@ class RoleTools:
                 s["ref"]
                 for value in self.payloads.values()
                 for s in value.get("entries", value.get("source_entries", []))
+            )
+            refs.update(
+                s["ref"]
+                for value in self.payloads.values()
+                for page in value.get("pages", {}).values()
+                for s in page.get("source_entries", [])
+            )
+            # Reviewers can cite evidence outside the outline's original assignment.
+            # Pass that frozen source with the instruction instead of forcing research.
+            issues = [
+                i
+                for i in [
+                    *self.payloads.get("content_plan_review", {}).get("issues", []),
+                    *(self.run.input.get("feedback") or []),
+                ]
+                if i.get("page_id") in ids
+            ]
+            feedback = json.dumps(issues, ensure_ascii=False)
+            refs.update(
+                ref
+                for ref in sources
+                if re.search(
+                    r"(?<![A-Za-z0-9_:])" + re.escape(ref) + r"(?![A-Za-z0-9_:])", feedback
+                )
             )
             return [s for s in sources.values() if s["ref"] in refs or s["ref"].startswith("R:")]
         return list(sources.values())
@@ -370,7 +396,18 @@ class RoleTools:
             return await self.validate_submission(value.model_dump(mode="json"))
         if stage == "content_batch_review":
             candidates = payloads["content_batch"]["pages"]
-            report = await native_review(chat, candidates, self.sources())
+            report = await native_review(
+                chat,
+                candidates,
+                self.sources(),
+                review_context={
+                    "brief": center.brief(self.root.input["content_context"]),
+                    "outline": center.outline_index(self.root.input["content_context"]),
+                    "scope": self.run.input["page_ids"],
+                    "requirements": "只审核当前候选页；其他页的职责和顺序以完整大纲为准。"
+                    "未生成其他页正文不等于页面缺失，不据此判定跨页承诺悬空。",
+                },
+            )
             return await self.validate_submission(report)
         if stage == "content_batch":
             ids = set(self.run.input["page_ids"])
@@ -380,43 +417,70 @@ class RoleTools:
                 from app.modules.agents.repair_memory import lookup
 
                 strategy = await lookup(self.root, self.run.input["feedback"])
-            value = await chat.complete(
-                center.PreparedContentBatch,
-                system=(
-                    "只为本次指定的最多三页生成最终上屏文案、讲稿、构图与原文证据。"
-                    "visible_text 包含标题和全部图表标签，封面最多120字符，其余页360字符。"
-                    "speaker_notes 承载解释，composition 描述实际图示关系与布局，不增加新事实。"
-                    "保留页面ID；quote 必须逐字来自材料。证据不足列 gaps，不虚构。"
-                    "gaps 仅记录当前仍存在的无依据断言或明确要求缺失；"
-                    "已省略的数值、未声称的机制和其他页负责的细节列 warnings，不列 gaps。"
-                    "根据审核意见修复当前页面，避免与其他页面重复。"
-                ),
-                user=json.dumps(
-                    {
-                        "brief": center.brief(context),
-                        "outline": center.outline_index(context),
-                        "pages": [p for p in context["pages"] if p["id"] in ids],
-                        "shared": payloads["content_baseline"],
-                        "style_context": payloads.get("visual_system"),
-                        "planning_review": payloads.get("content_plan_review"),
-                        "previous": {
-                            sid: value
-                            for sid, value in payloads.get("content_batch", {})
-                            .get("pages", {})
-                            .items()
-                            if sid in ids
-                        },
-                        "sources": self.sources(),
-                        "feedback": self.run.input.get("feedback"),
-                        "repair_strategy": strategy,
-                        "instruction": self.run.instruction,
-                    },
-                    ensure_ascii=False,
-                ),
-                purpose="定稿当前分片文案、讲稿与构图",
-                max_tokens=12000,
+            system = (
+                "只为本次指定的最多三页生成最终上屏文案、讲稿、构图与原文证据。"
+                "visible_text 包含标题和全部图表标签，封面最多120字符，其余页360字符。"
+                "speaker_notes 承载解释，composition 描述实际图示关系与布局，不增加新事实。"
+                "保留页面ID；quote 必须逐字来自材料。证据不足列 gaps，不虚构。"
+                "gaps 仅记录当前仍存在的无依据断言或明确要求缺失；"
+                "已省略的数值、未声称的机制和其他页负责的细节列 warnings，不列 gaps。"
+                "根据审核意见修复当前页面，避免与其他页面重复。"
             )
-            return await self.validate_submission(value.model_dump(mode="json"))
+            request = {
+                "brief": center.brief(context),
+                "outline": center.outline_index(context),
+                "pages": [p for p in context["pages"] if p["id"] in ids],
+                "shared": payloads["content_baseline"],
+                "style_context": payloads.get("visual_system"),
+                "planning_review": payloads.get("content_plan_review"),
+                "previous": {
+                    sid: value
+                    for sid, value in payloads.get("content_batch", {}).get("pages", {}).items()
+                    if sid in ids
+                },
+                "sources": self.sources(),
+                "feedback": self.run.input.get("feedback"),
+                "repair_strategy": strategy,
+                "instruction": self.run.instruction,
+            }
+            from app.modules.agents.fixed_image import enabled
+
+            if enabled(self.root):
+                # Only scoped feedback and facts belong in this writer's context.
+                request["feedback"] = [
+                    i for i in (request["feedback"] or []) if i.get("page_id") in ids
+                ]
+                request["planning_review"] = {
+                    "issues": [
+                        i
+                        for i in (request["planning_review"] or {}).get("issues", [])
+                        if i["page_id"] in ids
+                    ]
+                }
+                allowed = {s["ref"] for s in request["sources"]}
+                request["shared"]["facts"] = [
+                    f for f in request["shared"].get("facts", []) if f["source_ref"] in allowed
+                ]
+                request["style_context"] = {
+                    k: v
+                    for k, v in (request["style_context"] or {}).items()
+                    if k in {"core_message", "visual_system", "speaking_style"}
+                }
+                value = await self.selected_content(chat, system, request)
+            else:
+                value = await chat.complete(
+                    center.PreparedContentBatch,
+                    system=system,
+                    user=json.dumps(request, ensure_ascii=False),
+                    purpose="定稿当前分片文案、讲稿与构图",
+                    max_tokens=12000,
+                )
+            try:
+                return await self.validate_submission(value.model_dump(mode="json"))
+            except InvalidModelOutputError:
+                if enabled(self.root):
+                    self.candidate["content_draft"]["regenerate"] = True
+                raise
         if "content_baseline" in payloads:
             payloads["content_baseline"]["review"] = payloads.get(
                 "content_plan_review", {"issues": []}
@@ -455,6 +519,90 @@ class RoleTools:
             self.refs if stage == "review" else adapted,
             worker,
         )
+
+    async def selected_content(self, chat, system, request):
+        from app.infrastructure.llm.errors import EvidenceValidationError
+        from app.modules.agents.budgets import CapacityDeferred
+        from app.modules.image_decks import evidence_selection as evidence
+
+        sources = request["sources"]
+        request = {**request, "sources": evidence.excerpt_sources(sources)}
+        key = fingerprint([evidence.CONTRACT, request])
+        saved = self.candidate.get("content_draft", {})
+        if saved.get("input_hash") != key or saved.get("regenerate"):
+            value = await chat.complete(
+                evidence.SelectedContentBatch,
+                system=system
+                + "\n引用只返回 sources.excerpts 中实际存在的 source_ref 与 excerpt_id；"
+                "不得生成或改写 quote，服务端会回填原文。原文与任务不符时记录 gaps。",
+                user=json.dumps(request, ensure_ascii=False),
+                purpose="定稿当前分片文案、讲稿与构图",
+                max_tokens=12000,
+            )
+            saved = {
+                "input_hash": key,
+                "payload": value.model_dump(mode="json"),
+                "repair_attempt": 0,
+            }
+            self.candidate["content_draft"] = saved
+        else:
+            value = evidence.SelectedContentBatch.model_validate(saved["payload"])
+        # Private durable state retains the candidate; public events contain no source text.
+        await self.context.emit(
+            "content_candidate_saved", {"message": "内容候选已保存，正在校验引用"}
+        )
+        try:
+            return evidence.resolve(value, sources)
+        except EvidenceValidationError as error:
+            saved["issues"] = error.issues
+            await self.context.emit("evidence_invalid", {"message": str(error)})
+            if saved["repair_attempt"] >= 1:
+                raise
+            saved["repair_attempt"] += 1
+            await self.context.emit(
+                "evidence_repair", {"message": "仅修复失败引用，保留文案和有效证据"}
+            )
+            failed_ids = {i["page_id"] for i in error.issues}
+            try:
+                corrections = await chat.complete(
+                    evidence.EvidenceCorrections,
+                    system="只修复 issues 列出的引用位置，每个位置恰好返回一次。"
+                    "根据当前页面断言选择 sources.excerpts 中的真实 source_ref 和 excerpt_id。"
+                    "不删除引用，不修改文案，不返回其他位置；不能证明的断言不得伪造证据。",
+                    user=json.dumps(
+                        {
+                            "pages": [
+                                p.model_dump(mode="json")
+                                for p in value.pages
+                                if p.page_id in failed_ids
+                            ],
+                            "sources": request["sources"],
+                            "issues": error.issues,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    purpose="修复失败的原文引用",
+                    max_tokens=4000,
+                )
+            except CapacityDeferred:
+                # No remote request was admitted, so no correction attempt was consumed.
+                saved["repair_attempt"] -= 1
+                await self.context.emit(
+                    "evidence_repair_deferred", {"message": "等待引用修复调用槽"}
+                )
+                raise
+            saved["corrections"] = corrections.model_dump(mode="json")
+            await self.context.emit("content_candidate_saved", {"message": "引用修复结果已保存"})
+            value = evidence.correct(value, corrections, error.issues)
+            saved["payload"] = value.model_dump(mode="json")
+            await self.context.emit("content_candidate_saved", {"message": "引用修复候选已保存"})
+            try:
+                result = evidence.resolve(value, sources)
+            except EvidenceValidationError as unresolved:
+                saved["issues"] = unresolved.issues
+                raise
+            saved.pop("issues", None)
+            return result
 
     def stage_tool(self):
         async def execute_capability() -> dict:
@@ -757,10 +905,12 @@ class RoleTools:
         return tools
 
 
-async def native_review(chat, candidates, sources):
+async def native_review(chat, candidates, sources, *, review_context=None):
     from app.modules.agents.native import review_candidates
 
-    report = await review_candidates(chat, candidates, sources, content_only=True)
+    report = await review_candidates(
+        chat, candidates, sources, content_only=True, review_context=review_context
+    )
     return {"issues": report["issues"]}
 
 
@@ -801,7 +951,7 @@ async def perform_react(run, root, refs, worker):
         cache_context = root.input["content_context"]
         cache_key = fingerprint(
             {
-                "react_contract": 2,
+                "react_contract": 3,
                 "stage": run.stage,
                 "contract": center.contract(cache_context),
                 "pages": [

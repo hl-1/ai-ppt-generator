@@ -63,6 +63,15 @@ def related_pages(root, sid):
             return related
 
 
+def required_review_pages(root, sid):
+    """Samples audit their target against the full plan; full decks audit all versions."""
+    from app.modules.agents.fixed_image import enabled
+
+    if enabled(root) and root.input.get("image_action") == "sample":
+        return related_pages(root, sid) & set(root.input.get("targets", [sid]))
+    return related_pages(root, sid)
+
+
 def fast_sample(root):
     return (
         root.input.get("image_action") == "sample"
@@ -97,7 +106,7 @@ async def plan_fast_sample(run, root):
 
 
 def valid_dependency_review(root, state, by_id, sid):
-    scope = related_pages(root, sid)
+    scope = required_review_pages(root, sid)
     if len(scope) <= 1:
         return True
     cross = by_id.get(state.get("dependency_reviews", {}).get(sid))

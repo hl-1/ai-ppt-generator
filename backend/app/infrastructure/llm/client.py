@@ -114,9 +114,13 @@ class StructuredChatClient:
                 max_tokens = cfg.skill_review_max_output_tokens
                 if active_context.state.get("contract_retry"):
                     max_tokens = max(max_tokens, cfg.skill_review_retry_max_output_tokens)
+            elif stage == "content_batch":
+                cfg = get_settings()
+                max_tokens = cfg.skill_content_max_output_tokens
+                if active_context.state.get("contract_retry"):
+                    max_tokens = max(max_tokens, cfg.skill_content_retry_max_output_tokens)
             else:
                 cap = {
-                    "content_batch": 8000,
                     "outline_draft": 9000,
                     "content_baseline": 4000,
                     "visual_system": 3000,

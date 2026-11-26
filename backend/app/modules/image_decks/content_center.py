@@ -20,7 +20,7 @@ from app.engine.content.image_outline import image_outline_page
 from app.engine.content.outline import EvidenceItem
 from app.infrastructure.database.session import async_session_factory, engine
 from app.infrastructure.llm.client import StructuredChatClient
-from app.infrastructure.llm.errors import InvalidModelOutputError
+from app.infrastructure.llm.errors import EvidenceValidationError, InvalidModelOutputError
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key, skill_model_config
 from app.modules.agents.budgets import root_limits
 from app.modules.agents.contracts import fingerprint
@@ -355,15 +355,30 @@ def chat(model=None, config=None):
     )
 
 
-def validate_evidence(items, sources):
+def validate_evidence(items, sources, *, page_id=None):
     originals = {s["ref"]: s.get("text", "") for s in sources}
-    for item in items:
-        if (
-            not item.quote.strip()
-            or item.source_ref not in originals
-            or "".join(item.quote.split()) not in "".join(originals[item.source_ref].split())
-        ):
-            raise InvalidModelOutputError("事实引用必须包含来源中真实存在的原文片段")
+    issues = []
+    for index, item in enumerate(items):
+        reason = (
+            "empty_quote"
+            if not item.quote.strip()
+            else "unknown_source"
+            if item.source_ref not in originals
+            else "quote_not_found"
+            if "".join(item.quote.split()) not in "".join(originals[item.source_ref].split())
+            else None
+        )
+        if reason:
+            issues.append(
+                {
+                    "page_id": page_id,
+                    "evidence_index": index,
+                    "source_ref": item.source_ref,
+                    "reason": reason,
+                }
+            )
+    if issues:
+        raise EvidenceValidationError(issues)
 
 
 @asynccontextmanager
@@ -482,7 +497,7 @@ def validate_batch(result, pages, sources, context):
             120 if positions[value.page_id] == 1 else 360
         ):
             raise InvalidModelOutputError("上屏文案超过页面文字限额，请缩短，解释移入讲稿")
-        validate_evidence(value.evidence, sources)
+        validate_evidence(value.evidence, sources, page_id=value.page_id)
 
 
 async def prepare_group(project_id, context, ids, shared, client, checkpoint=None, **kwargs):

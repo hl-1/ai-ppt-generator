@@ -20,6 +20,21 @@ class InvalidModelOutputError(ValueError):
     """模型返回内容无法通过契约校验。"""
 
 
+class EvidenceValidationError(InvalidModelOutputError):
+    """Located evidence failures; source text stays in the private run checkpoint."""
+
+    def __init__(self, issues: list[dict]):
+        self.issues = issues
+        first = issues[0]
+        location = (
+            f"页面 {first.get('page_id') or '共享依据'} 的第 {first['evidence_index'] + 1} 条引用"
+        )
+        super().__init__(
+            f"{location}未通过原文校验（来源 {first.get('source_ref') or '未知'}）；"
+            "事实引用必须包含来源中真实存在的原文片段"
+        )
+
+
 class ModelOutputTruncatedError(InvalidModelOutputError):
     """A known response token limit stopped generation before a complete result."""
 

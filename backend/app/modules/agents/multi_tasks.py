@@ -967,11 +967,21 @@ async def execute_multi_agent_run(worker, run_id):
         # A crashed/retired worker cannot commit. Lease recovery decides whether reissuing is safe.
         raise
     except Exception as error:
-        from app.infrastructure.llm.errors import MODEL_ERROR_LABELS, safe_error_details
+        from app.infrastructure.llm.errors import (
+            MODEL_ERROR_LABELS,
+            EvidenceValidationError,
+            safe_error_details,
+        )
 
         details = safe_error_details(error)
         if isinstance(error, BudgetExhausted):
             context.state["failure"] = error.details
+        elif isinstance(error, EvidenceValidationError):
+            context.state["failure"] = {
+                "code": "evidence_invalid",
+                "message": "原文引用校验未通过",
+                "issues": error.issues,
+            }
         elif isinstance(error, ModelOutputTruncatedError):
             context.state["failure"] = {
                 "code": "invalid_output",

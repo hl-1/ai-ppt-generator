@@ -26,9 +26,62 @@ def page_passed(report, sid):
 
 async def advance(session, project, root, state, children, now):
     from app.modules.agents.orchestrator import commit_results, finish_root, node, role_progress
-    from app.modules.agents.react_scheduler import related_pages, valid_dependency_review
+    from app.modules.agents.react_scheduler import required_review_pages, valid_dependency_review
 
-    by_id = {str(c.id): c for c in children}
+    completed = {str(c.id): c for c in children if c.status == "completed"}
+    sample = root.input.get("image_action") == "sample" and not root.input.get("workflow_phase")
+    if sample:
+        # Older sample roots eagerly prepared entire relation components. Keep completed
+        # target drafts/approvals, retire obsolete preparation without deleting artifacts.
+        targets = set(root.input["targets"])
+        retained = {
+            mapping[sid]
+            for key in ("drafts", "preflight_tasks")
+            for mapping in [state.get(key, {})]
+            for sid in targets
+            if sid in mapping
+        }
+        relevant = [
+            c
+            for c in children
+            if c.stage != "dependency_review"
+            and (
+                not c.input.get("page_ids")
+                or set(c.input["page_ids"]) <= targets
+                or (c.status == "completed" and str(c.id) in retained)
+            )
+        ]
+        useful = {str(c.id) for c in relevant}
+        for child in children:
+            if str(child.id) not in useful and child.status in {
+                "pending",
+                "queued",
+                "running",
+                "blocked",
+            }:
+                child.status, child.cancel_requested = "cancelled", True
+                child.finish_reason = "sample_scope_reduced"
+                child.lease_owner, child.lease_until = None, None
+        for key in (
+            "drafts",
+            "preflight_tasks",
+            "content",
+            "design",
+            "visual_plan",
+            "image",
+            "reviews",
+        ):
+            state[key] = {
+                sid: rid
+                for sid, rid in state.get(key, {}).items()
+                if sid in targets and rid in useful
+            }
+        state["dependency_reviews"] = {}
+        for key in ("fixed_failures", "candidate_history"):
+            state[key] = {sid: value for sid, value in state.get(key, {}).items() if sid in targets}
+        children = relevant
+
+    by_id = {**completed, **{str(c.id): c for c in children}}
     by_key = {c.task_key: c for c in children}
     state.setdefault("fixed_failures", {})
     state.setdefault("candidate_history", {})
@@ -81,14 +134,17 @@ async def advance(session, project, root, state, children, now):
         planning = await ensure("content_plan_review", "fixed:planning-review", parents=[baseline])
         if planning:
             state["plan_review_task"] = str(planning.id)
-        scope = set().union(*(related_pages(root, sid) for sid in state["targets"]))
+        scope = set().union(*(required_review_pages(root, sid) for sid in state["targets"]))
         pages = [p["id"] for p in root.input["pages"] if p["id"] in scope]
         if done(planning) and done(visual):
             for offset in range(0, len(pages), 3):
                 ids = pages[offset : offset + 3]
+                if sample and all(sid in state["preflight_tasks"] for sid in ids):
+                    continue
+                prefix = "fixed:sample" if sample else "fixed"
                 draft = await ensure(
                     "content_batch",
-                    f"fixed:draft:{offset}",
+                    f"{prefix}:draft:{offset}",
                     ids,
                     [baseline, planning, visual],
                     planning.result.get("issues", []),
@@ -97,7 +153,7 @@ async def advance(session, project, root, state, children, now):
                     state.setdefault("drafts", {}).setdefault(sid, str(draft.id))
                 report = await ensure(
                     "content_batch_review",
-                    f"fixed:copy-review:{offset}",
+                    f"{prefix}:copy-review:{offset}",
                     ids,
                     [baseline, planning, draft],
                 )
@@ -171,7 +227,7 @@ async def advance(session, project, root, state, children, now):
                     state["preflight_tasks"][sid] = str(review.id)
         # Only declared relation components form a barrier; unrelated pages flow immediately.
         for sid in pages:
-            peers = related_pages(root, sid)
+            peers = required_review_pages(root, sid)
             if len(peers) <= 1:
                 continue
             approvals = [by_id.get(state["preflight_tasks"].get(p)) for p in sorted(peers)]

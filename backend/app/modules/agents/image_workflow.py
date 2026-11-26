@@ -428,11 +428,14 @@ async def approved_source_review(run, root, plan):
             ):
                 raise ValueError("分片定稿或讲稿与审核版本不一致，未发送生图请求")
         if root.executor_version == "multi-react-v1":
-            from app.modules.agents.react_scheduler import related_pages, valid_dependency_review
+            from app.modules.agents.react_scheduler import (
+                required_review_pages,
+                valid_dependency_review,
+            )
 
             sid = run.input["page_id"]
             rows = [preflight]
-            for peer in related_pages(root, sid):
+            for peer in required_review_pages(root, sid):
                 approval_id = root.state.get("preflight_tasks", {}).get(peer)
                 cross_id = root.state.get("dependency_reviews", {}).get(peer)
                 for row_id in {approval_id, cross_id} - {None}:
