@@ -486,7 +486,15 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           {selectionError && <p role="alert" className="w-full text-negative">{selectionError}</p>}
         </div>}
         <div className="image-deck-stage">
-          {deck.isPending ? (
+          {deck.isError && !state ? (
+            <div role="alert" className="max-w-md p-6 text-center">
+              <p className="text-sm text-negative">页面加载失败，请重试。</p>
+              <button type="button" disabled={deck.isFetching} onClick={() => void deck.refetch()}
+                className="mt-3 text-sm text-accent hover:underline disabled:opacity-50">
+                {deck.isFetching ? '正在重试…' : '重试加载'}
+              </button>
+            </div>
+          ) : deck.isPending ? (
             <Loader2 aria-label="正在加载页面" className="size-6 animate-spin text-ink-muted" />
           ) : page ? (
             <div className="image-deck-frame overflow-hidden rounded-sm bg-white shadow-slide">

@@ -102,7 +102,13 @@ async def get_image_deck(project: OwnedProject, session: SessionDep):
     state["resume_page_count"] = 0
     state["review_page_count"] = 0
     state["review_all_page_count"] = 0
-    if state["fast_sample_available"] and not state["stale"] and not state.get("active_run_id"):
+    if (
+        state["fast_sample_available"]
+        and state.get("signature")
+        and state["pages"]
+        and not state["stale"]
+        and not state.get("active_run_id")
+    ):
         from app.modules.image_decks.recovery import saved_candidates
 
         review_pending = state.get("workflow_review", {}).get("status") not in {None, "completed"}

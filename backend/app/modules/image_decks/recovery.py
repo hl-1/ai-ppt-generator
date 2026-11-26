@@ -177,6 +177,10 @@ def _legacy_review_copy(page, version, erase_regions=None):
 
 
 async def saved_candidates(session, project, state, targets, sample_version, *, review_only=False):
+    # First visits have no frozen generation inputs or images to recover.
+    # Never substitute today's signature for a missing saved input signature.
+    if not state.get("signature") or not state.get("pages") or not targets:
+        return {}
     repairs = (
         await session.scalars(
             select(AgentRun)

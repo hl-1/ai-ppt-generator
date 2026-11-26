@@ -195,6 +195,92 @@ async def execute(run, provider):
     )
 
 
+@pytest.mark.parametrize("method", ["codex-ppt", "baoyu-slide-deck"])
+async def test_first_image_workspace_read_does_not_recover_or_start_tasks(
+    client, monkeypatch, method
+):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "multi_agent_enabled", True)
+    monkeypatch.setattr(settings, "agent_react_enabled", True)
+    monkeypatch.setattr(settings, "image_content_pipeline_enabled", True)
+    headers = await _sign_up(client)
+    base = await project(client, headers, method)
+    project_id = uuid.UUID(base.split("/")[-1])
+
+    async def unexpected_recovery(*args, **kwargs):
+        pytest.fail("An uninitialized workspace must not scan saved image candidates")
+
+    monkeypatch.setattr("app.modules.image_decks.recovery.saved_candidates", unexpected_recovery)
+    async with async_session_factory() as session:
+        before = copy.deepcopy((await session.get(Project, project_id)).image_deck)
+    first = await deck(client, base, headers)
+    assert first["fast_sample_available"]
+    assert first["phase"] == "draft"
+    assert first["pages"] == []
+    assert not first.get("signature")
+    assert not first.get("active_run_id")
+    assert all(
+        first[key] == 0
+        for key in ("resume_page_count", "review_page_count", "review_all_page_count")
+    )
+    assert await deck(client, base, headers) == first
+    async with async_session_factory() as session:
+        row = await session.get(Project, project_id)
+        assert row.image_deck == before
+        assert row.status == "outline_ready"
+        assert row.outline.status == "confirmed"
+        assert len(row.outline.pages) == 5
+        assert not (
+            await session.scalars(select(AgentRun).where(AgentRun.project_id == project_id))
+        ).all()
+
+
+@pytest.mark.parametrize(
+    "state,targets",
+    [
+        ({}, ["page"]),
+        ({"pages": [{"id": "page"}]}, ["page"]),
+        ({"signature": None, "pages": [{"id": "page"}]}, ["page"]),
+        ({"signature": "", "pages": [{"id": "page"}]}, ["page"]),
+        ({"signature": "saved-inputs", "pages": []}, ["page"]),
+        ({"signature": "saved-inputs", "pages": [{"id": "page"}]}, []),
+    ],
+)
+async def test_recovery_without_saved_inputs_or_targets_needs_no_database(state, targets):
+    from app.modules.image_decks.recovery import saved_candidates
+
+    assert await saved_candidates(None, None, state, targets, None) == {}
+    assert await saved_candidates(None, None, state, targets, None, review_only=True) == {}
+
+
+async def test_unsigned_saved_images_are_preserved_but_not_offered_for_recovery(
+    client, planner, monkeypatch
+):
+    headers = await _sign_up(client)
+    base = await project(client, headers, "baoyu-slide-deck")
+    images = Images()
+    run, _ = await launch(client, base, headers)
+    await execute(run, images)
+    async with async_session_factory() as session:
+        row = await session.get(Project, uuid.UUID(base.split("/")[-1]))
+        unsigned = copy.deepcopy(row.image_deck)
+        unsigned.pop("signature")
+        row.image_deck = unsigned
+        await session.commit()
+    monkeypatch.setattr(get_settings(), "multi_agent_enabled", True)
+    state = await deck(client, base, headers)
+    assert all(p["url"] for p in state["pages"])
+    assert all(
+        state[key] == 0
+        for key in ("resume_page_count", "review_page_count", "review_all_page_count")
+    )
+    assert not state.get("signature")
+    assert len(images.calls) == 5
+    async with async_session_factory() as session:
+        row = await session.get(Project, uuid.UUID(base.split("/")[-1]))
+        assert row.image_deck == unsigned
+
+
 @pytest.mark.parametrize("location", ["visible_text", "prompt"])
 async def test_legacy_citations_require_new_pixels_before_export(client, planner, location):
     headers = await _sign_up(client)
