@@ -46,6 +46,20 @@ def call_timeout(run, root):
         return None
     remaining = (root.deadline - datetime.now(UTC)).total_seconds()
     stage = run.stage
+    if not root.input.get("delivery_id"):
+        # Interactive roots have separate user confirmations and clocks. They do
+        # not own the automatic delivery's first-150-second preparation budget.
+        from app.core.config import get_settings
+
+        cfg = get_settings()
+        cap = (
+            cfg.skill_image_timeout_seconds
+            if stage == "image"
+            else root.input.get("text_model_config", {}).get(
+                "timeout_seconds", cfg.skill_llm_timeout_seconds
+            )
+        )
+        return max(0, min(cap, remaining))
     cap, reserve = {
         "image": (120, 50),
         "review_image": (30, 20),

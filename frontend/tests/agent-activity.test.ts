@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activityEntries, executedRoleProgress, executionStarted, parseActivityFrames, runElapsedSeconds, skillExecutionStatus } from '../src/features/agents/activity.ts'
+import { activityEntries, executedRoleProgress, executionStarted, parseActivityFrames, runElapsedSeconds, skillExecutionStatus, statusLabel } from '../src/features/agents/activity.ts'
 import type { AgentRun } from '../src/features/agents/api.ts'
+
+test('timeouts, task budgets and provider credits have distinct status labels', () => {
+  const timeout = { code: 'time_limit', message: '当前阶段执行超时，已停止任务' }
+  assert.equal(statusLabel('failed', timeout), '执行超时')
+  assert.equal(statusLabel('budget_exhausted', timeout), '执行超时') // Historical status.
+  assert.equal(statusLabel('budget_exhausted', { code: 'tokens', message: '预算不足' }), 'Token 预算不足')
+  assert.equal(statusLabel('failed', { code: 'credits_exhausted', message: '额度不足' }), '服务商额度不足')
+  assert.equal(statusLabel('budget_exhausted'), '任务预算达到上限')
+  assert.equal(statusLabel('completed', timeout), '已完成')
+  const events = [{ seq: 1, type: 'skill_loaded' }, { seq: 2, type: 'budget_exhausted' }]
+  assert.equal(skillExecutionStatus(events, 'budget_exhausted', undefined, timeout), '执行超时')
+})
 
 test('finished clocks ignore later updates and exclude pauses across recovery', () => {
   const run = { status: 'failed', created_at: '2026-11-25T00:00:00Z', finished_at: '2026-11-25T00:02:00Z', updated_at: '2026-11-25T01:00:00Z', paused_seconds: 30 } as AgentRun

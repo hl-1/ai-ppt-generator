@@ -277,7 +277,10 @@ async def advance(session, project, root, state, children, now):
     failed = [c for c in children if c.status in {"failed", "budget_exhausted", "superseded"}]
     if failed:
         # Provider/auth/contract failures cannot be repaired by rephrasing a delegation.
-        await stop(failed[0].error or "阶段执行失败，已保留完成产物")
+        child = failed[0]
+        failure = child.state.get("failure", {})
+        state["failure"] = {**failure, "stage": child.stage, "child_run_id": str(child.id)}
+        await stop(child.error or failure.get("message") or "阶段执行失败，已保留完成产物")
         return
     active = [c for c in children if c.status in {"queued", "running"}]
     cfg = get_settings()

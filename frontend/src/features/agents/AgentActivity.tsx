@@ -6,13 +6,13 @@ import { errorMessage } from '@/lib/errors'
 import { AgentRunDetails } from './AgentRunDetails'
 import { ActivityIdentity } from './ActivityIdentity'
 import { agentRunsKey, runIsActive, type AgentRun } from './api'
-import { activityEntries, executionStarted, roleLabels, runDuration, skillExecutionStatus, skillLabels, stageLabels, statusLabels, type ActivityEntry } from './activity'
+import { activityEntries, executionStarted, roleLabels, runDuration, skillExecutionStatus, skillLabels, stageLabels, statusLabel, type ActivityEntry } from './activity'
 import { useAgentEvents } from './useAgentEvents'
 
 export function AgentEventRows({ projectId, run, enabled, showSkill = false, showAgent = false }: { projectId: string; run: AgentRun; enabled: boolean; showSkill?: boolean; showAgent?: boolean }) {
   const { events, error, loading } = useAgentEvents(projectId, run, enabled)
   const entries = activityEntries(events, runIsActive(run), run.status)
-  const skillStatus = error ? '状态未确认' : loading ? '正在读取记录' : skillExecutionStatus(events, run.status, run.id)
+  const skillStatus = error ? '状态未确认' : loading ? '正在读取记录' : skillExecutionStatus(events, run.status, run.id, run.failure)
   const loadedSkills = Array.from(new Set([
     ...(run.loaded_skills ?? []),
     ...events.filter((event) => event.type === 'skill_loaded' && (!event.child_run_id || event.child_run_id === run.id))
@@ -20,9 +20,9 @@ export function AgentEventRows({ projectId, run, enabled, showSkill = false, sho
   ]))
   return <>
     {showAgent && run.agent_role && <div className="activity-entity-row"><ActivityIdentity kind="agent" name={roleLabels[run.agent_role] ?? run.agent_role}
-      identifier={run.agent_role} status={statusLabels[run.status] ?? run.status} /></div>}
+      identifier={run.agent_role} status={statusLabel(run.status, run.failure)} /></div>}
     {showSkill && loadedSkills.map((name) => <div key={name} className="activity-entity-row"><ActivityIdentity kind="skill" name={skillLabels[name] ?? name}
-      identifier={name} status={skillStatus} working={skillStatus === '执行中'} failed={skillStatus === '执行失败'} /></div>)}
+      identifier={name} status={skillStatus} working={skillStatus === '执行中'} failed={['failed', 'budget_exhausted'].includes(run.status)} /></div>)}
     {entries.map((entry, index) => <EventRow key={`${entry.id}-${index}`} entry={entry} />)}
     {loading && !showSkill && <p className="activity-line text-ink-muted">正在读取执行记录…</p>}
     {error && <p className="px-1 py-1 text-xs text-negative" role="alert">执行记录加载失败：{error}</p>}
@@ -72,7 +72,7 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
         name={child.agent_role ? roleLabels[child.agent_role] ?? child.agent_role : skillLabels[child.skill_name] ?? child.skill_name}
         identifier={`${child.agent_role ?? child.skill_name} · ${stageLabels[child.stage ?? ''] ?? child.stage ?? ''}`}
         description={[child.stage ? stageLabels[child.stage] ?? child.stage : '', child.input.page_position ? `第 ${child.input.page_position} 页` : ''].filter(Boolean).join(' · ')}
-        status={statusLabels[status] ?? status} working={active} failed={['failed', 'waiting_user', 'budget_exhausted'].includes(status)} />
+        status={statusLabel(status, child.failure)} working={active} failed={['failed', 'waiting_user', 'budget_exhausted'].includes(status)} />
       <ChevronDown aria-hidden="true" className="activity-row-chevron activity-entity-chevron transition-transform group-open/agent:rotate-180" />
     </summary>
     <div className="activity-detail">
@@ -112,14 +112,14 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
     <summary className="activity-heading cursor-pointer list-none">
       {active && run.status !== 'waiting_user' ? <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Layers aria-hidden="true" className="size-3.5 shrink-0" />}
       <span className="min-w-0 truncate">{active ? run.status === 'waiting_user' ? '等待确认' : '正在思考与执行' : '思考与执行'}{total ? ` · ${total} 项已执行任务` : ''}</span>
-      {!active && <span className="activity-inline-status text-ink-muted/75">{run.status === 'completed' ? duration : `${statusLabels[run.status] ?? '已结束'}${duration ? ` · ${duration}` : ''}`}</span>}
+      {!active && <span className="activity-inline-status text-ink-muted/75">{run.status === 'completed' ? duration : `${statusLabel(run.status, run.failure)}${duration ? ` · ${duration}` : ''}`}</span>}
       <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
     </summary>
     {open && <div className="activity-body">
       {(run.attempt ?? 1) > 1 && <p className="activity-line text-ink-muted">已接续原任务 · 第 {run.attempt} 次执行 · 已保留完成阶段与累计用量</p>}
       {run.execution_mode === 'multi' && <div className="activity-entity-row"><ActivityIdentity kind="skill"
         name={skillLabels[run.skill_name] ?? run.skill_name} identifier={run.skill_name} status="流程技能" /></div>}
-      {run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">总体进度 · {run.status === 'waiting_dependencies' ? '协作执行中' : statusLabels[run.status] ?? run.status}</p>}
+      {run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">总体进度 · {run.status === 'waiting_dependencies' ? '协作执行中' : statusLabel(run.status, run.failure)}</p>}
       <AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open}
         showSkill={run.execution_mode !== 'multi'} showAgent={run.execution_mode !== 'multi'} />
       {children.isPending && run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">正在读取协作记录…</p>}

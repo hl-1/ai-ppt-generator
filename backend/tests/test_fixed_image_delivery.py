@@ -33,6 +33,75 @@ class FixedModel(ReactModel):
         raise AssertionError("Fixed scheduling must not call a tool-selection model")
 
 
+def test_interactive_timeouts_do_not_inherit_automatic_delivery_reserves(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from app.modules.agents.delivery_policy import call_timeout
+
+    now = datetime.now(UTC)
+    root = SimpleNamespace(
+        deadline=now + timedelta(seconds=600),
+        input={
+            "execution_policy": "fixed-image-v1",
+            "text_model_config": {"timeout_seconds": 240},
+        },
+    )
+    run = SimpleNamespace(stage="outline_draft")
+    assert call_timeout(run, root) == 240
+    root.deadline = now + timedelta(seconds=100)
+    assert 99 <= call_timeout(run, root) <= 100
+    root.deadline = now + timedelta(seconds=600)
+    root.input["delivery_id"] = "automatic"
+    assert call_timeout(run, root) == 35
+    root.deadline = now + timedelta(seconds=450)
+    assert call_timeout(run, root) == 0
+
+
+async def test_empty_timeout_keeps_the_failure_reason_and_never_claims_an_artifact(
+    client, monkeypatch
+):
+    from langchain_core.runnables import RunnableLambda
+
+    from app.modules.agents.models import AgentEvent
+
+    headers, base, root_id = await start(client, monkeypatch)
+
+    class TimeoutModel(FixedModel):
+        def with_structured_output(self, schema, **kwargs):
+            if schema.__name__ != "PreparedContentBatch":
+                return super().with_structured_output(schema, **kwargs)
+
+            async def invoke(inputs):
+                raise TimeoutError()
+
+            return RunnableLambda(invoke)
+
+    images = Images()
+    root = await drain(
+        root_id, {"skill_chat_model": TimeoutModel(), "skill_image_provider": images}
+    )
+    assert root.status == "failed"
+    assert root.error and "超时" in root.error
+    assert root.state["failure"]["code"] == "time_limit"
+    assert not images.calls
+    children = (await client.get(base + f"/agent-runs/{root_id}/children", headers=headers)).json()
+    failed = [c for c in children if c["failure"].get("code") == "time_limit"]
+    assert failed and all(c["status"] == "failed" and c["error"] for c in failed)
+    async with async_session_factory() as session:
+        events = list(
+            await session.scalars(
+                select(AgentEvent).where(
+                    AgentEvent.run_id.in_([uuid.UUID(c["id"]) for c in failed]),
+                    AgentEvent.kind == "failed",
+                )
+            )
+        )
+    assert len(events) == len(failed)
+    assert all(e.data["failure"]["code"] == "time_limit" for e in events)
+    assert all("超时" in e.data["message"] and "artifact_id" not in e.data for e in events)
+
+
 async def start(client, monkeypatch, pages=5):
     monkeypatch.setattr(get_settings(), "agent_react_enabled", True)
     monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", True)

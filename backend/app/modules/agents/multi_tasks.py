@@ -781,6 +781,8 @@ async def finish_child(run, context, refs, kind=None, result=None, error=None, s
             state = copy.deepcopy(root.state)
             state.setdefault("paused_at", datetime.now(UTC).isoformat())
             root.state = state
+        if status != "completed" and not error:
+            error = context.state.get("failure", {}).get("message") or "当前阶段未完成"
         if result is not None:
             artifact = await publish(session, row, kind, result, refs)
             await projection(session, project, root, row, kind, result)
@@ -813,6 +815,7 @@ async def finish_child(run, context, refs, kind=None, result=None, error=None, s
             "page_id": row.input.get("page_id"),
             "status": status,
             "message": error or "阶段产物已保存",
+            "failure": copy.deepcopy(row.state.get("failure", {})),
             "elapsed_ms": round(context.elapsed * 1000, 2),
             "delivery_id": root.input.get("delivery_id"),
             "input_hash": row.input_hash,
@@ -970,7 +973,12 @@ async def execute_multi_agent_run(worker, run_id):
         if isinstance(error, BudgetExhausted):
             context.state["failure"] = error.details
         elif isinstance(error, TimeoutError):
-            context.state["failure"] = {"code": "time_limit", "message": "任务达到耗时上限"}
+            context.state["failure"] = {
+                "code": "time_limit",
+                "message": "当前阶段执行超时，已停止任务",
+                "used": round(context.elapsed, 2),
+                "limit": stage_timeout,
+            }
         else:
             context.state.setdefault(
                 "failure",
@@ -983,12 +991,14 @@ async def execute_multi_agent_run(worker, run_id):
             "multi-agent stage failed run=%s stage=%s details=%s", run.id, run.stage, details
         )
         message = (
-            str(error)[:500]
+            str(error).strip()[:500] or context.state["failure"]["message"]
             if isinstance(error, (ValueError, BudgetExhausted, TimeoutError))
             else MODEL_ERROR_LABELS.get(details["error_code"], "阶段执行失败，可重试失败任务")
         )
         status = (
-            "budget_exhausted" if isinstance(error, (BudgetExhausted, TimeoutError)) else "failed"
+            "budget_exhausted"
+            if isinstance(error, BudgetExhausted) and error.details.get("code") != "time_limit"
+            else "failed"
         )
         if run.root_run_id:
             with suppress(RunCancelled):

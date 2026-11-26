@@ -28,8 +28,21 @@ export const stageLabels: Record<string, string> = {
 
 export const statusLabels: Record<string, string> = {
   pending: '等待中', queued: '排队中', running: '执行中', completed: '已完成',
-  failed: '执行失败', blocked: '未执行', cancelled: '已取消', budget_exhausted: '额度已用尽',
+  failed: '执行失败', blocked: '未执行', cancelled: '已取消', budget_exhausted: '任务预算达到上限',
   superseded: '已失效', waiting_user: '等待确认', waiting_dependencies: '等待前序任务',
+}
+
+export function statusLabel(status: string, failure?: AgentRun['failure']) {
+  if (['failed', 'budget_exhausted'].includes(status)) {
+    const labels: Record<string, string> = {
+      time_limit: '执行超时', timeout: '执行超时', model_timeout: '执行超时',
+      tokens: 'Token 预算不足', images: '生图次数达到上限',
+      model_calls: '模型调用次数达到上限', tool_calls: '工具调用次数达到上限',
+      attempts: '修复次数达到上限', credits_exhausted: '服务商额度不足',
+    }
+    if (failure?.code && labels[failure.code]) return labels[failure.code]
+  }
+  return statusLabels[status] ?? status
 }
 
 export const toolLabels: Record<string, string> = {
@@ -87,6 +100,7 @@ export interface ActivityEvent {
   acceptable?: boolean
   skill?: string
   version?: string
+  failure?: AgentRun['failure']
 }
 
 export interface ActivityEntry {
@@ -99,13 +113,13 @@ export interface ActivityEntry {
 }
 
 /** A queued or cancelled-before-start run must not imply that its Skill executed. */
-export function skillExecutionStatus(events: ActivityEvent[], runStatus: string, runId?: string): string {
+export function skillExecutionStatus(events: ActivityEvent[], runStatus: string, runId?: string, failure?: AgentRun['failure']): string {
   const own = (event: ActivityEvent) => !event.child_run_id || event.child_run_id === runId
   const started = events.some((event) => ['running', 'skill_loaded', 'model_started', 'tool_started'].includes(event.type) && own(event))
   const terminal = [...events].reverse().find((event) => ['completed', 'cancelled', 'failed', 'budget_exhausted', 'superseded'].includes(event.type) && own(event))
   if (!started) return terminal?.type === 'cancelled' ? '未执行' : ['queued', 'pending', 'waiting_dependencies'].includes(runStatus) ? '等待执行' : '状态未确认'
   if (!terminal && ['queued', 'pending'].includes(runStatus)) return '执行中'
-  return statusLabels[terminal?.type ?? runStatus] ?? '执行中'
+  return statusLabel(terminal?.type ?? runStatus, terminal?.failure ?? failure)
 }
 
 /** Pair call completions without displaying duplicate started/completed rows. */
