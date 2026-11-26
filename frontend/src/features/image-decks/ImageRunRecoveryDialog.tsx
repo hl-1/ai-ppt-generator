@@ -4,20 +4,28 @@ import { Dialog } from '@/components/ui/Dialog'
 import { ImageRunRecovery } from './ImageRunRecovery'
 import { recoveryTitle } from './recovery'
 
-export function ImageRunRecoveryDialog({ run, recovery, onClose, onEditOutline, editing, editDisabled, error }: {
+export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, continuing, continueDisabled, onEditOutline, editing, editDisabled, error }: {
   run: AgentRun
   recovery?: AgentRecovery
   onClose: () => void
+  onContinue: () => void
+  continuing: boolean
+  continueDisabled: boolean
   onEditOutline: () => void
   editing: boolean
   editDisabled: boolean
   error?: string
 }) {
   const needsChanges = recovery?.code === 'needs_changes'
+  const canResume = recovery?.action === 'resume' && recovery.eligible
   return <Dialog title={needsChanges ? '调整后继续生成' : '任务中断原因'}
     description={recoveryTitle(run, recovery)} onClose={onClose}
     footer={<>
       <Button variant="ghost" onClick={onClose}>关闭</Button>
+      {(canResume || recovery?.code === 'quota_exhausted' || !recovery) && <Button
+        disabled={continueDisabled || !canResume} onClick={onContinue}>
+        {continuing ? '正在继续…' : '继续生成'}
+      </Button>}
       {needsChanges && <Button disabled={editDisabled} onClick={onEditOutline}>
         {editing ? '正在返回大纲…' : '修改大纲'}
       </Button>}

@@ -118,6 +118,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     },
     onSuccess: async () => {
       if (failedRun) delete retryKeys.current[failedRun.id]
+      setShowRecoveryDetails(false)
       await refresh()
     },
     onError: () => void recovery.refetch(),
@@ -563,8 +564,9 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       </WorkspaceLayout>
       {showRecoveryDetails && failedRun && <ImageRunRecoveryDialog run={failedRun} recovery={recovery.data}
         onClose={() => setShowRecoveryDetails(false)} onEditOutline={editOutline}
+        onContinue={continueFailed} continuing={resume.isPending} continueDisabled={busy || recovery.isLoading}
         editing={unconfirm.isPending} editDisabled={busy || !outline.data}
-        error={unconfirm.error || recovery.error ? errorMessage(unconfirm.error ?? recovery.error) : undefined} />}
+        error={resume.error || unconfirm.error || recovery.error ? errorMessage(resume.error ?? unconfirm.error ?? recovery.error) : undefined} />}
       {showVersions && page && <Dialog title="历史版本" description={`第 ${page.position} 页 · ${page.title}`} onClose={() => setShowVersions(false)}>
         {action.error && <p role="alert" className="mb-3 text-sm text-negative">{errorMessage(action.error)}</p>}
         <div className="space-y-3">
