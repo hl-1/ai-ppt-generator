@@ -1,6 +1,7 @@
 """Build and read back an image PPTX before declaring the complete deck ready."""
 
 import hashlib
+from datetime import UTC, datetime
 from io import BytesIO
 
 from pptx import Presentation
@@ -93,9 +94,12 @@ def prepare_delivery(project, state):
         ):
             raise ValueError("PPTX讲稿回读检查失败")
     key = store_image(user_id=project.user_id, project_id=project.id, data=data, extension=".pptx")
+    if hashlib.sha256(load_image(key)).hexdigest() != hashlib.sha256(data).hexdigest():
+        raise ValueError("交付文件存储回读检查失败")
     state["delivery"] = {
         "key": key,
         "manifest": manifest(state),
         "sha256": hashlib.sha256(data).hexdigest(),
         "pages": len(pages),
+        "available_at": datetime.now(UTC).isoformat(),
     }

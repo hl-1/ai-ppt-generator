@@ -1,5 +1,8 @@
-import uuid
+import asyncio
+import hashlib
 
+from fastapi import HTTPException
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.content.source import ParsedDocument
@@ -64,11 +67,41 @@ async def add_document_source(
 ) -> ProjectSource:
     extension = validate_upload(filename, data)
 
-    # 存储键完全由服务端生成，不含任何客户端传来的路径成分
-    key = f"uploads/{project.user_id}/{project.id}/{uuid.uuid4().hex}{extension}"
-    get_storage().save(key, data)
-
-    parsed = parser_for(filename).parse(data)
+    # Content-addressed within the project: a lost upload response cannot duplicate material.
+    digest = hashlib.sha256(data).hexdigest()
+    key = f"uploads/{project.user_id}/{project.id}/{digest}{extension}"
+    old = await session.scalar(
+        select(ProjectSource).where(
+            ProjectSource.project_id == project.id,
+            ProjectSource.storage_key == key,
+        )
+    )
+    if old is not None:
+        return old
+    parsed = await asyncio.to_thread(parser_for(filename).parse, data)
+    # Parse outside the lock; serialize only the final insertion for this exact file.
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"),
+        {
+            "key": int.from_bytes(
+                hashlib.sha256(f"{project.id}:{digest}".encode()).digest()[:8], "big", signed=True
+            ),
+        },
+    )
+    old = await session.scalar(
+        select(ProjectSource).where(
+            ProjectSource.project_id == project.id,
+            ProjectSource.storage_key == key,
+        )
+    )
+    if old is not None:
+        return old
+    await session.refresh(project, with_for_update=True)
+    if project.status == "generating" or (
+        project.outline and project.outline.status in {"generating", "confirmed"}
+    ):
+        raise HTTPException(409, "材料已进入生成，请等待完成或取消后再上传")
+    await asyncio.to_thread(get_storage().save, key, data)
 
     source = _persist(
         project,

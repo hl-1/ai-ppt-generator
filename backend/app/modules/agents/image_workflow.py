@@ -383,6 +383,9 @@ async def approved_source_review(run, root, plan):
         return None
     async with async_session_factory() as session:
         streaming = root.input.get("image_pipeline_version", 1) >= 5
+        from app.modules.agents.fixed_image import enabled, page_passed
+
+        fixed = enabled(root)
         approval_id = (
             root.state["preflight_tasks"][run.input["page_id"]]
             if streaming
@@ -392,8 +395,18 @@ async def approved_source_review(run, root, plan):
         if (
             preflight.status != "completed"
             or (not streaming and preflight.result.get("content_run_ids") != root.state["content"])
-            or (streaming and not preflight.result.get("acceptable"))
-            or any(i["severity"] == "error" for i in preflight.result["issues"])
+            or (
+                streaming
+                and not (
+                    page_passed(preflight.result, run.input["page_id"])
+                    if fixed
+                    else preflight.result.get("acceptable")
+                )
+            )
+            or any(
+                i["severity"] == "error" and (not fixed or i["page_id"] == run.input["page_id"])
+                for i in preflight.result["issues"]
+            )
         ):
             raise ValueError("当前文案尚未通过来源校验，未发送生图请求")
         content = await session.get(

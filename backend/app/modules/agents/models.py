@@ -15,6 +15,15 @@ class Identity:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class AgentDelivery(Identity, Base):
+    __tablename__ = "agent_deliveries"
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
 class AgentConversation(Identity, Base):
     __tablename__ = "agent_conversations"
     __table_args__ = (UniqueConstraint("project_id", name="uq_agent_conversation_project"),)

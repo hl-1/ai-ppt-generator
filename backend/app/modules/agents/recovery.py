@@ -83,6 +83,9 @@ async def recovery_plan(session, project, root):
         result.update(code=code, message=message, action=action)
         return result, rows, limits
 
+    if root.input.get("delivery_id") and root.deadline <= datetime.now(UTC):
+        return blocked("delivery_expired", "提交后 600 秒期限已到，已保存材料和完成产物", "restart")
+
     if root.execution_mode != "multi" or root.parent_run_id:
         return blocked("not_retryable", "请从多智能体根任务继续生成")
     if root.state.get("force_stopped"):

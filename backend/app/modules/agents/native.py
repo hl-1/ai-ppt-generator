@@ -188,6 +188,8 @@ async def review_candidates(
                     message=item["message"],
                     evidence=item.get("code", ""),
                     acceptance="重新执行程序校验不再出现此问题",
+                    rule_code=item.get("code", "validation"),
+                    anchor_id=item.get("slot_id") or "page",
                 )
             )
         for index, gap in enumerate(candidate.get("gaps", [])):
@@ -203,6 +205,8 @@ async def review_candidates(
                     page_id=page_id,
                     message=gap,
                     acceptance="补充可定位证据或明确删去无法证实的结论",
+                    rule_code="evidence_gap",
+                    anchor_id="gaps",
                 )
             )
         for index, warning in enumerate(candidate.get("warnings", [])):
@@ -227,6 +231,8 @@ async def review_candidates(
                 "明确要求缺失的内容列为error。未被本页声称的其他章节、未要求实时核验时"
                 "缺少官网更新时间等列为warning。不能把实际无依据的断言降为warning。"
                 "本次独立依据当前文案和原始资料判断，不沿用历史审核状态。"
+                "rule_code 用稳定的问题类别，anchor_id 用对应来源编号或文案字段，修复后保持锚点；"
+                "不能用问题描述或任务ID作类别或锚点。"
                 "message每项只用一句简短原因，指出哪句内容与哪项依据不符；"
                 "不写负责人、验收条件、修改建议、流程说明或重复背景。"
                 + (

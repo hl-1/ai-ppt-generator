@@ -1,0 +1,63 @@
+"""Server-owned automatic delivery choice and one wall clock from submission."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from app.modules.agents.fixed_image import POLICY
+from app.modules.agents.models import AgentDelivery
+
+
+def automatic(project):
+    return (project.skill_session or {}).get("delivery", {}).get("execution_policy") == POLICY
+
+
+def limits(pages):
+    batches = (pages + 2) // 3
+    return {
+        "model_calls": 8 + batches * 6 + pages * 2,
+        "tool_calls": 30 + pages * 12,
+        "images": pages + min(4, pages),
+        "tokens": 256000 + pages * 40000,
+    }
+
+
+def new_delivery(project, submitted_at=None):
+    now = datetime.now(UTC)
+    # A client timestamp can include request transit, but cannot extend the deadline.
+    start = min(submitted_at, now) if submitted_at else now
+    row = AgentDelivery(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        deadline=start + timedelta(seconds=600),
+        state={"limits": limits(project.page_count), "usage": {}, "attempts": {}},
+    )
+    return row, {
+        "id": str(row.id),
+        "execution_policy": POLICY,
+        "submitted_at": start.isoformat(),
+        "deadline": row.deadline.isoformat(),
+        "status": "receiving",
+        "auto_complete": True,
+    }
+
+
+def call_timeout(run, root):
+    if root.input.get("execution_policy") != POLICY:
+        return None
+    remaining = (root.deadline - datetime.now(UTC)).total_seconds()
+    stage = run.stage
+    cap, reserve = {
+        "image": (120, 50),
+        "review_image": (30, 20),
+        "review": (15, 5),
+        "outline_draft": (35, 450),
+        "content_baseline": (5, 450),
+        "visual_system": (30, 450),
+        "content_plan_review": (20, 450),
+        "content_batch": (35, 450),
+        "content_batch_review": (20, 450),
+        "dependency_review": (20, 450),
+        "content_research": (15, 450),
+    }.get(stage, (15, 20))
+    # Content repairs share the first 150 seconds; never consume the image reserve.
+    return max(0, min(cap, remaining - reserve))

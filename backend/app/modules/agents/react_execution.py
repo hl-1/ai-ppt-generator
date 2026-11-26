@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 from types import SimpleNamespace
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -100,6 +101,21 @@ class RoleTools:
                 for source in page.get("source_entries", []):
                     sources[source["ref"]] = source
         sources.update(self.candidate.get("observed_sources", {}))
+        from app.modules.agents.fixed_image import enabled
+
+        if enabled(self.root) and (ids := self.run.input.get("page_ids")):
+            refs = {
+                ref
+                for page in self.root.input["pages"]
+                if page["id"] in ids
+                for ref in page.get("source_refs", [])
+            }
+            refs.update(
+                s["ref"]
+                for value in self.payloads.values()
+                for s in value.get("entries", value.get("source_entries", []))
+            )
+            return [s for s in sources.values() if s["ref"] in refs or s["ref"].startswith("R:")]
         return list(sources.values())
 
     def output_schema(self):
@@ -190,7 +206,8 @@ class RoleTools:
             pages = [p for p in context["pages"] if p["id"] in self.run.input["page_ids"]]
             center.validate_batch(value, pages, self.sources(), context)
             result = {}
-            supplemental = [s for s in self.sources() if s["ref"].startswith("R:")]
+            assigned = {ref for p in pages for ref in p.get("source_refs", [])}
+            supplemental = [s for s in self.sources() if s["ref"] not in assigned]
             for page in value.pages:
                 source = next(p for p in pages if p["id"] == page.page_id)
                 data = {
@@ -232,6 +249,11 @@ class RoleTools:
             }
         if stage in {"content_plan_review", "content_batch_review", "dependency_review"}:
             report = ReviewReport.model_validate(payload).model_dump(mode="json")
+            from app.modules.agents.contracts import stable_issues
+            from app.modules.agents.fixed_image import enabled
+
+            if enabled(self.root):
+                report["issues"] = stable_issues(report["issues"])
             allowed = set(self.run.input.get("page_ids", [])) or {
                 p["id"] for p in self.root.input["pages"]
             }
@@ -252,6 +274,8 @@ class RoleTools:
                 None, pages, self.sources(), model_review=False, content_only=True
             )
             issues = local["issues"] + report["issues"]
+            if enabled(self.root):
+                issues = stable_issues(issues)
             # The independent reviewer assesses whether previous planning issues were resolved
             # in this exact candidate; stale issues must not force endless repair loops.
             if stage == "dependency_review":
@@ -278,6 +302,20 @@ class RoleTools:
         self.candidate["read_current"] = True
         chat = chat_for(self.root, self.worker)
         if stage == "content_baseline":
+            from app.modules.agents.fixed_image import enabled
+
+            if enabled(self.root):
+                # The outline planner already assigned page responsibilities. Project
+                # that version into shared facts instead of asking a second planner.
+                value = center.ContentBaseline(
+                    core_message=self.root.input["title"],
+                    visual_system=self.root.input["bundle"]["style_text"],
+                    speaking_style=self.root.input.get("tone") or "按材料解释结论与依据",
+                    facts=[
+                        fact for p in self.root.input["pages"] for fact in p.get("evidence", [])
+                    ],
+                )
+                return await self.validate_submission(value.model_dump(mode="json"))
             value = await chat.complete(
                 center.ContentBaseline,
                 system="提取有原文引用的共享事实、统一术语和视觉规范，不逐页展开。",
@@ -293,6 +331,13 @@ class RoleTools:
                 max_tokens=6000,
             )
             return await self.validate_submission(value.model_dump(mode="json"))
+        if stage == "content_research":
+            return stage, await center.research_sources(
+                self.root.project_id,
+                self.root.input["content_context"],
+                self.run.input["page_ids"],
+                self.run.input.get("feedback") or [],
+            )
         if stage in {"content_plan_review", "dependency_review"}:
             value = await chat.complete(
                 ReviewReport,
@@ -302,10 +347,16 @@ class RoleTools:
                     "检查先前问题是否已被当前文案修复，不机械复制旧问题。只审核本次范围，不改写内容。"
                     "有当前候选时审核实际文案与讲稿，大纲仅用于理解目标；"
                     "候选已依据原文纠正的说法，不因旧大纲仍保留旧措辞而重复判错。"
+                    "rule_code 用稳定类别，anchor_id 用来源编号或文案字段，不使用错误描述或任务ID。"
                 ),
                 user=json.dumps(
                     {
-                        "pages": self.root.input["pages"],
+                        "pages": [
+                            p
+                            for p in self.root.input["pages"]
+                            if not self.run.input.get("page_ids")
+                            or p["id"] in self.run.input["page_ids"]
+                        ],
                         "inputs": payloads,
                         "sources": self.sources(),
                     },
@@ -322,6 +373,11 @@ class RoleTools:
         if stage == "content_batch":
             ids = set(self.run.input["page_ids"])
             context = self.root.input["content_context"]
+            strategy = None
+            if self.run.input.get("feedback"):
+                from app.modules.agents.repair_memory import lookup
+
+                strategy = await lookup(self.root, self.run.input["feedback"])
             value = await chat.complete(
                 center.PreparedContentBatch,
                 system=(
@@ -339,6 +395,7 @@ class RoleTools:
                         "outline": center.outline_index(context),
                         "pages": [p for p in context["pages"] if p["id"] in ids],
                         "shared": payloads["content_baseline"],
+                        "style_context": payloads.get("visual_system"),
                         "planning_review": payloads.get("content_plan_review"),
                         "previous": {
                             sid: value
@@ -349,6 +406,7 @@ class RoleTools:
                         },
                         "sources": self.sources(),
                         "feedback": self.run.input.get("feedback"),
+                        "repair_strategy": strategy,
                         "instruction": self.run.instruction,
                     },
                     ensure_ascii=False,
@@ -395,6 +453,22 @@ class RoleTools:
             self.refs if stage == "review" else adapted,
             worker,
         )
+
+    def stage_tool(self):
+        async def execute_capability() -> dict:
+            """执行当前已授权阶段，返回经校验的真实产物。"""
+            if not self.candidate.get("produced"):
+                try:
+                    kind, result = await self.execute_stage()
+                    await self.require_known_external_result()
+                except Exception:
+                    await self.require_known_external_result()
+                    raise
+                self.candidate["produced"] = {"kind": kind, "payload": result}
+            value = self.candidate["produced"]
+            return {"kind": value["kind"], "result": value["payload"]}
+
+        return tool(CAPABILITIES[self.run.stage][1])(execute_capability)
 
     def tools(self):
         role = self
@@ -571,24 +645,7 @@ class RoleTools:
         if self.coordinator:
             tools += [delegate_task, get_task_results, request_review]
         elif self.run.stage not in {"content_research", "evidence", "flowchart", "visual_assets"}:
-            name = CAPABILITIES[self.run.stage][1]
-
-            async def execute_capability() -> dict:
-                """执行当前专业阶段，观察真实产物与问题；随后 submit_result。"""
-                if role.candidate.get("produced"):
-                    value = role.candidate["produced"]
-                else:
-                    try:
-                        kind, result = await role.execute_stage()
-                        await role.require_known_external_result()
-                    except Exception:
-                        await role.require_known_external_result()
-                        raise
-                    value = {"kind": kind, "payload": result}
-                    role.candidate["produced"] = value
-                return {"kind": value["kind"], "result": value["payload"]}
-
-            tools.append(tool(name)(execute_capability))
+            tools.append(self.stage_tool())
         # These are actual project Tool adapters, not labels used only for accounting.
         from app.modules.agents.adapters import build_tools
 
@@ -621,10 +678,20 @@ class RoleTools:
             def wrapper(fn, async_, name):
                 async def invoke(**kwargs):
                     search = name in {"search_project_sources", "search_web"}
+                    if search and role.candidate.get("search_input_hash") != role.root.input_hash:
+                        role.candidate["search_input_hash"] = role.root.input_hash
+                        role.candidate["empty_searches"] = 0
+                        role.candidate["observed_sources"] = {}
                     cache = role.candidate.setdefault("search_cache", {}) if search else {}
                     cache_key = fingerprint([name, kwargs, role.root.input_hash])
                     cached = cache.get(cache_key)
                     if cached is not None:
+                        empty = role.candidate.get("empty_searches", 0) + 1
+                        role.candidate["empty_searches"] = empty
+                        if empty >= 2:
+                            from app.modules.agents.runtime import ToolExecutionStopped
+
+                            raise ToolExecutionStopped("连续两次检索没有新证据，已停止重复检索")
                         return {
                             **cached,
                             "cached": True,
@@ -662,6 +729,13 @@ class RoleTools:
                         }
                         if response["available"]:
                             cache[cache_key] = response
+                        role.candidate["empty_searches"] = (
+                            0 if new else role.candidate.get("empty_searches", 0) + 1
+                        )
+                        if role.candidate["empty_searches"] >= 2:
+                            from app.modules.agents.runtime import ToolExecutionStopped
+
+                            raise ToolExecutionStopped("连续两次检索没有新证据，已停止重复检索")
                         return response
                     from app.modules.agents.runtime import normalize_tool_result
 
@@ -689,11 +763,14 @@ async def native_review(chat, candidates, sources):
 
 
 async def perform_react(run, root, refs, worker):
+    from app.modules.agents.fixed_image import enabled
     from app.modules.agents.multi_tasks import chat_for
     from app.modules.agents.react_scheduler import fast_sample, plan_fast_sample, task_observations
 
     # Mechanical version projection has no decision to make and needs no extra model call.
-    if run.stage in {"approved_content", "visual_system"}:
+    if run.stage in {"approved_content", "visual_system"} or (
+        enabled(root) and run.stage == "content_baseline"
+    ):
         role = RoleTools(run, root, refs, worker)
         await role.load(role.context.skill.name)
         return await role.execute_stage()
@@ -709,6 +786,7 @@ async def perform_react(run, root, refs, worker):
             {"action": "wait", "message": "样张及必要关联页的审核与生图依赖已一次排定"}
         )
     cache_key = None
+    lookup_started = time.monotonic()
     if root.skill_name in {"codex-ppt", "baoyu-slide-deck"} and run.stage in {
         "content_baseline",
         "content_plan_review",
@@ -721,7 +799,7 @@ async def perform_react(run, root, refs, worker):
         cache_context = root.input["content_context"]
         cache_key = fingerprint(
             {
-                "react_contract": 1,
+                "react_contract": 2,
                 "stage": run.stage,
                 "contract": center.contract(cache_context),
                 "pages": [
@@ -733,6 +811,8 @@ async def perform_react(run, root, refs, worker):
                 "inputs": role.payloads,
                 "feedback": run.input.get("feedback"),
                 "instruction": run.instruction,
+                "skill": run.skill,
+                "policy": root.input.get("execution_policy"),
             }
         )
         cached = await center.read(root.project_id, "react_stage", cache_key)
@@ -745,15 +825,20 @@ async def perform_react(run, root, refs, worker):
         if cached:
             await context.emit(
                 "cache_hit",
-                {"message": "已复用同一资料、Skill 与内容版本的成果", "stage": run.stage},
+                {
+                    "message": "已复用同一资料、Skill 与内容版本的成果",
+                    "stage": run.stage,
+                    "memory_lookup_ms": round((time.monotonic() - lookup_started) * 1000, 2),
+                    "hit_kind": "exact_artifact",
+                    "avoided_model_calls": 1,
+                },
             )
             return cached["kind"], cached["payload"]
     if (
-        fast_sample(root)
+        (enabled(root) or fast_sample(root))
         and not role.coordinator
-        and run.stage not in {"content_research", "flowchart", "visual_assets"}
-        and not run.input.get("round")
-        and not run.input.get("feedback")
+        and run.stage not in {"flowchart", "visual_assets"}
+        and (enabled(root) or (not run.input.get("round") and not run.input.get("feedback")))
     ):
         from app.modules.agents.runtime import invoke_direct_tool
 
@@ -762,7 +847,7 @@ async def perform_react(run, root, refs, worker):
         name = CAPABILITIES[run.stage][1]
         if name not in role.spec.tools_for(context.skill):
             raise ValueError("角色或 Skill 未授权当前工具")
-        capability = next(t for t in role.tools() if t.name == name)
+        capability = role.stage_tool()
         await invoke_direct_tool(context, capability)
         accepted = role.candidate["produced"]
         if cache_key:

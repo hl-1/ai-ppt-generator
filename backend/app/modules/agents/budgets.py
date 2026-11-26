@@ -35,6 +35,10 @@ def root_limits(page_count, *, react=False, shared_page_count=0):
 def workflow_limits(run):
     """Shared preparation covers the full deck; image admission covers only targets."""
     shared = len(run.input.get("content_context", {}).get("pages", []))
+    if run.input.get("execution_policy") == "fixed-image-v1":
+        from app.modules.agents.delivery_policy import limits
+
+        return limits(max(shared, run.input.get("page_count", 1)))
     return root_limits(
         len(run.input.get("targets", [])) or run.input.get("page_count", 1),
         react=run.executor_version == "multi-react-v1",
@@ -102,8 +106,38 @@ async def reserve(run, kind, tokens=0):
                 if kind == "image"
                 else min(cfg.slide_concurrency, cfg.skill_llm_concurrency)
             )
+            if root.input.get("execution_policy") == "fixed-image-v1":
+                capacity = (
+                    cfg.skill_delivery_image_concurrency
+                    if kind == "image"
+                    else cfg.skill_delivery_text_concurrency
+                )
             if active >= max(1, capacity):
                 raise CapacityDeferred()
+        delivery = None
+        if delivery_id := root.input.get("delivery_id"):
+            from app.modules.agents.models import AgentDelivery
+
+            delivery = await session.get(
+                AgentDelivery, uuid.UUID(delivery_id), with_for_update=True
+            )
+            if not delivery or delivery.project_id != root.project_id:
+                raise RunCancelled()
+            if datetime.now(UTC) >= delivery.deadline:
+                raise BudgetExhausted("整稿达到提交后 600 秒期限", code="time_limit")
+            shared = copy.deepcopy(delivery.state)
+            check_limits(shared["usage"], shared["limits"], kind, tokens)
+            if kind in {"model", "image"}:
+                attempts = shared.setdefault("call_attempts", {})
+                for scope in run.input.get("page_ids") or ["shared"]:
+                    logical = f"{run.stage}:{scope}"
+                    cap = 2 if run.stage in {"image", "review_image"} else 3
+                    if attempts.get(logical, 0) >= cap:
+                        raise BudgetExhausted("当前阶段达到交付调用上限", code="attempts")
+                    attempts[logical] = attempts.get(logical, 0) + 1
+            shared["usage"][key] = shared["usage"].get(key, 0) + 1
+            shared["usage"]["tokens"] = shared["usage"].get("tokens", 0) + tokens
+            delivery.state = shared
         check_limits(usage, limits, kind, tokens)
         usage[key] = usage.get(key, 0) + 1
         usage["tokens"] = usage.get("tokens", 0) + tokens
@@ -116,7 +150,13 @@ async def reserve(run, kind, tokens=0):
             kind=kind,
             status="reserved",
             reserved_tokens=tokens,
-            data={"fencing_token": run.fencing_token},
+            data={
+                "fencing_token": run.fencing_token,
+                "delivery_id": root.input.get("delivery_id"),
+                "stage": run.stage,
+                "page_ids": run.input.get("page_ids", []),
+                "input_hash": run.input_hash,
+            },
         )
         session.add(call)
         await session.commit()
@@ -137,6 +177,15 @@ async def settle(run, call_id, actual=None, data=None, status="completed"):
                 0, state["usage"].get("reserved_tokens", 0) - call.reserved_tokens
             )
             root.state = state
+            if delivery_id := root.input.get("delivery_id"):
+                from app.modules.agents.models import AgentDelivery
+
+                delivery = await session.get(
+                    AgentDelivery, uuid.UUID(delivery_id), with_for_update=True
+                )
+                shared = copy.deepcopy(delivery.state)
+                shared["usage"]["tokens"] += actual - call.reserved_tokens
+                delivery.state = shared
             call.actual_tokens = actual
         call.status = status
         if data is not None:

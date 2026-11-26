@@ -106,7 +106,17 @@ def valid_dependency_review(root, state, by_id, sid):
     reviewed = cross.result.get("pages", {})
     for peer in scope:
         approval = by_id.get(state.get("preflight_tasks", {}).get(peer))
-        if not approval or approval.status != "completed" or not approval.result.get("acceptable"):
+        from app.modules.agents.fixed_image import enabled, page_passed
+
+        if (
+            not approval
+            or approval.status != "completed"
+            or not (
+                page_passed(approval.result, peer)
+                if enabled(root)
+                else approval.result.get("acceptable")
+            )
+        ):
             return False
         if fingerprint(reviewed.get(peer)) != fingerprint(approval.result["pages"].get(peer)):
             return False

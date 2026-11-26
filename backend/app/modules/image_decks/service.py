@@ -110,10 +110,13 @@ def public_deck(project) -> dict:
     return state
 
 
-async def create_image_run(session, project, body):
+async def create_image_run(session, project, body, *, commit=True):
     from app.core.config import get_settings
+    from app.modules.agents.delivery_policy import automatic
     from app.modules.agents.orchestrator import configure, enabled
     from app.modules.agents.registry import load_agent
+
+    auto = automatic(project)
 
     if body.image_action == "review" and (not enabled(body) or body.regenerate_all):
         raise HTTPException(422, "复核需要多智能体模式，且不能同时要求重新生成")
@@ -210,6 +213,7 @@ async def create_image_run(session, project, body):
         and body.image_action not in {"sample", "review"}
         and not state.get("sample_approved")
         and not continuation
+        and not auto
     ):
         raise HTTPException(409, "请先生成并确认一页样张，再生成整份 PPT")
     if body.image_action == "sample":
@@ -361,6 +365,8 @@ async def create_image_run(session, project, body):
     state.update(
         phase="generating", active_run_id=str(run.id), revision=state.get("revision", 0) + 1
     )
+    if auto:
+        state["auto_complete"] = True
     project.image_deck, project.status = state, "generating"
     session.add(run)
     await session.flush()
@@ -393,7 +399,10 @@ async def create_image_run(session, project, body):
             else "整页生图任务已保存，等待执行"
         },
     )
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return run
 
 

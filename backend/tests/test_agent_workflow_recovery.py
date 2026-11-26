@@ -155,6 +155,7 @@ class ReactModel(ContentModel):
 
 async def start_sample(client, monkeypatch, *, sample_planning="standard", related_count=1):
     monkeypatch.setattr(get_settings(), "agent_react_enabled", True)
+    monkeypatch.setattr(get_settings(), "skill_fixed_image_enabled", False)
     monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", True)
     headers = await _sign_up(client)
     base = await project(client, headers)

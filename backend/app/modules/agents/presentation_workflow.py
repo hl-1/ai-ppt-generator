@@ -44,7 +44,7 @@ async def create_preparation_run(session, project, phase, job_id):
     configure(run, project)
     session.add(run)
     await session.flush()
-    await add_event(session, run, "queued", {"message": "已交给协调 Agent 整理制作方案"})
+    await add_event(session, run, "queued", {"message": "正在整理制作方案"})
     await outbox.enqueue(session, run)
     await session.commit()
     return run

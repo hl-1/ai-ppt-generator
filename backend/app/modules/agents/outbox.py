@@ -36,10 +36,15 @@ async def flush(queue):
         ).all()
         for row in rows:
             try:
+                run = await session.get(AgentRun, row.run_id)
+                deferred = {}
+                if not_before := run.state.get("not_before"):
+                    deferred["_defer_until"] = datetime.fromisoformat(not_before)
                 await queue.enqueue_job(
                     "execute_multi_agent_run",
                     str(row.run_id),
                     _job_id=f"multi-{row.run_id}-{row.attempts}",
+                    **deferred,
                 )
             except Exception:
                 continue

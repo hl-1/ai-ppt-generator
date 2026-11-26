@@ -95,11 +95,31 @@ class StructuredChatClient:
                 MODEL_ERROR_LABELS[self.fatal_error_code]
             ) from self._fatal_error
 
+        from app.modules.agents.runtime import execution_context
+
+        active_context = execution_context.get()
+        if active_context and active_context.state.get("execution_policy") == "fixed-image-v1":
+            stage = active_context.durable_run.stage
+            cap = {
+                "content_batch": 8000,
+                "outline_draft": 9000,
+                "content_baseline": 4000,
+                "visual_system": 3000,
+            }.get(stage, 2500)
+            max_tokens = min(max_tokens or cap, cap)
         model = (
             self._model
             if max_tokens is None
             else self._model.model_copy(update={"max_tokens": max_tokens})
         )
+        if active_context and active_context.state.get("execution_policy") == "fixed-image-v1":
+            model = model.model_copy(
+                update={
+                    "reasoning": {
+                        "effort": active_context.state["text_model_config"]["reasoning_effort"]
+                    }
+                }
+            )
         from app.modules.agents.runtime import EMPTY_STREAM_ERRORS, execution_context
 
         context = execution_context.get()

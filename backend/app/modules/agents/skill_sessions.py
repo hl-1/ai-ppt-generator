@@ -1,7 +1,9 @@
 """Slash Skill entry and durable user choices before any model/image work."""
 
 import copy
+import re
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -24,6 +26,10 @@ class SkillStart(BaseModel):
     skill: PresentationSkill
     request_key: str = Field(min_length=1, max_length=100)
     instruction: str = Field(default="", max_length=20000)
+    auto_generate: bool = False
+    page_count: int = Field(default=10, ge=5, le=20)
+    style: str | None = None
+    submitted_at: datetime | None = None
 
 
 class SkillReply(BaseModel):
@@ -52,6 +58,42 @@ def ask(state, phase):
     message(state, "assistant", prompt)
 
 
+def start_options(body: SkillStart):
+    instruction = body.instruction.strip()
+    # Only an explicit leading command can bypass the interactive confirmations.
+    # Quoted material and subsequent lines never select the execution mode.
+    command = re.split(r"[\r\n。]|(?:材料|内容)\s*[:：]", instruction, maxsplit=1)[0]
+    command_auto = bool(
+        re.match(
+            r"^(?:请\s*)?(?:自动|直接)\s*(?:生成|制作|完成)\s*"
+            r"(?:整稿|整份\s*ppt|全部页面)(?:[，,；;：:\s]|$)",
+            command,
+            re.IGNORECASE,
+        )
+    )
+    auto_generate = body.auto_generate or command_auto
+    page_count = body.page_count
+    if command_auto and (count := re.search(r"(?<!\d)(\d{1,3})\s*页", command)):
+        page_count = int(count[1])
+        if not 5 <= page_count <= 20:
+            raise HTTPException(422, "自动整稿支持 5–20 页")
+    try:
+        named_style = next(
+            (
+                s["id"]
+                for s in styles(body.skill)
+                if command_auto and (s["name"] in command or s["id"] in command)
+            ),
+            None,
+        )
+        style = selected_style(body.skill, body.style or named_style)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if auto_generate and body.submitted_at is not None and body.submitted_at.tzinfo is None:
+        raise HTTPException(422, "提交时间必须包含时区")
+    return auto_generate, page_count, style
+
+
 @router.post("/skill-sessions", response_model=ProjectDetail, status_code=201)
 async def start_skill(body: SkillStart, session: SessionDep, current_user: CurrentUser):
     # Serializing this user's starts makes network retries return the same project.
@@ -68,6 +110,7 @@ async def start_skill(body: SkillStart, session: SessionDep, current_user: Curre
             raise HTTPException(409, "请求标识已用于其他 Skill 或内容")
         return old
     instruction = body.instruction.strip()
+    auto_generate, page_count, style = start_options(body)
     state = {
         "id": uuid.uuid4().hex,
         "skill": body.skill,
@@ -83,18 +126,56 @@ async def start_skill(body: SkillStart, session: SessionDep, current_user: Curre
     defaults = ProjectCreate(
         title=instruction[:100] or "新建演示文稿",
         generation_method=body.skill,
-        skill_style=selected_style(body.skill, None),
-        page_count_mode="auto",
+        skill_style=style,
+        page_count=page_count,
+        page_count_mode="fixed" if auto_generate else "auto",
     ).model_dump(exclude={"auto_title", "discuss_before_outline"})
     project = Project(user_id=current_user.id, title_state={"automatic": True}, **defaults)
     project.skill_session = state
     session.add(project)
     await session.flush()
+    if auto_generate:
+        from app.modules.agents.delivery_policy import new_delivery
+
+        state = copy.deepcopy(state)
+        delivery, envelope = new_delivery(project, body.submitted_at)
+        session.add(delivery)
+        state.update(delivery=envelope, phase="receiving")
+        state["messages"] = []
+        message(state, "user", f"/{body.skill} {instruction}")
+        message(state, "assistant", f"自动制作 {page_count} 页，材料接收后开始生成。")
+        project.skill_session = copy.deepcopy(state)
     if instruction:
         await add_text_source(
             session, project, TextSourceCreate(kind="text", content=instruction), commit=False
         )
     await session.commit()
+    await session.refresh(project)
+    return project
+
+
+@router.post("/projects/{project_id}/skill-session/submit", response_model=ProjectDetail)
+async def submit_skill(project: OwnedProject, session: SessionDep, queue: QueueDep):
+    from datetime import UTC
+
+    from app.modules.agents.delivery_policy import automatic
+    from app.modules.outlines.router import generate_outline
+
+    await session.refresh(project, with_for_update=True)
+    state = copy.deepcopy(project.skill_session)
+    if not automatic(project):
+        raise HTTPException(409, "当前项目未选择自动整稿")
+    if state["phase"] != "receiving":
+        return project
+    if datetime.now(UTC) >= datetime.fromisoformat(state["delivery"]["deadline"]):
+        raise HTTPException(409, "本次交付期限已到，已保存上传材料")
+    if not any(s.char_count for s in project.sources):
+        raise HTTPException(422, "请先提交可读取的材料")
+    state.update(phase="started", revision=state["revision"] + 1)
+    state["delivery"]["status"] = "generating"
+    project.skill_session = state
+    await session.flush()
+    await generate_outline(project, session, queue)
     await session.refresh(project)
     return project
 

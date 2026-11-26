@@ -278,7 +278,13 @@ def export_images(project, format):
     pages = state.get("pages", [])
     if not pages or any(p["status"] != "ready" for p in pages):
         raise HTTPException(409, "请先完成所有页面，再导出")
-    if project.generation_method == "codex-ppt" and not state.get("sample_approved"):
+    from app.modules.agents.delivery_policy import automatic
+
+    if (
+        project.generation_method == "codex-ppt"
+        and not state.get("sample_approved")
+        and not automatic(project)
+    ):
         raise HTTPException(409, "请先确认当前样张")
     if format == "pptx":
         from app.modules.image_decks.delivery import cached_pptx

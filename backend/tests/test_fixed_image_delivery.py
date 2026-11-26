@@ -1,0 +1,485 @@
+"""Exercise the real DAG and PPTX download with deterministic providers."""
+
+import asyncio
+import copy
+import uuid
+from io import BytesIO
+
+import pytest
+from pptx import Presentation
+from sqlalchemy import select
+
+from app.core.config import get_settings
+from app.infrastructure.database.session import async_session_factory
+from app.modules.agents.delivery_policy import new_delivery
+from app.modules.agents.models import AgentDelivery, AgentRun
+from app.modules.agents.multi_tasks import execute_multi_agent_run
+from app.modules.projects.models import Project
+from tests.test_agent_workflow_recovery import ReactModel
+from tests.test_image_decks import Images, project
+from tests.test_multi_agents import drain
+from tests.test_slide_ai_edit_api import _sign_up
+
+pytest_plugins = ["tests.test_multi_agents"]
+
+
+@pytest.fixture(autouse=True)
+def no_live_research(monkeypatch):
+    monkeypatch.setattr(get_settings(), "firecrawl_api_key", "")
+
+
+class FixedModel(ReactModel):
+    def bind_tools(self, tools):
+        raise AssertionError("Fixed scheduling must not call a tool-selection model")
+
+
+async def start(client, monkeypatch, pages=5):
+    monkeypatch.setattr(get_settings(), "agent_react_enabled", True)
+    monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", True)
+    headers = await _sign_up(client)
+    base = await project(client, headers)
+    async with async_session_factory() as session:
+        row = await session.get(Project, uuid.UUID(base.rsplit("/", 1)[1]))
+        row.page_count = pages
+        row.outline.pages = [
+            {
+                **copy.deepcopy(row.outline.pages[i % 5]),
+                "id": str(uuid.uuid4()),
+                "title": f"验证第 {i + 1} 页",
+            }
+            for i in range(pages)
+        ]
+        delivery, envelope = new_delivery(row)
+        row.skill_session = {"id": uuid.uuid4().hex, "phase": "started", "delivery": envelope}
+        session.add(delivery)
+        await session.commit()
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"request_key": "fixed-deck", "action": "all"},
+    )
+    assert response.status_code == 202, response.text
+    return headers, base, response.json()["id"]
+
+
+@pytest.mark.parametrize("pages", [5, 20])
+async def test_fixed_deck_has_no_coordination_calls_and_downloads_complete_pptx(
+    client, monkeypatch, pages
+):
+    headers, base, root_id = await start(client, monkeypatch, pages)
+    model, images = FixedModel(), Images()
+    root = await drain(root_id, {"skill_chat_model": model, "skill_image_provider": images})
+    assert root.status == "completed", (root.error, root.state)
+    assert len(images.calls) == pages
+    download = await client.get(base + "/image-deck/export", headers=headers)
+    assert download.status_code == 200, download.text[:100] if download.status_code != 200 else ""
+    assert len(Presentation(BytesIO(download.content)).slides) == pages
+    async with async_session_factory() as session:
+        children = list(
+            await session.scalars(select(AgentRun).where(AgentRun.root_run_id == root.id))
+        )
+        assert not any(c.stage == "react_coordinate" for c in children)
+        assert all(len(c.input["page_ids"]) <= 3 for c in children if c.stage == "content_batch")
+        assert all(c.deadline == root.deadline for c in children)
+        ledger = await session.get(AgentDelivery, uuid.UUID(root.input["delivery_id"]))
+        assert ledger.state["usage"]["images"] == pages
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_copy_repair_is_local_bounded_and_does_not_block_other_pages(
+    client, monkeypatch, persistent
+):
+    headers, base, root_id = await start(client, monkeypatch)
+    model, images = FixedModel(), Images()
+    model.gap, model.persistent = "first", persistent
+    root = await drain(root_id, {"skill_chat_model": model, "skill_image_provider": images})
+    assert root.status == ("failed" if persistent else "completed"), (root.error, root.state)
+    assert len(images.calls) == (4 if persistent else 5)
+    async with async_session_factory() as session:
+        drafts = list(
+            await session.scalars(
+                select(AgentRun).where(
+                    AgentRun.root_run_id == root.id, AgentRun.stage == "content_batch"
+                )
+            )
+        )
+        assert all(len(r.input["page_ids"]) == 1 for r in drafts if ":repair:" in r.task_key)
+        assert len(drafts) <= 4
+        from app.modules.image_decks.content_models import ContentCheckpoint
+
+        strategies = list(
+            await session.scalars(
+                select(ContentCheckpoint).where(
+                    ContentCheckpoint.project_id == root.project_id,
+                    ContentCheckpoint.kind == "repair_strategy",
+                )
+            )
+        )
+        assert bool(strategies) is not persistent
+
+
+async def test_visual_redraw_only_affects_rejected_page(client, monkeypatch):
+    _, _, root_id = await start(client, monkeypatch)
+    model, images = FixedModel(), Images()
+    model.image_bad_once = True
+    root = await drain(root_id, {"skill_chat_model": model, "skill_image_provider": images})
+    assert root.status == "completed", (root.error, root.state)
+    assert len(images.calls) == 6
+
+
+async def test_deadline_is_not_reset_by_new_root(client, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    _, _, root_id = await start(client, monkeypatch)
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, uuid.UUID(root_id))
+        root.deadline = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+    images = Images()
+    await execute_multi_agent_run(
+        {"skill_chat_model": FixedModel(), "skill_image_provider": images}, root_id
+    )
+    assert not images.calls
+
+
+async def test_interactive_sample_and_full_deck_use_the_same_fixed_policy(client, monkeypatch):
+    for name in (
+        "agent_react_enabled",
+        "image_content_pipeline_enabled",
+        "skill_fixed_image_enabled",
+    ):
+        monkeypatch.setattr(get_settings(), name, True)
+    headers = await _sign_up(client)
+    base = await project(client, headers)
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "interactive-sample",
+            "action": "sample",
+        },
+    )
+    assert response.status_code == 202, response.text
+    images = Images()
+    worker = {"skill_chat_model": FixedModel(), "skill_image_provider": images}
+    sample = await drain(response.json()["id"], worker)
+    assert sample.status == "completed", sample.error
+    state = (await client.get(base + "/image-deck", headers=headers)).json()
+    approved = await client.post(
+        base + "/image-deck/approve-sample",
+        headers=headers,
+        json={
+            "revision": state["revision"],
+            "version_id": state["sample_candidate_version_id"],
+        },
+    )
+    assert approved.status_code == 200, approved.text
+    response = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={
+            "request_key": "interactive-all",
+            "action": "all",
+            "revision": approved.json()["revision"],
+        },
+    )
+    assert response.status_code == 202, response.text
+    done = await drain(response.json()["id"], worker)
+    assert done.status == "completed", (done.error, done.state)
+    assert done.input["execution_policy"] == sample.input["execution_policy"] == "fixed-image-v1"
+    assert len(images.calls) == 5
+    download = await client.get(base + "/image-deck/export", headers=headers)
+    assert download.status_code == 200
+    assert len(Presentation(BytesIO(download.content)).slides) == 5
+
+
+async def test_cross_page_repair_rechecks_exact_versions(client, monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage
+    from langchain_core.runnables import RunnableLambda
+
+    from app.modules.agents.runtime import execution_context
+
+    _, _, root_id = await start(client, monkeypatch)
+    async with async_session_factory() as session:
+        row = await session.get(AgentRun, uuid.UUID(root_id))
+        pages = copy.deepcopy(row.input["pages"])
+        pages[0]["review_with"] = [2]
+        row.input = {**row.input, "pages": pages}
+        await session.commit()
+
+    class CrossModel(FixedModel):
+        cross_calls = 0
+
+        def with_structured_output(self, schema, **kwargs):
+            original = super().with_structured_output(schema, **kwargs)
+            if schema.__name__ == "PreparedContentBatch":
+
+                async def draft(inputs):
+                    result = await original.ainvoke(inputs)
+                    if execution_context.get().durable_run.input.get("feedback"):
+                        value = json.loads(result["raw"].content)
+                        for page in value["pages"]:
+                            page["speaker_notes"] += "跨页对比沿用相同的项目目标。"
+                        result["raw"].content = json.dumps(value)
+                    return result
+
+                return RunnableLambda(draft)
+            if schema.__name__ != "ReviewReport":
+                return original
+
+            async def invoke(inputs):
+                run = execution_context.get().durable_run
+                if run.stage != "dependency_review":
+                    return await original.ainvoke(inputs)
+                self.cross_calls += 1
+                issues = (
+                    []
+                    if self.cross_calls > 1
+                    else [
+                        {
+                            "issue_id": "model-generated-id",
+                            "severity": "error",
+                            "owner": "content",
+                            "page_id": run.input["page_ids"][0],
+                            "message": "核对跨页关系",
+                            "acceptance": "关系一致",
+                            "rule_code": "relation",
+                            "anchor_id": "page",
+                        }
+                    ]
+                )
+                return {"raw": AIMessage(content=json.dumps({"issues": issues}))}
+
+            return RunnableLambda(invoke)
+
+    model, images = CrossModel(), Images()
+    root = await drain(root_id, {"skill_chat_model": model, "skill_image_provider": images})
+    assert root.status == "completed", (root.error, root.state)
+    assert model.cross_calls == 2
+    assert len(images.calls) == 5
+    from app.modules.agents.contracts import fingerprint
+
+    async with async_session_factory() as session:
+        checks = list(
+            await session.scalars(
+                select(AgentRun).where(
+                    AgentRun.root_run_id == root.id, AgentRun.stage == "dependency_review"
+                )
+            )
+        )
+    for check in checks:
+        # The immutable task fingerprint includes the exact versions it reviewed.
+        deps = [root.state["plan_review_task"], *check.input["approval_runs"].values()]
+        assert check.input_hash == fingerprint(
+            {"root": root.input_hash, "key": check.task_key, "data": check.input, "deps": deps}
+        )
+
+
+async def continuous_drain(root_id, worker):
+    """Dispatch every ready job as soon as a predecessor finishes, like ARQ."""
+    jobs, scheduled = set(), set()
+    try:
+        for _ in range(200):
+            async with async_session_factory() as session:
+                root = await session.get(AgentRun, uuid.UUID(root_id))
+                rows = list(
+                    await session.scalars(
+                        select(AgentRun).where(
+                            (AgentRun.id == root.id) | (AgentRun.root_run_id == root.id),
+                            AgentRun.status == "queued",
+                        )
+                    )
+                )
+            for row in rows:
+                if row.id not in scheduled:
+                    scheduled.add(row.id)
+                    jobs.add(asyncio.create_task(execute_multi_agent_run(worker, str(row.id))))
+            if root.status in {"completed", "failed", "budget_exhausted"}:
+                return root
+            assert jobs, root.state
+            done, jobs = await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        raise AssertionError("DAG did not terminate")
+    finally:
+        for task in jobs:
+            task.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+
+
+async def test_ten_images_overlap_and_slow_copy_does_not_block_other_pages(client, monkeypatch):
+    import json
+
+    from langchain_core.runnables import RunnableLambda
+
+    _, _, root_id = await start(client, monkeypatch, pages=20)
+    first_image, ten_images, release_copy, release_images = (asyncio.Event() for _ in range(4))
+
+    class SlowCopy(FixedModel):
+        def with_structured_output(self, schema, **kwargs):
+            original = super().with_structured_output(schema, **kwargs)
+            if schema.__name__ != "PreparedContentBatch":
+                return original
+
+            async def invoke(inputs):
+                payload = json.loads(inputs.to_messages()[-1].content)
+                if any("第 4 页" in p["title"] for p in payload["pages"]):
+                    await release_copy.wait()
+                return await original.ainvoke(inputs)
+
+            return RunnableLambda(invoke)
+
+    class WaitingImages(Images):
+        active = peak = 0
+
+        async def generate(self, prompt, references=None):
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            first_image.set()
+            if self.active == 10:
+                ten_images.set()
+            try:
+                await release_images.wait()
+                return await super().generate(prompt, references)
+            finally:
+                self.active -= 1
+
+    images = WaitingImages()
+    task = asyncio.create_task(
+        continuous_drain(
+            root_id,
+            {
+                "skill_chat_model": SlowCopy(),
+                "skill_image_provider": images,
+            },
+        )
+    )
+    try:
+        await asyncio.wait_for(first_image.wait(), 15)
+        assert not release_copy.is_set()  # An independent page is already generating.
+        await asyncio.wait_for(ten_images.wait(), 15)
+        release_copy.set()
+        release_images.set()
+        root = await asyncio.wait_for(task, 25)
+        assert root.status == "completed", root.error
+        assert images.peak == 10
+        assert len(images.calls) == 20
+    finally:
+        release_copy.set()
+        release_images.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_duplicate_parallel_upload_is_idempotent(client):
+    headers = await _sign_up(client)
+    created = await client.post(
+        "/api/v1/skill-sessions",
+        headers=headers,
+        json={
+            "skill": "codex-ppt",
+            "request_key": uuid.uuid4().hex,
+        },
+    )
+    base = "/api/v1/projects/" + created.json()["id"]
+
+    async def upload():
+        return await client.post(
+            base + "/sources/upload",
+            headers=headers,
+            files={"file": ("material.txt", "材料正文用于验证上传恢复".encode(), "text/plain")},
+        )
+
+    results = await asyncio.gather(upload(), upload())
+    assert all(r.status_code == 201 for r in results), [r.text for r in results]
+    assert results[0].json()["id"] == results[1].json()["id"]
+    assert len((await client.get(base, headers=headers)).json()["sources"]) == 1
+
+
+@pytest.mark.parametrize("skill", ["codex-ppt", "baoyu-slide-deck"])
+async def test_submission_to_download_keeps_one_delivery_clock(client, monkeypatch, skill):
+    from datetime import UTC, datetime
+
+    from app.engine.content.outline import OutlineDraft, OutlinePageDraft
+    from tests.test_outlines_api import _pages
+
+    class OutlineProvider:
+        async def generate(self, payload):
+            return OutlineDraft(
+                pages=[
+                    OutlinePageDraft.model_validate(
+                        {
+                            **_pages()[i % 5],
+                            "id": str(uuid.uuid4()),
+                            "title": f"交付页 {i + 1}",
+                        }
+                    )
+                    for i in range(payload.page_count)
+                ]
+            )
+
+    monkeypatch.setattr(get_settings(), "agent_react_enabled", True)
+    monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", True)
+    monkeypatch.setattr(
+        "app.infrastructure.llm.factory.create_outline_generator",
+        lambda *a, **k: OutlineProvider(),
+    )
+    headers = await _sign_up(client)
+    body = {
+        "skill": skill,
+        "request_key": uuid.uuid4().hex,
+        "auto_generate": True,
+        "page_count": 20,
+        "instruction": "项目目标是提高效率。依据：每周节省三小时。",
+        "submitted_at": datetime.now(UTC).isoformat(),
+    }
+    if skill == "codex-ppt":
+        body.pop("auto_generate")
+        body["instruction"] = "自动生成整稿，20 页，清爽专业风。" + body["instruction"]
+    created = await client.post("/api/v1/skill-sessions", headers=headers, json=body)
+    assert created.status_code == 201, created.text
+    replay = await client.post("/api/v1/skill-sessions", headers=headers, json=body)
+    assert replay.status_code == 201
+    assert replay.json()["skill_session"] == created.json()["skill_session"]
+    base = "/api/v1/projects/" + created.json()["id"]
+    submitted = await client.post(base + "/skill-session/submit", headers=headers)
+    assert submitted.status_code == 200, submitted.text
+    replay = await client.post(base + "/skill-session/submit", headers=headers)
+    assert replay.status_code == 200
+    async with async_session_factory() as session:
+        roots = list(
+            await session.scalars(
+                select(AgentRun).where(
+                    AgentRun.project_id == uuid.UUID(created.json()["id"]),
+                    AgentRun.root_run_id.is_(None),
+                )
+            )
+        )
+        assert len(roots) == 1
+        outline_id = str(roots[0].id)
+    worker = {"skill_chat_model": FixedModel(), "skill_image_provider": Images()}
+    outline = await drain(outline_id, worker)
+    assert outline.status == "completed", (outline.error, outline.state)
+    async with async_session_factory() as session:
+        images = await session.scalar(
+            select(AgentRun).where(
+                AgentRun.project_id == outline.project_id,
+                AgentRun.root_run_id.is_(None),
+                AgentRun.id != outline.id,
+            )
+        )
+        assert images is not None
+        assert images.deadline == outline.deadline
+        assert images.input["delivery_id"] == outline.input["delivery_id"]
+        image_id = str(images.id)
+    done = await drain(image_id, worker)
+    assert done.status == "completed", (done.error, done.state)
+    project_data = (await client.get(base, headers=headers)).json()
+    assert project_data["skill_session"]["delivery"]["status"] == "available"
+    assert (await client.get(base + "/outline", headers=headers)).json()["status"] == "confirmed"
+    download = await client.get(base + "/image-deck/export", headers=headers)
+    assert download.status_code == 200
+    assert len(Presentation(BytesIO(download.content)).slides) == 20
+    assert (await client.get(base + "/image-deck/export")).status_code == 401

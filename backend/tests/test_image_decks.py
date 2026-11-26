@@ -76,6 +76,8 @@ async def client(monkeypatch):
         "llm_api_key": "text-test-key",
         "skill_llm_api_key": "skill-text-test-key",
         "skill_llm_streaming": False,
+        "skill_llm_model": "gpt-6.1-sol",
+        "skill_llm_reasoning_effort": "xhigh",
         "image_api_key": "ordinary-image-test-key",
         "skill_image_references_enabled": False,
     }.items():
@@ -401,6 +403,10 @@ def test_configuration_isolation_and_pinned_resources(monkeypatch):
             "repair_internal_citations",
             "inspect_slide_text",
             "edit_slide_regions",
+            "list_capabilities",
+            "load_skill",
+            "read_task_artifact",
+            "submit_result",
         ]
         for style in styles(method):
             resource = bundle(method, style["id"])

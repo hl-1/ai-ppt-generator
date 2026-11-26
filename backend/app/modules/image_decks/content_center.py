@@ -7,6 +7,7 @@ are reusable across outline edits, sample generation and subsequent deck runs.
 import asyncio
 import copy
 import json
+import time
 import uuid
 from contextlib import asynccontextmanager
 
@@ -201,6 +202,8 @@ def review_groups(context, size=3):
 
 
 async def read(project_id, kind, key):
+    started = time.monotonic()
+    hit = None
     async with async_session_factory() as session:
         row = await session.scalar(
             select(ContentCheckpoint).where(
@@ -210,8 +213,14 @@ async def read(project_id, kind, key):
             )
         )
         if row and row.content_hash == fingerprint(row.payload):
-            return copy.deepcopy(row.payload)
-    return None
+            hit = copy.deepcopy(row.payload)
+    if current := execution_context.get():
+        memory = current.state.setdefault("memory", {"lookups": 0, "hits": 0, "lookup_ms": 0})
+        memory["lookups"] += 1
+        memory["hits"] += int(hit is not None)
+        memory["lookup_ms"] += round((time.monotonic() - started) * 1000, 2)
+        memory["hit_kind"] = kind if hit is not None else None
+    return hit
 
 
 async def save(project_id, kind, key, payload):

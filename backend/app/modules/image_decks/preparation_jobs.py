@@ -30,11 +30,18 @@ def react_preparation_enabled():
 
 async def start_react_preparation(session, project):
     """Persist preparation and its outbox atomically with outline confirmation."""
+    from app.core.config import get_settings
     from app.modules.agents.models import AgentRun
     from app.modules.agents.orchestrator import configure
     from app.modules.agents.outbox import enqueue
     from app.modules.agents.service import conversation, source_snapshot
     from app.modules.agents.skills import load_skill
+
+    if get_settings().skill_fixed_image_enabled:
+        # The fixed producer starts content on demand. Avoid a preparation root
+        # that the sample request would immediately cancel and rebuild.
+        project.outline.content_preparation = {"status": "stale", "prepared_pages": 0}
+        return None
 
     await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
     context = content_center.project_context(project)

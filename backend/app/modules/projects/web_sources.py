@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 import httpx
@@ -15,9 +16,7 @@ from app.modules.projects.models import Project
 from app.modules.travel.schemas import ResearchData
 
 WEB_LOCATOR_PREFIX = "网页来源："
-_URL = re.compile(
-    r"https?://(?:[^\s<>\"'`\[\]{}()（）。，、；！？“”‘’]+|\([^\s<>\"'`]*\))+", re.I
-)
+_URL = re.compile(r"https?://(?:[^\s<>\"'`\[\]{}()（）。，、；！？“”‘’]+|\([^\s<>\"'`]*\))+", re.I)
 # A pasted URL can run straight into a Chinese request. Keep Unicode URL paths,
 # but stop at an instruction suffix rather than sending that prose to Firecrawl.
 _URL_REQUEST_SUFFIX = re.compile(
@@ -126,12 +125,23 @@ async def resolve_web_sources(project: Project) -> None:
     async with httpx.AsyncClient() as client:
         provider = TravelProviders(client, settings, ResearchData())
         additions = []
-        for source, url in pending:
-            page = await provider.scrape_page(url, url)
-            sections = _page_sections(url, page.text) if page else []
-            if not any(section["text"].strip() for section in sections):
-                raise _failure(provider, url)
-            additions.append((source, sections))
+        semaphore = asyncio.Semaphore(3)
+
+        async def fetch(source, url):
+            async with semaphore:
+                page = await provider.scrape_page(url, url)
+                sections = _page_sections(url, page.text) if page else []
+                if not any(section["text"].strip() for section in sections):
+                    raise _failure(provider, url)
+                return source, sections
+
+        results = await asyncio.gather(
+            *(fetch(s, url) for s, url in pending), return_exceptions=True
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+            additions.append(result)
     # Do not leave partially imported sources when any requested page fails.
     for source, sections in additions:
         source.sections = [*source.sections, *sections]

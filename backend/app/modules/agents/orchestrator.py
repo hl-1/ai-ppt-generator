@@ -111,9 +111,27 @@ def configure(run, project):
         },
         **({"image_pipeline_version": 4} if run.skill_name in IMAGE_METHODS else {}),
     }
+    from app.modules.agents.fixed_image import POLICY
+
+    delivery = (project.skill_session or {}).get("delivery", {})
+    fixed = delivery.get("execution_policy") == POLICY or (
+        cfg.skill_fixed_image_enabled
+        and use_react
+        and run.skill_name in IMAGE_METHODS
+        and (
+            run.input.get("image_action") in {"sample", "all", "slide"}
+            or run.input.get("workflow_phase") == "outline_draft"
+        )
+    )
+    if fixed:
+        run.input = {**run.input, "execution_policy": POLICY}
+        run.input["text_model_config"]["reasoning_effort"] = cfg.skill_delivery_reasoning_effort
+        run.executor_version, use_react = REACT_VERSION, True
+    if delivery.get("execution_policy") == POLICY:
+        run.input = {**run.input, "execution_policy": POLICY, "delivery_id": delivery["id"]}
     if (
         run.skill_name in IMAGE_METHODS
-        and cfg.image_content_pipeline_enabled
+        and (cfg.image_content_pipeline_enabled or delivery.get("execution_policy") == POLICY)
         and run.input.get("image_action") in {"sample", "all", "slide", "prepare"}
     ):
         from app.modules.image_decks.content_center import project_context
@@ -133,6 +151,10 @@ def configure(run, project):
         else cfg.agent_timeout_seconds
     )
     run.deadline = datetime.now(UTC) + timedelta(seconds=timeout)
+    if fixed:
+        run.deadline = datetime.now(UTC) + timedelta(seconds=600)
+    if delivery.get("execution_policy") == POLICY:
+        run.deadline = datetime.fromisoformat(delivery["deadline"])
     run.input_hash = fingerprint(run.input)
     run.state = {
         **run.state,
@@ -150,6 +172,21 @@ def configure(run, project):
 
 
 async def node(session, root, key, role, stage, data, deps=()):
+    if delivery_id := root.input.get("delivery_id"):
+        from app.modules.agents.models import AgentDelivery
+        from app.modules.agents.runtime import BudgetExhausted
+
+        delivery = await session.get(AgentDelivery, uuid.UUID(delivery_id), with_for_update=True)
+        memory = copy.deepcopy(delivery.state)
+        scopes = data.get("page_ids") or [data.get("page_id") or "shared"]
+        for scope in scopes:
+            logical_key = f"{stage}:{scope}"
+            attempts = memory.setdefault("attempts", {}).get(logical_key, 0)
+            cap = 2 if stage in {"image", "review_image"} else 3
+            if attempts >= cap:
+                raise BudgetExhausted("当前阶段达到交付修复上限", code="attempts")
+            memory["attempts"][logical_key] = attempts + 1
+        delivery.state = memory
     if page_id := data.get("page_id"):
         page = root.input.get("payloads", {}).get(page_id) or next(
             (p for p in root.input.get("pages", []) if p["id"] == page_id), {}
@@ -204,6 +241,18 @@ async def node(session, root, key, role, stage, data, deps=()):
 async def initialize(run):
     """Freeze actual confirmed targets once; retries reuse this manifest."""
     if run.state.get("graph_initialized"):
+        return
+    from app.modules.agents import fixed_image
+
+    if fixed_image.enabled(run) and run.input.get("workflow_phase"):
+        from app.modules.agents.leases import fenced
+
+        async with async_session_factory() as session:
+            root = await fenced(session, run.id, run.lease_owner, run.fencing_token)
+            root.state = fixed_image.initial_state(root.state, [])
+            root.status = "waiting_dependencies"
+            root.lease_owner, root.lease_until = None, None
+            await session.commit()
         return
     if run.input.get("preparation_only"):
         from app.modules.agents.leases import fenced
@@ -271,6 +320,12 @@ async def initialize(run):
             return
         root.input = {**run.input, "payloads": payloads, "revisions": revisions, "targets": targets}
         root.input_hash = fingerprint(root.input)
+        if fixed_image.enabled(root):
+            root.state = fixed_image.initial_state(root.state, targets)
+            root.status = "waiting_dependencies"
+            root.lease_owner, root.lease_until = None, None
+            await session.commit()
+            return
         if root.executor_version == REACT_VERSION and root.input.get("image_action") != "review":
             from app.modules.agents.react_scheduler import initialize_react_graph
 
@@ -441,13 +496,24 @@ async def initialize(run):
 
 
 async def finish_root(session, project, root, status, error=None):
+    if (
+        status == "completed"
+        and root.input.get("delivery_id")
+        and not root.input.get("workflow_phase")
+        and root.input.get("image_action") == "all"
+        and (
+            datetime.now(UTC) >= root.deadline
+            or not project.image_deck.get("delivery", {}).get("available_at")
+        )
+    ):
+        status, error = "failed", "未在交付期限内完成可下载文件"
     # Fence live workers before publishing a terminal root. Pending nodes remain
     # available to explicit recovery, but no worker may keep updating its clock.
     live = (
         await session.scalars(
-            select(AgentRun).where(
-                AgentRun.root_run_id == root.id, AgentRun.status.in_(["queued", "running"])
-            ).with_for_update()
+            select(AgentRun)
+            .where(AgentRun.root_run_id == root.id, AgentRun.status.in_(["queued", "running"]))
+            .with_for_update()
         )
     ).all()
     for child in live:
@@ -495,6 +561,49 @@ async def finish_root(session, project, root, status, error=None):
     }
     if status == "completed":
         root.state.pop("failure", None)
+    from app.modules.agents.delivery_policy import automatic
+
+    handoff_error = None
+    if automatic(project) and root.input.get("delivery_id"):
+        choices = copy.deepcopy(project.skill_session)
+        if status != "completed":
+            choices["delivery"].update(status=status, error=error)
+            project.skill_session = choices
+        elif root.input.get("workflow_phase") == "outline_draft":
+            from app.modules.agents.schemas import RunCreate
+            from app.modules.image_decks.service import create_image_run
+
+            if not project.outline or not 1 <= len(project.outline.pages) <= 20:
+                handoff_error = "自动整稿大纲须在 20 页以内"
+            else:
+                project.outline.status = "confirmed"
+                project.status = "outline_ready"
+                await session.flush()
+                try:
+                    await create_image_run(
+                        session,
+                        project,
+                        RunCreate(
+                            skill=project.generation_method,
+                            execution_mode="multi",
+                            image_action="all",
+                            request_key=f"delivery:{choices['delivery']['id']}:images",
+                        ),
+                        commit=False,
+                    )
+                except HTTPException as failure:
+                    handoff_error = str(failure.detail)
+            if handoff_error:
+                choices["delivery"].update(status="failed", error=handoff_error)
+                project.skill_session = choices
+                status, error = "failed", handoff_error
+                root.status = root.finish_reason = status
+                root.error = error
+                root.state = {**root.state, "progress": error}
+        elif root.input.get("image_action") == "all":
+            artifact = project.image_deck.get("delivery", {})
+            choices["delivery"].update(status="available", available_at=artifact["available_at"])
+            project.skill_session = choices
     session.add(
         AgentMessage(
             conversation_id=root.conversation_id,
@@ -610,6 +719,14 @@ async def advance(root_id):
                     child.status = "queued"
                     child.attempt += 1
                     await outbox.enqueue(session, child)
+        if root.input.get("execution_policy") == "fixed-image-v1" and root.deadline <= now:
+            await cancel_tree(session, root)
+            root.cancel_requested = False
+            await finish_root(
+                session, project, root, "budget_exhausted", "达到 600 秒交付期限，已保存完成产物"
+            )
+            await session.commit()
+            return
         if any(c.status == "waiting_user" for c in children):
             root.status = "waiting_user"
             state.setdefault("paused_at", now.isoformat())
@@ -624,6 +741,18 @@ async def advance(root_id):
             await finish_root(
                 session, project, root, "budget_exhausted", "整稿达到阶段耗时上限，已保存候选结果"
             )
+            await session.commit()
+            return
+        from app.modules.agents import fixed_image
+
+        if fixed_image.enabled(root):
+            from app.modules.agents.runtime import BudgetExhausted
+
+            try:
+                await fixed_image.advance(session, project, root, state, children, now)
+            except BudgetExhausted as error:
+                root.state = {**root.state, "failure": error.details}
+                await finish_root(session, project, root, "budget_exhausted", str(error))
             await session.commit()
             return
         if root.executor_version == REACT_VERSION:
@@ -1140,6 +1269,7 @@ async def commit_results(session, project, root, state, by_id, report):
             and (
                 project.generation_method != "codex-ppt"
                 or project.image_deck.get("sample_approved")
+                or root.input.get("execution_policy") == "fixed-image-v1"
             )
         ):
             from app.modules.image_decks.delivery import prepare_delivery

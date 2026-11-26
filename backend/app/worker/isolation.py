@@ -128,6 +128,7 @@ async def supervise(queue, project_id, scope, function_path, args, kwargs, conte
             if process is not None and not killed:
                 await kill_group(process)
                 killed = True
+
     try:
         async with queue.pubsub() as pubsub:
             await pubsub.subscribe(stop_key(scope))
@@ -213,6 +214,18 @@ def isolated(function):
         resolved = await identity(function.__name__, args, context["job_id"])
         if resolved is None:
             return
+        if function.__name__ == "execute_multi_agent_run":
+            from app.modules.agents.fixed_image import MECHANICAL, enabled
+            from app.modules.agents.models import AgentRun
+
+            async with async_session_factory() as session:
+                row = await session.get(AgentRun, uuid.UUID(str(args[0])))
+                root = await session.get(AgentRun, row.root_run_id) if row.root_run_id else row
+                inline = enabled(root) and (row.root_run_id is None or row.stage in MECHANICAL)
+            if inline:
+                # Leases, role permissions, budgets and immutable artifacts still apply.
+                # Pure projections never start another interpreter or external model.
+                return await function(context, *args, **kwargs)
         project_id, scope = resolved
         return await supervise(
             context["redis"],

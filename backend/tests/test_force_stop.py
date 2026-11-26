@@ -314,8 +314,12 @@ async def test_real_arq_initializes_sample_in_fresh_process(queue, monkeypatch):
         root = await session.get(AgentRun, run_id)
         assert root.status == "waiting_dependencies"
         assert root.state["graph_initialized"]
-        coordinator = await session.get(AgentRun, uuid.UUID(root.state["coordinator_task"]))
-        assert coordinator.status == "queued"
+        assert root.input["execution_policy"] == "fixed-image-v1"
+        children = list(
+            await session.scalars(select(AgentRun).where(AgentRun.root_run_id == root.id))
+        )
+        assert {child.stage for child in children} == {"content_baseline", "visual_system"}
+        assert all(child.status == "queued" for child in children)
         assert root.state["usage"]["model_calls"] == 0
         assert root.state["usage"]["images"] == 0
     assert await queue.zcard(process_key(str(root.project_id))) == 0

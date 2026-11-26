@@ -146,6 +146,8 @@ async def decide_resend(session, project, root, body):
     ):
         raise HTTPException(409, "任务状态或确认版本已变化")
     child = await session.get(AgentRun, body.child_run_id, with_for_update=True)
+    if root.input.get("delivery_id") and datetime.now(UTC) >= root.deadline:
+        raise HTTPException(409, "本次 600 秒交付期限已到，已保留完成产物")
     if not child or child.root_run_id != root.id or child.status != "waiting_user":
         raise HTTPException(404, "待确认任务不存在")
     rows = (
@@ -172,7 +174,8 @@ async def decide_resend(session, project, root, body):
         paused = state.pop("paused_at", None)
         if paused:
             duration = datetime.now(UTC) - datetime.fromisoformat(paused)
-            root.deadline += duration
+            if not root.input.get("delivery_id"):
+                root.deadline += duration
             state["paused_seconds"] = state.get("paused_seconds", 0) + duration.total_seconds()
         for descendant in descendants:
             if descendant.status in ACTIVE:

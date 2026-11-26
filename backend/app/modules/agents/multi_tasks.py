@@ -64,7 +64,10 @@ def chat_for(root, worker):
         model = worker.get("skill_chat_model")
         from app.infrastructure.llm.skill import skill_model_config
 
-        if model is None or worker.get("skill_model_config", skill_model_config()) != frozen:
+        current_config = skill_model_config()
+        if root.input.get("execution_policy") == "fixed-image-v1":
+            current_config["reasoning_effort"] = cfg.skill_delivery_reasoning_effort
+        if model is None or worker.get("skill_model_config", current_config) != frozen:
             model = create_skill_chat_model(frozen)
         return StructuredChatClient(
             model=model, api_key=skill_api_key(), credential_name="SKILL_LLM_API_KEY"
@@ -137,7 +140,9 @@ async def _perform(run, root, refs, worker):
             return "content_baseline", await content_center.baseline(root.project_id, context, chat)
         if run.stage == "approved_content":
             approval = payloads["content_batch_review"]
-            if not approval["acceptable"]:
+            from app.modules.agents.fixed_image import enabled, page_passed
+
+            if not (page_passed(approval, sid) if enabled(root) else approval["acceptable"]):
                 raise ValueError("当前分片文案尚未通过审核")
             return "content", {
                 **approval["pages"][sid],
@@ -528,9 +533,24 @@ async def _perform(run, root, refs, worker):
                     await session.get(AgentRun, uuid.UUID(value))
                     for value in set(root.state["preflight_tasks"].values())
                 ]
-            if any(row.status != "completed" or not row.result["acceptable"] for row in approvals):
+            from app.modules.agents.fixed_image import page_passed
+
+            if any(
+                row.status != "completed"
+                or not all(
+                    page_passed(row.result, sid)
+                    for sid in root.state["targets"]
+                    if root.state["preflight_tasks"][sid] == str(row.id)
+                )
+                for row in approvals
+            ):
                 raise ValueError("分片来源审核尚未通过，不能发布图片")
-            result["issues"].extend(i for row in approvals for i in row.result["issues"])
+            result["issues"].extend(
+                i
+                for row in approvals
+                for i in row.result["issues"]
+                if root.state["preflight_tasks"].get(i["page_id"]) == str(row.id)
+            )
         elif prechecked:
             seen = {fingerprint(i) for i in result["issues"]}
             result["issues"].extend(
@@ -645,7 +665,7 @@ async def projection(session, project, root, run, kind, result):
                 kind != "content_batch_review" or target["id"] in run.input["page_ids"]
             ):
                 target["source_review"] = {
-                    "acceptable": not errors,
+                    "acceptable": not any(i["page_id"] == target["id"] for i in errors),
                     "run_id": str(run.id),
                     "issues": [i for i in result["issues"] if i["page_id"] == target["id"]],
                 }
@@ -765,6 +785,13 @@ async def finish_child(run, context, refs, kind=None, result=None, error=None, s
             artifact = await publish(session, row, kind, result, refs)
             await projection(session, project, root, row, kind, result)
             row.result = result
+            if (
+                root.input.get("execution_policy") == "fixed-image-v1"
+                and row.stage == "content_batch_review"
+            ):
+                from app.modules.agents.repair_memory import learn
+
+                await learn(session, row, root, result)
             event = {"artifact_id": str(artifact.id), "content_hash": artifact.data["content_hash"]}
         else:
             event = {}
@@ -786,6 +813,10 @@ async def finish_child(run, context, refs, kind=None, result=None, error=None, s
             "page_id": row.input.get("page_id"),
             "status": status,
             "message": error or "阶段产物已保存",
+            "elapsed_ms": round(context.elapsed * 1000, 2),
+            "delivery_id": root.input.get("delivery_id"),
+            "input_hash": row.input_hash,
+            "artifact_refs": [r["id"] for r in refs],
         }
         await add_event(session, row, status, data)
         await add_event(session, root, "child_completed", data)
@@ -818,6 +849,8 @@ async def execute_multi_agent_run(worker, run_id):
         + max(1, int((run.deadline - datetime.now(UTC)).total_seconds())),
     )
     context.state["task_instruction"] = run.instruction
+    context.state["execution_policy"] = root.input.get("execution_policy")
+    context.state["text_model_config"] = root.input.get("text_model_config", {})
     context.state["react_executor"] = run.executor_version == REACT_VERSION
     parent = asyncio.current_task()
 
@@ -853,6 +886,13 @@ async def execute_multi_agent_run(worker, run_id):
                         "skill",
                         "version",
                         "content_hash",
+                        "memory_lookup_ms",
+                        "hit_kind",
+                        "avoided_model_calls",
+                        "delivery_id",
+                        "started_at",
+                        "queue_ms",
+                        "stage_timeout_seconds",
                     )
                     if k in data
                 }
@@ -880,7 +920,24 @@ async def execute_multi_agent_run(worker, run_id):
                 return
 
     monitor = asyncio.create_task(heartbeat())
+    from app.modules.agents.delivery_policy import call_timeout
+
+    stage_timeout = call_timeout(run, root)
+    if stage_timeout is not None:
+        context.timeout_seconds = context.elapsed + stage_timeout
     try:
+        if stage_timeout is not None and stage_timeout <= 0:
+            raise BudgetExhausted("剩余时间不足以完成当前阶段及后续交付", code="time_limit")
+        await context.emit(
+            "stage_started",
+            {
+                "message": "开始执行当前阶段",
+                "delivery_id": root.input.get("delivery_id"),
+                "started_at": datetime.now(UTC).isoformat(),
+                "queue_ms": max(0, (datetime.now(UTC) - run.created_at).total_seconds() * 1000),
+                "stage_timeout_seconds": stage_timeout,
+            },
+        )
         async with asyncio.timeout(max(1, context.timeout_seconds - context.elapsed)):
             if not run.root_run_id:
                 await context.emit(
