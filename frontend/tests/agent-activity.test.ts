@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activityEntries, parseActivityFrames, runElapsedSeconds, skillExecutionStatus } from '../src/features/agents/activity.ts'
+import { activityEntries, executedRoleProgress, executionStarted, parseActivityFrames, runElapsedSeconds, skillExecutionStatus } from '../src/features/agents/activity.ts'
 import type { AgentRun } from '../src/features/agents/api.ts'
 
 test('finished clocks ignore later updates and exclude pauses across recovery', () => {
@@ -8,6 +8,29 @@ test('finished clocks ignore later updates and exclude pauses across recovery', 
   assert.equal(runElapsedSeconds(run, Date.parse('2026-11-26T00:00:00Z')), 90)
   assert.equal(runElapsedSeconds({ ...run, status: 'waiting_user', paused_at: '2026-11-25T00:01:00Z' }), 30)
   assert.equal(runElapsedSeconds({ ...run, status: 'running', finished_at: null }, Date.parse('2026-11-25T00:03:00Z')), 150)
+})
+
+test('activity contains actual executions and keeps interrupted attempts without listing scheduled nodes', () => {
+  const run = (id: string, status: string, execution_started: boolean, agent_role = 'content') =>
+    ({ id, status, execution_started, agent_role } as AgentRun)
+  const rows = [
+    run('pending', 'pending', false), run('queued', 'queued', false),
+    run('blocked', 'blocked', false), run('cancelled-before-start', 'cancelled', false),
+    run('running', 'running', true), run('completed', 'completed', true),
+    run('failed', 'failed', true, 'reviewer'), run('cancelled-after-start', 'cancelled', true),
+    run('retry-deferred', 'pending', true),
+  ]
+  assert.deepEqual(rows.filter(executionStarted).map((row) => row.id), [
+    'running', 'completed', 'failed', 'cancelled-after-start', 'retry-deferred',
+  ])
+  assert.deepEqual(executedRoleProgress(rows), {
+    content: { total: 4, completed: 1, failed: 0 },
+    reviewer: { total: 1, completed: 0, failed: 1 },
+  })
+  // During an API update, avoid inferring execution from terminal status alone.
+  assert.equal(executionStarted({ status: 'cancelled', loaded_skills: [] } as unknown as AgentRun), false)
+  assert.equal(executionStarted({ status: 'failed', loaded_skills: [] } as unknown as AgentRun), false)
+  assert.equal(executionStarted({ status: 'cancelled', loaded_skills: ['slide-content'] } as unknown as AgentRun), true)
 })
 
 test('interleaved tool calls are paired by call id and retain their actual outcome', () => {

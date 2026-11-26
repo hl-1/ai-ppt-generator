@@ -50,6 +50,7 @@ class RunPublic(BaseModel):
     repair_round: int = 0
     skill_name: str
     loaded_skills: list[str] = Field(default_factory=list)
+    execution_started: bool = False
     status: str
     instruction: str
     input: dict

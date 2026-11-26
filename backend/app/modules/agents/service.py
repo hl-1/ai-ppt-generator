@@ -56,8 +56,13 @@ def public_run(run: AgentRun) -> RunPublic:
     result.usage = run.state.get("usage", {})
     result.limits = run.state.get("limits", {})
     result.progress = run.state.get("progress", "")
-    result.loaded_skills = run.state.get("loaded_skills", []) or (
-        [run.state["active_skill"]] if run.state.get("active_skill") else []
+    result.loaded_skills = run.state.get("loaded_skills", [])
+    result.execution_started = (
+        run.status == "running"
+        or "elapsed_seconds" in run.state
+        or run.result is not None
+        or bool(result.loaded_skills)
+        or any(result.usage.get(kind, 0) > 0 for kind in ("model_calls", "tool_calls", "images"))
     )
     result.failure = run.state.get("failure", {})
     result.paused_at = (
@@ -90,9 +95,27 @@ async def public_runs(session, rows):
         )
         ends = dict(events.all())
     result = [public_run(row) for row in rows]
+    # Historical runs can have execution events without the newer state snapshots.
+    unknown = [run.id for run in result if not run.execution_started]
+    starts = set()
+    if unknown:
+        starts = set(
+            await session.scalars(
+                select(AgentEvent.run_id)
+                .where(
+                    AgentEvent.run_id.in_(unknown),
+                    AgentEvent.kind.in_(
+                        ["running", "skill_loaded", "model_started", "tool_started", "cache_hit"]
+                    ),
+                )
+                .distinct()
+            )
+        )
     for run in result:
         if run.id in ends:
             run.finished_at = ends[run.id]
+        if run.id in starts:
+            run.execution_started = True
     return result
 
 

@@ -4299,6 +4299,11 @@ export interface components {
             skill_name: string;
             /** Loaded Skills */
             loaded_skills?: string[];
+            /**
+             * Execution Started
+             * @default false
+             */
+            execution_started: boolean;
             /** Status */
             status: string;
             /** Instruction */

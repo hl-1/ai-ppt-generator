@@ -4,6 +4,7 @@ import { request } from '@/api/client'
 import { errorMessage } from '@/lib/errors'
 import { agentRunsKey, runIsActive, type AgentRun } from './api'
 import { reviewReasons } from '@/features/image-decks/reviewReasons'
+import { executedRoleProgress, executionStarted } from './activity'
 
 const roles: Record<string, string> = { coordinator: '总控', researcher: '资料', content: '内容', design: '设计', reviewer: '审核' }
 const stages: Record<string, string> = { react_coordinate: '规划与委派任务', content_plan_review: '审核整稿计划', dependency_review: '核对跨页关系', flowchart: '构建流程图', visual_assets: '检索视觉素材', content_research: '补充当前分片证据', content_baseline: '共享内容与整稿审核', content_batch: '分片文案与构图', content_batch_review: '分片内容审核', approved_content: '读取审核定稿', saved_review: '复核已有图片', plan: '确认计划', sample_bundle: '规划代表样张', sample_review: '检查已有样张', evidence: '核对资料', content: '撰写内容', content_review: '生图前校验来源', design: '页面布局', assets: '候选配图', visual_system: '统一视觉方案', visual_plan: '图片设计', image: '生成图片', review_image: '检查图片', review: '汇总检查结果' }
@@ -41,12 +42,12 @@ export function AgentRunDetails({ projectId, run, compact = false }: { projectId
   }
   return <div className="mt-2 space-y-2 text-sm">
     {!compact && <><p className="text-ink-muted">{run.executor_version === 'multi-react-v1' ? 'ReAct 多智能体协作' : '多智能体协作'}{run.repair_round > 0 ? ` · 第 ${run.repair_round} 轮修复` : ''}</p>
-    <div className="flex flex-wrap gap-x-3 gap-y-1">{Object.entries(run.role_progress ?? {}).filter(([, progress]) => progress.total > 0).map(([role, progress]) => <span key={role}>{roles[role] ?? role} {progress.completed}/{progress.total}{progress.failed ? `（${progress.failed} 失败）` : ''}{progress.blocked ? `（${progress.blocked} 未执行）` : ''}</span>)}</div></>}
+    <div className="flex flex-wrap gap-x-3 gap-y-1">{Object.entries(executedRoleProgress(children.data ?? [])).map(([role, progress]) => <span key={role}>{roles[role] ?? role} {progress.completed}/{progress.total}{progress.failed ? `（${progress.failed} 失败）` : ''}</span>)}</div></>}
     <details open={open || run.status === 'waiting_user'} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-accent">{compact ? '审核记录与用量' : '查看协作进度与审核记录'}</summary>
       <div className="mt-2 max-h-96 space-y-2 overflow-auto">
         {(error || children.error || artifacts.error) && <p role="alert" className="text-negative">{error ?? errorMessage(children.error ?? artifacts.error)}</p>}
-        {children.data?.filter((child) => !compact || child.status === 'waiting_user').map((child) => {
+        {children.data?.filter((child) => executionStarted(child) && (!compact || child.status === 'waiting_user')).map((child) => {
           // Old failed runs may still have pending descendants in storage.
           const blocked = child.status === 'pending' && ['failed', 'budget_exhausted', 'superseded'].includes(run.status)
           const status = blocked ? 'blocked' : child.status

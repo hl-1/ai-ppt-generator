@@ -43,6 +43,26 @@ export const toolLabels: Record<string, string> = {
   repair_slide_citations: '清理内部编号', validate_slide: '检查页面', review_deck: '检查整稿',
 }
 
+/** Scheduling a node does not mean its Agent or Skill has run. */
+export function executionStarted(run: AgentRun) {
+  if (typeof run.execution_started === 'boolean') return run.execution_started
+  return ['running', 'completed', 'waiting_user'].includes(run.status) ||
+    !!run.loaded_skills?.length || run.result != null ||
+    ['model_calls', 'tool_calls', 'images'].some((kind) => (run.usage?.[kind] ?? 0) > 0)
+}
+
+export function executedRoleProgress(runs: AgentRun[]) {
+  const progress: Record<string, { total: number; completed: number; failed: number }> = {}
+  for (const run of runs.filter(executionStarted)) {
+    const role = run.agent_role ?? 'task'
+    const row = progress[role] ??= { total: 0, completed: 0, failed: 0 }
+    row.total += 1
+    row.completed += Number(run.status === 'completed')
+    row.failed += Number(['failed', 'budget_exhausted'].includes(run.status))
+  }
+  return progress
+}
+
 export function runElapsedSeconds(run: AgentRun, now = Date.now()) {
   const end = run.status === 'waiting_user' ? run.paused_at ?? run.updated_at
     : ['pending', 'queued', 'running', 'waiting_dependencies'].includes(run.status) ? now

@@ -6,18 +6,23 @@ import { errorMessage } from '@/lib/errors'
 import { AgentRunDetails } from './AgentRunDetails'
 import { ActivityIdentity } from './ActivityIdentity'
 import { agentRunsKey, runIsActive, type AgentRun } from './api'
-import { activityEntries, roleLabels, runDuration, skillExecutionStatus, skillLabels, stageLabels, statusLabels, type ActivityEntry } from './activity'
+import { activityEntries, executionStarted, roleLabels, runDuration, skillExecutionStatus, skillLabels, stageLabels, statusLabels, type ActivityEntry } from './activity'
 import { useAgentEvents } from './useAgentEvents'
 
 export function AgentEventRows({ projectId, run, enabled, showSkill = false, showAgent = false }: { projectId: string; run: AgentRun; enabled: boolean; showSkill?: boolean; showAgent?: boolean }) {
   const { events, error, loading } = useAgentEvents(projectId, run, enabled)
   const entries = activityEntries(events, runIsActive(run), run.status)
   const skillStatus = error ? '状态未确认' : loading ? '正在读取记录' : skillExecutionStatus(events, run.status, run.id)
+  const loadedSkills = Array.from(new Set([
+    ...(run.loaded_skills ?? []),
+    ...events.filter((event) => event.type === 'skill_loaded' && (!event.child_run_id || event.child_run_id === run.id))
+      .flatMap((event) => event.skill ? [event.skill] : []),
+  ]))
   return <>
     {showAgent && run.agent_role && <div className="activity-entity-row"><ActivityIdentity kind="agent" name={roleLabels[run.agent_role] ?? run.agent_role}
       identifier={run.agent_role} status={statusLabels[run.status] ?? run.status} /></div>}
-    {showSkill && <div className="activity-entity-row"><ActivityIdentity kind="skill" name={skillLabels[run.skill_name] ?? run.skill_name}
-      identifier={run.skill_name} status={skillStatus} working={skillStatus === '执行中'} failed={skillStatus === '执行失败'} /></div>}
+    {showSkill && loadedSkills.map((name) => <div key={name} className="activity-entity-row"><ActivityIdentity kind="skill" name={skillLabels[name] ?? name}
+      identifier={name} status={skillStatus} working={skillStatus === '执行中'} failed={skillStatus === '执行失败'} /></div>)}
     {entries.map((entry, index) => <EventRow key={`${entry.id}-${index}`} entry={entry} />)}
     {loading && !showSkill && <p className="activity-line text-ink-muted">正在读取执行记录…</p>}
     {error && <p className="px-1 py-1 text-xs text-negative" role="alert">执行记录加载失败：{error}</p>}
@@ -76,10 +81,10 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
       {open && <AgentEventRows key={child.id} projectId={projectId} run={child} enabled={open} showSkill />}
     </div>
   </details>
-    <div className="activity-line pl-5 text-ink-muted">
+    {!!child.loaded_skills?.length && <div className="activity-line pl-5 text-ink-muted">
       <Package aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
-      <span className="min-w-0 break-words">Skill · {child.loaded_skills?.join('、') || child.skill_name} · {child.loaded_skills?.length ? '已加载' : ['pending', 'queued'].includes(child.status) ? '等待加载' : '未记录加载'}</span>
-    </div>
+      <span className="min-w-0 break-words">Skill · {child.loaded_skills.join('、')} · 已加载</span>
+    </div>}
   </div>
 }
 
@@ -88,7 +93,7 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
   const [expanded, setExpanded] = useState(defaultOpen || active)
   const open = expanded || run.status === 'waiting_user'
   const children = useQuery({
-    queryKey: [...agentRunsKey(projectId), run.id, 'activity-children'],
+    queryKey: [...agentRunsKey(projectId), run.id, 'activity-children', run.status],
     enabled: open && run.execution_mode === 'multi',
     queryFn: async () => {
       const rows: AgentRun[] = []
@@ -100,12 +105,13 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
     },
     refetchInterval: open && active ? 1500 : false,
   })
-  const total = Object.values(run.role_progress ?? {}).reduce((sum, progress) => sum + progress.total, 0)
+  const executed = children.data?.filter(executionStarted)
+  const total = executed?.length ?? 0
   const duration = active ? '' : runDuration(run)
   return <details className="agent-activity group/activity" open={open} onToggle={(event) => setExpanded(event.currentTarget.open)}>
     <summary className="activity-heading cursor-pointer list-none">
       {active && run.status !== 'waiting_user' ? <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Layers aria-hidden="true" className="size-3.5 shrink-0" />}
-      <span className="min-w-0 truncate">{active ? run.status === 'waiting_user' ? '等待确认' : '正在思考与执行' : '思考与执行'}{total ? ` · ${total} 项任务` : ''}</span>
+      <span className="min-w-0 truncate">{active ? run.status === 'waiting_user' ? '等待确认' : '正在思考与执行' : '思考与执行'}{total ? ` · ${total} 项已执行任务` : ''}</span>
       {!active && <span className="activity-inline-status text-ink-muted/75">{run.status === 'completed' ? duration : `${statusLabels[run.status] ?? '已结束'}${duration ? ` · ${duration}` : ''}`}</span>}
       <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
     </summary>
@@ -113,12 +119,12 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
       {(run.attempt ?? 1) > 1 && <p className="activity-line text-ink-muted">已接续原任务 · 第 {run.attempt} 次执行 · 已保留完成阶段与累计用量</p>}
       {run.execution_mode === 'multi' && <div className="activity-entity-row"><ActivityIdentity kind="skill"
         name={skillLabels[run.skill_name] ?? run.skill_name} identifier={run.skill_name} status="流程技能" /></div>}
-      {run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">总体进度 · {statusLabels[run.status] ?? run.status}</p>}
+      {run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">总体进度 · {run.status === 'waiting_dependencies' ? '协作执行中' : statusLabels[run.status] ?? run.status}</p>}
       <AgentEventRows key={run.id} projectId={projectId} run={run} enabled={open}
         showSkill={run.execution_mode !== 'multi'} showAgent={run.execution_mode !== 'multi'} />
       {children.isPending && run.execution_mode === 'multi' && <p className="activity-line text-ink-muted">正在读取协作记录…</p>}
       {children.error && <p role="alert" className="activity-line text-negative">{errorMessage(children.error)}</p>}
-      {children.data?.map((child) => <AgentRow key={child.id} child={child} root={run} projectId={projectId} />)}
+      {executed?.map((child) => <AgentRow key={child.id} child={child} root={run} projectId={projectId} />)}
       {active && <p role="status" className="activity-line text-ink-muted">
         {run.status !== 'waiting_user' && <Loader2 aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 animate-spin" />}
         <span className="min-w-0 break-words">{run.cancel_requested ? '正在停止任务…' : run.status === 'waiting_user' ? '任务已暂停，请确认后继续。' : run.progress || '正在准备执行…'}</span>

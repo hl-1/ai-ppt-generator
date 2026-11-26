@@ -78,6 +78,58 @@ async def test_project_run_history_paginates_without_losing_older_attempts(clien
     assert (await client.get(base, headers=other)).status_code == 404
 
 
+async def test_activity_distinguishes_scheduled_nodes_from_actual_execution(client):
+    from app.modules.agents.orchestrator import node
+    from app.modules.agents.registry import load_agent
+    from app.modules.agents.service import add_event
+
+    headers = await _sign_up(client)
+    project, _ = await _project_with_slide(client, headers)
+    base = f"/api/v1/projects/{project['id']}/agent-runs"
+    response = await client.post(
+        base,
+        headers=headers,
+        json={"skill": "deck-review", "execution_mode": "single", "request_key": "activity"},
+    )
+    assert response.status_code == 202, response.text
+    root_id = response.json()["id"]
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, uuid.UUID(root_id))
+        root.input = {
+            **root.input,
+            "role_specs": {"content": load_agent("content").model_dump(mode="json")},
+        }
+        for key, status, state, started_event in [
+            ("pending", "pending", {}, False),
+            ("queued", "queued", {}, False),
+            ("blocked", "blocked", {}, False),
+            ("cancelled-before-start", "cancelled", {"active_skill": "slide-content"}, False),
+            ("failed-before-start", "failed", {}, False),
+            ("running", "running", {}, False),
+            ("cancelled-after-start", "cancelled", {"elapsed_seconds": 0}, False),
+            ("failed-after-start", "failed", {"loaded_skills": ["slide-content"]}, False),
+            ("legacy-cancelled", "cancelled", {}, True),
+        ]:
+            child = await node(session, root, key, "content", "content_batch", {"page_title": key})
+            child.status, child.state = status, state
+            # Termination fencing alone does not mean a worker actually started.
+            child.fencing_token = 2
+            if started_event:
+                await add_event(session, child, "tool_started", {"tool": "draft_page_content"})
+        await session.commit()
+    response = await client.get(base + f"/{root_id}/children", headers=headers)
+    assert response.status_code == 200, response.text
+    rows = {row["input"]["page_title"]: row for row in response.json()}
+    assert {key for key, row in rows.items() if row["execution_started"]} == {
+        "running",
+        "cancelled-after-start",
+        "failed-after-start",
+        "legacy-cancelled",
+    }
+    assert rows["cancelled-before-start"]["loaded_skills"] == []
+    assert rows["failed-after-start"]["loaded_skills"] == ["slide-content"]
+
+
 def test_versioned_skills_and_path_restrictions():
     for name in [
         "outline-planning",
