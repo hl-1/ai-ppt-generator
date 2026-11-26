@@ -11,6 +11,7 @@ import { ImageDeckPagePicker } from './ImageDeckPagePicker'
 import { ImageDeckProjectHeader } from './ImageDeckProjectHeader'
 import { useAgentRecovery, useAgentRuns } from '@/features/agents/api'
 import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
+import { AgentRunDetails } from '@/features/agents/AgentRunDetails'
 import { useOutline, useUnconfirmOutline } from '@/features/outline/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
@@ -47,6 +48,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const [showVersions, setShowVersions] = useState(false)
   const [showPageInfo, setShowPageInfo] = useState(false)
   const [showRecoveryDetails, setShowRecoveryDetails] = useState(false)
+  const [confirmationRunId, setConfirmationRunId] = useState<string | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [notesDrafts, setNotesDrafts] = useState<Record<string, string>>({})
@@ -93,6 +95,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const notesKey = `${page?.id ?? ''}:${page?.selected_version ?? ''}`
   const notes = notesDrafts[notesKey] ?? page?.speaker_notes ?? ''
   const run = runs.data?.find((r) => r.id === state?.active_run_id)
+  const confirmationRun = runs.data?.find((r) => r.id === confirmationRunId)
   const active = !!state?.active_run_id
   const failedRun = !active ? runs.data?.find((item) =>
     item.id === state?.workflow_review?.run_id &&
@@ -259,9 +262,14 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   }
   let primary: ImageDeckAction | undefined
   let secondary: ImageDeckAction | undefined
-  if (active) {
+  if (active && run?.status === 'waiting_user') {
     primary = {
-      label: repairing ? '正在本地修复' : editing ? 'Agent 正在修改' : run?.input.image_action === 'review' ? '正在复核' : run?.status === 'waiting_user' ? '等待确认' : run?.input.reuse_page_count ? '正在继续' : '正在生成',
+      label: '查看待确认请求',
+      onSelect: () => void showDialog(() => setConfirmationRunId(run.id)),
+    }
+  } else if (active) {
+    primary = {
+      label: repairing ? '正在本地修复' : editing ? 'Agent 正在修改' : run?.input.image_action === 'review' ? '正在复核' : run?.input.reuse_page_count ? '正在继续' : '正在生成',
       disabled: true,
       pending: run?.status !== 'waiting_user',
       onSelect: () => {},
@@ -379,7 +387,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     } catch (cause) { setSelectionError(errorMessage(cause)) }
   }
   const pageActionLabels = new Set(['重新生成本页', '生成信息'])
-  const taskNeedsAttention = !!(error || runError || repairCount || awaitingReview || state?.stale ||
+  const taskNeedsAttention = !!(run?.status === 'waiting_user' || error || runError || repairCount || awaitingReview || state?.stale ||
     state?.text_configured === false || state?.image_configured === false || !reviewPassed)
   const detail = ready ? `已生成 ${pages.length} 页，可以预览和导出`
     : failedRun ? recoveryTitle(failedRun, recovery.data)
@@ -562,6 +570,13 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           </button>
         </footer>
       </WorkspaceLayout>
+      {confirmationRun?.status === 'waiting_user' && <Dialog title="确认生图重发" description="以下生图请求未能确认结果，请逐项决定是否重发。" onClose={() => setConfirmationRunId(null)}>
+        <AgentRunDetails key={confirmationRun.id} projectId={project.id} run={confirmationRun} confirmationsOnly
+          onDecided={async (updated) => {
+            await refresh()
+            if (updated.status !== 'waiting_user') setConfirmationRunId(null)
+          }} />
+      </Dialog>}
       {showRecoveryDetails && failedRun && <ImageRunRecoveryDialog run={failedRun} recovery={recovery.data}
         onClose={() => setShowRecoveryDetails(false)} onEditOutline={editOutline}
         onContinue={continueFailed} continuing={resume.isPending} continueDisabled={busy || recovery.isLoading}
