@@ -69,13 +69,10 @@ export function ImageDeckProjectHeader({
                 <span>{status}</span>
               </div>
               <p className="mt-2 text-xs leading-6 text-ink-muted">{detail}</p>
-              {(primary || secondary) && <div className="mt-3 flex flex-wrap gap-2">
-                {primary && <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
-                  {primary.pending && <Loader2 className="size-3.5 animate-spin" />}{primary.label}
-                </Button>}
-                {secondary && <Button size="sm" variant="ghost" disabled={secondary.disabled} onClick={secondary.onSelect}>
+              {secondary && <div className="mt-3">
+                <Button size="sm" variant="ghost" disabled={secondary.disabled} onClick={secondary.onSelect}>
                   {secondary.pending && <Loader2 className="size-3.5 animate-spin" />}{secondary.label}
-                </Button>}
+                </Button>
               </div>}
             </div>
             {taskDetails}
