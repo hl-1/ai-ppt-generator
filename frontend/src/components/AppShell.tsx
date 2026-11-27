@@ -5,9 +5,9 @@ import {
   LogOut,
   MessageSquare,
   PanelLeft,
-  Plus,
   Search,
   Settings2,
+  SquarePen,
 } from 'lucide-react'
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -77,8 +77,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches)
   const [search, setSearch] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const searchButtonRef = useRef<HTMLButtonElement>(null)
   const focusToggle = useRef(false)
   const sidebarOpen = desktop ? !collapsed : mobileOpen
   const toggle = () => {
@@ -112,20 +114,38 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [collapsed])
   useEffect(() => {
     setMobileOpen(false)
+    setSearchOpen(false)
+    setSearch('')
   }, [location.key])
+  useEffect(() => {
+    if (searchOpen && sidebarOpen) searchRef.current?.focus()
+    else if (!sidebarOpen) {
+      setSearchOpen(false)
+      setSearch('')
+    }
+  }, [searchOpen, sidebarOpen])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setCollapsed(false)
-        setMobileOpen(window.innerWidth < 1024)
-        window.requestAnimationFrame(() => searchRef.current?.focus())
+        setMobileOpen(!desktop)
+        setSearchOpen(true)
+        searchRef.current?.focus()
       }
-      if (event.key === 'Escape') setMobileOpen(false)
+      if (event.key === 'Escape') {
+        if (searchOpen) {
+          setSearchOpen(false)
+          setSearch('')
+          searchButtonRef.current?.focus()
+        } else {
+          setMobileOpen(false)
+        }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [desktop, searchOpen])
 
   const groups = groupProjects(
     (projects.data ?? []).filter((project) =>
@@ -150,11 +170,30 @@ export function AppShell({ children }: { children: ReactNode }) {
           inert={!sidebarOpen}
           className={cn('history-sidebar', mobileOpen && 'history-mobile-open')}
         >
-          <div className="flex h-16 shrink-0 items-center gap-2.5 px-4">
-            <Link to="/create" className="flex min-w-0 flex-1 items-center gap-2.5">
-              <BrandMark className="size-8" />
-              <span className="text-lg font-bold tracking-tight">AI PPT</span>
+          <div className="history-header flex h-16 shrink-0 items-center gap-1 px-3">
+            <Link to="/create" className="flex min-w-0 flex-1 items-center gap-1.5">
+              <BrandMark className="size-8 shrink-0" />
+              <span className="truncate text-base font-bold tracking-tight">AI PPT</span>
             </Link>
+            <Link to="/create" aria-label="新建对话" title="新建对话" className="workspace-icon-button">
+              <SquarePen className="size-4" />
+            </Link>
+            <button
+              ref={searchButtonRef}
+              type="button"
+              aria-label="搜索对话"
+              aria-expanded={searchOpen}
+              aria-controls={searchOpen ? 'workspace-history-search' : undefined}
+              aria-keyshortcuts="Meta+K Control+K"
+              title="搜索对话（⌘ / Ctrl + K）"
+              onClick={() => {
+                setSearchOpen(!searchOpen)
+                if (searchOpen) setSearch('')
+              }}
+              className="workspace-icon-button aria-expanded:bg-surface-soft"
+            >
+              <Search className="size-4" />
+            </button>
             <button
               type="button"
               onClick={toggle}
@@ -168,15 +207,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               <PanelLeft className="size-4.5" />
             </button>
           </div>
-          <div className="space-y-3 px-3 pb-5">
-            <Link
-              to="/create"
-              className="flex h-11 items-center justify-center gap-2 rounded-lg border border-line-strong bg-white/60 text-[15px] font-medium transition-colors hover:bg-white"
-            >
-              <Plus className="size-4" />
-              新建对话
-            </Link>
-            <div className="flex h-10 items-center gap-2 rounded-lg border border-line bg-white/40 px-2.5 focus-within:border-line-strong">
+          {searchOpen && <div className="shrink-0 px-3 pb-3">
+            <div id="workspace-history-search" className="flex h-9 items-center gap-2 rounded-lg border border-line bg-white/40 px-2.5 focus-within:border-line-strong">
               <Search className="size-3.5 shrink-0 text-ink-muted" />
               <input
                 ref={searchRef}
@@ -186,9 +218,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 onChange={(event) => setSearch(event.target.value)}
                 className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-muted"
               />
-              <kbd className="text-[12px] text-ink-muted">⌘ K</kbd>
             </div>
-          </div>
+          </div>}
           <nav
             className="scrollbar-slim min-h-0 flex-1 overflow-y-auto px-2 pb-4"
             aria-label="对话列表"

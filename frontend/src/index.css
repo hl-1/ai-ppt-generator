@@ -140,6 +140,9 @@
 .history-sidebar > * {
   min-width: var(--history-width);
 }
+.history-header .workspace-icon-button {
+  width: 28px;
+}
 .history-collapsed .history-sidebar {
   width: 0;
   border-right-width: 0;
