@@ -76,6 +76,7 @@ class Workspace:
     superseded: set[uuid.UUID] = field(default_factory=set)
     edits: int = 0
     default_format: str = "docx"
+    repair_target: uuid.UUID | None = None
 
     def snapshot(self):
         return {
@@ -87,6 +88,9 @@ class Workspace:
         keep = {uuid.UUID(key) for key in state["candidate_ids"]}
         for key in self.candidates.keys() - keep:
             self.candidates.pop(key)
+            self.checks.pop(key, None)
+            self.previews.pop(key, None)
+            self.visuals.pop(key, None)
         self.superseded.intersection_update(
             {item.file.parent_id for item in self.candidates.values()}
         )
@@ -241,7 +245,9 @@ class Workspace:
         """Edit a previously read Word section, Excel cell, or PPT text box."""
         if not 1 <= len(operations) <= 24:
             raise DocumentError("每次修改需要 1–24 个明确的定位")
-        if self.edits >= (3 if self.mode == "edit" else 2):
+        if self.repair_target is not None and file_id != self.repair_target:
+            raise DocumentError("自动修正只允许修改通过复检流程选中的候选文件", "edit_forbidden")
+        if self.repair_target is None and self.edits >= (3 if self.mode == "edit" else 2):
             raise DocumentError("已达到本次修改次数上限", "repair_limit")
         if file_id not in self.read_ids:
             raise DocumentError("修改前先读取目标的定位和版本", "read_required")
@@ -258,10 +264,13 @@ class Workspace:
         if not all(isinstance(operation, schema) for operation in operations):
             raise DocumentError("修改定位类型与源文件格式不匹配")
         output, changes = await asyncio.to_thread(editor, data, operations)
-        self.edits += 1
-        return self.add(
-            file.filename, file.format, output, {"kind": "edited", "changes": changes}, parent=file
-        )
+        summary = {"kind": "edited", "changes": changes}
+        if self.repair_target is not None:
+            summary = {**self.candidates[file_id].summary, **summary}
+        result = self.add(file.filename, file.format, output, summary, parent=file)
+        if self.repair_target is None:
+            self.edits += 1
+        return result
 
     async def convert_document(
         self,
@@ -391,6 +400,8 @@ class Workspace:
             if "".join(token.split()) not in "".join(content.split()):
                 issues.append(f"找不到预期文字：{token[:200]}")
         result = {
+            "file_id": str(file_id),
+            "version": file.version,
             "passed": not issues,
             "issues": issues,
             "structure": structure,

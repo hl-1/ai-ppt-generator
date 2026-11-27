@@ -258,3 +258,95 @@ async def test_text_conversation_keeps_context_and_projects_history():
             )
     finally:
         await close_arq_pool()
+
+
+async def test_document_delivery_repairs_and_rechecks_actual_pdf(monkeypatch):
+    import json
+    import shutil
+
+    import pytest
+
+    from app.engine.documents.pdf import open_pdf
+    from app.modules.documents.tools import VisualIssue, VisualReview
+
+    if not shutil.which("soffice") or not shutil.which("pdftoppm"):
+        pytest.skip("requires LibreOffice and Poppler")
+
+    class Reviewer:
+        def __init__(self):
+            self.calls = 0
+
+        async def complete(self, *_args, images, **_kwargs):
+            assert images and images[0].startswith(b"\x89PNG")
+            self.calls += 1
+            return VisualReview(
+                issues=[VisualIssue(page=1, message="首版排版有问题")] if self.calls == 1 else []
+            )
+
+    reviewer = Reviewer()
+    monkeypatch.setattr("app.modules.documents.tasks.StructuredChatClient", lambda **_: reviewer)
+    monkeypatch.setattr("app.modules.documents.tasks.chat_api_key", lambda **_: "fixture")
+    monkeypatch.setattr(
+        "app.modules.documents.tasks.get_settings",
+        lambda: SimpleNamespace(
+            document_visual_review=True,
+            document_pandoc="pandoc",
+            preview_soffice="soffice",
+            preview_pdftoppm="pdftoppm",
+        ),
+    )
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            owner = await signup(client)
+
+            def decide(messages):
+                if model.tools == {"read_document", "edit_document"}:
+                    if not messages:
+                        return call("read_document", {"file_id": first["file_id"]})
+                    return call(
+                        "edit_document",
+                        {
+                            "file_id": first["file_id"],
+                            "expected_version": 1,
+                            "operations": [
+                                {"target_id": "p1", "old_text": "OLD", "new_text": "NEW"}
+                            ],
+                        },
+                    )
+                if not messages:
+                    return call(
+                        "create_document",
+                        {
+                            "content": {"blocks": [{"kind": "paragraph", "text": "OLD"}]},
+                            "filename": "Report.docx",
+                        },
+                    )
+                if len(messages) == 1:
+                    first.update(json.loads(messages[0].content)["data"])
+                    return call(
+                        "convert_document",
+                        {
+                            "file_id": first["file_id"],
+                            "target_format": "pdf",
+                        },
+                    )
+                return AIMessage(content="已生成报告和 PDF。")
+
+            first = {}
+            model = Model(decide)
+            identifier = await submit(client, owner, "create", "生成报告和 PDF。", [])
+            await execute_document_run(
+                {"chat_model": model, "chat_model_config": {"model": "gpt-5"}}, identifier
+            )
+            state = await fetch(client, owner, identifier)
+            assert state["status"] == "completed", state
+            word, pdf = state["result"]["files"]
+            assert word["version"] == 2
+            assert word["file_id"] == word["check"]["file_id"] == word["visual"]["file_id"]
+            assert pdf["summary"]["from"] == word["file_id"]
+            assert state["result"]["repairs"][0]["status"] == "accepted"
+            content = await client.get(f"{BASE}/files/{pdf['file_id']}/download", headers=owner)
+            assert "NEW" in open_pdf(content.content).pages[0].extract_text()
+            assert reviewer.calls == 3
+    finally:
+        await close_arq_pool()

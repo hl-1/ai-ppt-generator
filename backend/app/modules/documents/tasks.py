@@ -26,6 +26,7 @@ from app.modules.agents.runtime import (
     tool_loop,
 )
 from app.modules.documents.models import DocumentFile, DocumentRun
+from app.modules.documents.quality import review_outputs
 from app.modules.documents.routing import ROLE_FORMATS, route_request
 from app.modules.documents.schemas import TOOLS
 from app.modules.documents.storage import file_key, preview_key, remove_pending
@@ -223,7 +224,9 @@ async def _execute(worker, identifier, user_id, request):
                 ),
                 "",
             )
-        await _deliver(identifier, work, answer, reason, failures, skill.version, agent.role)
+        await _deliver(
+            identifier, work, answer, reason, failures, skill, agent.role, model, requirements
+        )
     finally:
         execution_context.reset(token)
 
@@ -237,19 +240,19 @@ async def _event(identifier, event):
         await session.commit()
 
 
-async def _deliver(identifier, work, answer, reason, failures, skill_version, role):
+async def _deliver(identifier, work, answer, reason, failures, skill, role, model, requirements):
+    async def record(kind, **data):
+        await _event(identifier, {"type": kind, **data})
+
     if work.mode == "read" and not work.read_ids:
         raise DocumentError(
             answer[:1500] or next(iter(failures.values()), "") or "未能读取输入文档",
             "read_incomplete",
             retryable=True,
         )
-    output_ids = [
-        key
-        for key, item in work.candidates.items()
-        if key not in work.superseded
-        and item.summary.get("from") not in {str(old) for old in work.superseded}
-    ]
+    output_ids, quality_issues, repairs = await review_outputs(
+        work, model, skill, requirements, record
+    )
     if work.mode == "create" and not any(
         work.candidates[key].file.format == work.default_format for key in output_ids
     ):
@@ -277,38 +280,9 @@ async def _deliver(identifier, work, answer, reason, failures, skill_version, ro
             retryable=True,
         )
 
-    issues = [message for message in failures.values() if message]
+    issues = [*quality_issues, *(message for message in failures.values() if message)]
     if reason != "completed":
         issues.append("任务已达到模型执行预算")
-    if any(
-        item.summary.get("from") in {str(old) for old in work.superseded}
-        for item in work.candidates.values()
-    ):
-        live_converts = {work.candidates[key].summary.get("from") for key in output_ids}
-        newest = {
-            str(work.candidates[key].file.id)
-            for key in output_ids
-            if work.candidates[key].file.format == "docx"
-        }
-        if newest - live_converts:
-            issues.append("Word 已修订，请从最新版本重新导出 PDF")
-    for key in output_ids:
-        for name, state in (("check_document", work.checks), ("render_document", work.visuals)):
-            if key in state:
-                continue
-            await _event(identifier, {"type": "tool_started", "tool": name})
-            try:
-                async with asyncio.timeout(38 if name == "render_document" else 15):
-                    await getattr(work, name)(key)
-            except (DocumentError, TimeoutError) as error:
-                message = str(error) or "检查或预览已达到时限"
-                issues.append(f"{work.candidates[key].file.filename}：{message}")
-                await _event(
-                    identifier,
-                    {"type": "tool_completed", "tool": name, "ok": False, "message": message},
-                )
-            else:
-                await _event(identifier, {"type": "tool_completed", "tool": name, "ok": True})
     summaries = []
     preview_ids = list(work.previews) if work.mode == "render" else output_ids
     for key in output_ids:
@@ -317,8 +291,13 @@ async def _deliver(identifier, work, answer, reason, failures, skill_version, ro
         visual = work.visuals.get(key)
         if not report or not report["passed"]:
             issues.extend(report["issues"] if report else ["结构检查未完成"])
-        if not visual or visual["visual_status"] != "passed":
-            issues.append(f"{candidate.file.filename} 的视觉检查未通过或覆盖不完整")
+        if visual and visual["issues"]:
+            issues.extend(
+                f"{candidate.file.filename} 第 {problem['page']} 页：{problem['message']}"
+                for problem in visual["issues"]
+            )
+        elif not visual or visual["visual_status"] != "passed":
+            issues.append(f"{candidate.file.filename} 的视觉检查未完成或覆盖不完整")
         summaries.append(
             {
                 **work.describe(candidate.file),
@@ -331,7 +310,8 @@ async def _deliver(identifier, work, answer, reason, failures, skill_version, ro
         "message": answer[:12000],
         "skill": "document-workflow",
         "agent": role,
-        "skill_version": skill_version,
+        "skill_version": skill.version,
+        "repairs": repairs,
         "files": summaries,
         "previews": [work.visuals[key] for key in preview_ids if key in work.visuals],
         "issues": list(dict.fromkeys(issues)),
