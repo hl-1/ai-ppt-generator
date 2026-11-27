@@ -107,7 +107,7 @@ export function WorkspaceLayout({
       focusPreviewToggle.current = false
       layoutRef.current
         ?.querySelector<HTMLButtonElement>(
-          `.workspace-topbar .workspace-preview-toggle, ${previewOpen ? '.workspace-preview' : '.workspace-chat'} .workspace-preview-toggle, .workspace-preview .image-deck-page-trigger`,
+          `.workspace-topbar .workspace-preview-toggle, ${previewOpen ? '.workspace-preview' : '.workspace-chat'} .workspace-preview-toggle`,
         )
         ?.focus()
     }

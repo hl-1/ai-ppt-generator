@@ -7,7 +7,6 @@ import { WorkspaceLayout } from '@/components/WorkspaceLayout'
 import { Dialog } from '@/components/ui/Dialog'
 import { ImageDeckNotes } from './ImageDeckNotes'
 import { ImageDeckFilmstrip } from './ImageDeckFilmstrip'
-import { ImageDeckPagePicker } from './ImageDeckPagePicker'
 import { ImageDeckProjectHeader } from './ImageDeckProjectHeader'
 import { useAgentRecovery, useAgentRuns } from '@/features/agents/api'
 import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
@@ -477,8 +476,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
             <button type="button" aria-label="下一页" title="下一页" className="workspace-icon-button disabled:opacity-30"
               disabled={pageIndex < 0 || pageIndex >= pages.length - 1} onClick={() => setSelected(pages[pageIndex + 1].id)}><ArrowRight className="size-4" /></button>
           </div>
-          <ImageDeckPagePicker pages={pages} page={page} selections={selections} onSelect={setSelected} />
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             <ActiveTaskStopButton projectId={project.id} active={active} />
             <button type="button" disabled={busy || !page?.url} aria-pressed={selecting}
               aria-label={selecting ? '完成框选' : '框选修改内容'} title={selecting ? '完成框选' : '框选修改内容'}
