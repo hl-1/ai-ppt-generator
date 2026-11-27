@@ -28,8 +28,6 @@ export function ImageDeckConversation({
   onInstructionChange,
   onRegenerate,
   selections,
-  selecting,
-  onToggleSelect,
   onRemoveSelection,
   onClearSelections,
   onApplyEdit,
@@ -52,8 +50,6 @@ export function ImageDeckConversation({
   onInstructionChange: (value: string) => void
   onRegenerate: () => void
   selections: ImageEditSelection[]
-  selecting: boolean
-  onToggleSelect: () => void
   onRemoveSelection: (id: string) => void
   onClearSelections: () => void
   onApplyEdit: (run: AgentRun) => void
@@ -172,7 +168,6 @@ export function ImageDeckConversation({
       {page && (
         <div className="conversation-composer image-deck-composer">
           <div className="composer-box">
-            <p className="mb-3 truncate text-xs text-ink-muted" title={page.title}>第 {page.position} 页 · {page.title}</p>
             {!!selections.length && <div className="mb-2 rounded-lg bg-accent/8 px-2.5 py-2 text-xs text-accent">
               <div className="flex items-center gap-2"><Scan className="size-3.5" />已附上 {new Set(selections.map((item) => item.pageId)).size} 页 · {selections.length} 个选区
                 <button type="button" disabled={busy} className="ml-auto disabled:opacity-40" onClick={onClearSelections}>清空</button>
@@ -213,11 +208,7 @@ export function ImageDeckConversation({
               }}
               className="block h-18 w-full resize-none bg-transparent text-sm leading-6 placeholder:text-ink-muted focus:outline-none disabled:opacity-50"
             />
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <button type="button" disabled={busy || !page.url} aria-pressed={selecting}
-                onClick={onToggleSelect} className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs text-ink-muted hover:bg-surface-soft hover:text-ink disabled:opacity-40">
-                <Scan className="size-3.5" />{selecting ? '完成框选' : '框选内容'}
-              </button>
+            <div className="mt-2 flex items-center justify-end gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-[10px] text-ink-muted/65" aria-hidden="true">⌘ / Ctrl ↵</span>
                 <Button size="sm" className="size-8 p-0" disabled={!canRegenerate} onClick={onRegenerate} aria-label="发送给 Agent" title="发送修改要求（⌘ / Ctrl + Enter）">

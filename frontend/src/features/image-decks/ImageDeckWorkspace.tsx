@@ -456,7 +456,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
             ready={ready} busy={busy} starting={starting}
             error={selectionError ?? (staleSelections ? '部分选区对应的页面版本已更新，请移除这些选区后重新框选。' : error ? errorMessage(error) : undefined)}
             canRegenerate={(!!selections.length || !!page?.url) && !staleSelections && !busy && !!instruction.trim() && !!state?.text_configured && !state.stale}
-            selections={selections} selecting={selecting} onToggleSelect={toggleSelecting}
+            selections={selections}
             onRemoveSelection={removeSelection} onClearSelections={() => { setSelections([]); setSelectionError(undefined) }}
             onApplyEdit={(item) => action.mutate({ path: item.input.edit_targets?.length ? '/apply-edits' : `/pages/${item.input.slide_id}/apply-edit`, body: { revision: state?.revision, run_id: item.id } })}
             onFixPage={(id) => { setSelected(id); setSelecting(true); showPane('preview') }}
