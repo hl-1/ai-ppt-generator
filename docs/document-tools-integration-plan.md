@@ -2,7 +2,7 @@
 
 日期：2026-11-27
 
-状态：Word / PDF 流程、PPTX / Excel 和扫描 PDF OCR 已接入现有对话。普通文字交给文字助手，文件任务按每轮意图交给对应 Agent。插件从输入框的「添加」菜单打开。应用复用已登录的文件与对话 API，MCP、统一模板目录和批量任务仍属于跨项目接入阶段。
+状态：三个实施阶段均已接入现有工作台。文字助手处理普通对话，Word、PDF、Excel 和 PPTX 任务可按轮路由，也可在输入框的「添加」菜单中选择插件。菜单包含 Word 模板和批量处理，任务结果显示在同一对话界面。其他项目可通过 HTTP API 和 MCP 调用同一套文档工具。
 
 ## 1. 目标和总体思路
 
@@ -62,7 +62,7 @@
 | `create_document` | 根据内容和模板创建 Word、PPT、Excel 等文件 | 生成一份带目录和表格的项目报告 |
 | `edit_document` | 修改指定段落、表格、幻灯片或单元格 | 修改第二章标题，保留其他内容 |
 | `convert_document` | 按支持的转换路线导出目标格式 | 把这份 Markdown 转成 Word 和 PDF |
-| `process_pdf` | 合并、拆分、旋转、提取页面、填写表单 | 合并这些 PDF，只保留指定页面 |
+| `process_pdf` | 合并、拆分、旋转、提取页面、添加文字水印、填写表单 | 合并这些 PDF，只保留指定页面 |
 | `render_document` | 生成 PDF 或页面预览图片 | 预览文档的实际排版 |
 | `check_document` | 检查文件结构、内容完整性、可检测的公式错误等 | 检查有没有漏掉章节或表格 |
 
@@ -218,7 +218,7 @@ Agent 只能调用已注册、Skill 已声明且当前角色有权限的工具�
 - 失败和取消后能否返回明确结果并清理本次临时资源。
 - 核对 Skill 的实际调用记录。摘要任务只读取，局部编辑先读取版本再修改，生成任务记录检查结果。视觉检查不可用或达到修正预算时，交付状态如实反映已完成的步骤。
 
-后续阶段再加入扫描件识别、复杂 PPT 和公式工作簿样例。
+已通过回归验证的样例包括中文分页、跨页表格、Word 局部修改、重新导出修正后的 PDF、扫描表格识别、PPT 表格和组合内图片及分类图表修改、Excel 跨表公式及错误值、按指定模板版本生成、批量取消，以及 MCP 客户端上传和查询任务结果。内置浏览器验证了同一「添加」菜单中的插件、模板和批量入口。
 
 ## 8. 能力边界和部署要求
 
@@ -226,17 +226,17 @@ Agent 只能调用已注册、Skill 已声明且当前角色有权限的工具�
 
 格式转换不能保证无损还原。复杂表格、特殊字体、图表和精细排版需要实际验证。
 
-Pandoc 适合结构化内容转换。精细修改已有 Word 应优先使用 python-docx 或专门的 OOXML 操作，避免整份文档反复转换导致样式丢失。
+Pandoc 适合结构化内容转换。精细修改已有 Word 应优先使用 python-docx 或专门的 OOXML 操作，避免整份文档反复转换导致样式丢失。Markdown、HTML 和 LaTeX 可转成 DOCX 或 PDF。HTML 和 LaTeX 按文档结构转换，保留标题、正文和可识别的结构。
 
 ### 8.2 PDF
 
 PDF 主要保存页面呈现结果，通常缺少完整的语义结构。提取内容后重新生成 Word 可行，但不能保证复原版式。
 
-扫描件需要 OCR。识别文字后，仍需要整理阅读顺序、段落和表格。
+扫描件使用 OCR。边框清晰的规则表格可返回单元格和相对于页面的位置。无边框、合并单元格或倾斜扫描件可能只返回识别文字。
 
 ### 8.3 Excel
 
-openpyxl 能读写公式，不负责计算公式。需要返回计算结果时，应另行配置计算引擎，并检查目标工作簿的函数、外部链接和格式兼容性。
+通过 LibreOffice Calc 重算支持的本地工作簿公式。结果写入原公式的缓存，保留工作簿其他内容。支持范围包括常见聚合、条件、查找、日期和文本函数，限 50,000 个单元格。数组公式、外部引用和未登记函数不支持重算。
 
 ### 8.4 检查能力
 
@@ -274,7 +274,57 @@ Codex 专用文档接口和当前环境中的专用文档引擎，其独立使�
 
 首批组件为 Pandoc、python-docx、pdfplumber、pypdf、LibreOffice 和 Poppler。复用现有 PPT 和 AI Tool 基础，后续增加 Excel、扫描件 OCR 以及 MCP 接口。
 
-## 10. 参考资料
+## 10. 接入与使用
+
+### 10.1 现有工作台
+
+- 从对话输入框的「添加」选择文档、PDF、表格或演示文稿插件，再上传文件和输入要求。
+- 从「Word 模板」上传 DOCX，或选择自己的模板。更新模板会建立新版本，已提交的任务使用提交时选定的版本。
+- 从「批量处理文件」上传 2–8 个文件。每个文件独立执行同一条指令。界面显示每项进度和结果，并可取消未完成的任务。
+
+### 10.2 HTTP API
+
+接口前缀为 `/api/v1/documents`，每次请求使用登录返回的 Bearer Token。文件、模板和执行结果按该账户隔离。
+
+| 请求 | 用途 |
+| --- | --- |
+| `POST /files` | 通过 multipart 的 `file` 字段上传文件，取得文件 ID |
+| `GET /operations` | 获取七个直接操作的 `arguments` JSON Schema |
+| `POST /operations` | 提交确定性的文件操作，使用 `request_key`、`operation`、`arguments` 和 `file_ids` |
+| `POST /runs` | 提交自然语言 Agent 任务，使用 `request_key`、`mode`、`instruction` 和可选文件 |
+| `GET /runs/{id}` | 查询进度、结果、错误、检查和预览信息 |
+| `POST /runs/{id}/cancel` | 取消当前任务 |
+| `GET /files/{id}/download` | 下载产物 |
+| `GET /runs/{id}/previews/{file_id}/{page}` | 下载指定页的 PNG 预览 |
+| `GET /templates`、`POST /templates` | 浏览目录或登记已有 DOCX 为模板 |
+| `GET /templates/{id}/versions`、`POST /templates/{id}/versions` | 浏览版本或按 `expected_version` 追加版本 |
+| `GET /batches`、`POST /batches` | 浏览最近批次或提交 1–8 个独立任务 |
+| `GET /batches/{id}`、`POST /batches/{id}/cancel` | 查询全部任务或取消未完成项 |
+
+任务和批次提交返回 HTTP 202。使用 UUID 作为 `request_key`，同一账户以相同参数重试会返回已有任务，更换参数会返回 HTTP 409。批次中的每个任务需要独立的请求标识。直接操作通过 `result.data` 返回工具结果，可以按需单独调用检查和渲染。Agent 任务按工作流自动复检，最多尝试两轮候选文件修正。
+
+例如，上传 PDF 后提交文字水印操作。两个 UUID 分别替换为本次请求标识和上传得到的文件 ID。
+
+```json
+{
+  "request_key": "c5db49cb-d95a-4030-a319-1685c86d6acb",
+  "operation": "process_pdf",
+  "file_ids": ["8aea4555-53f5-4ae9-9f74-f7980820c2f8"],
+  "arguments": {
+    "file_ids": ["8aea4555-53f5-4ae9-9f74-f7980820c2f8"],
+    "operation": "watermark",
+    "options": {"pages": [1], "watermark_text": "内部审阅", "watermark_opacity": 0.25}
+  }
+}
+```
+
+### 10.3 MCP
+
+在 `backend/` 目录执行 `uv sync --extra documents-mcp` 安装客户端桥接依赖。将 `backend/.venv/bin/python -m app.modules.documents.mcp_server` 配置为 MCP 客户端的 stdio 命令，使用绝对解释器路径。给该进程设置 `DOCUMENT_API_URL` 和 `DOCUMENT_ACCESS_TOKEN`。本地接口为 `http://localhost:39173/api/v1/documents`，远端使用 HTTPS。令牌由调用者通过进程环境提供。
+
+典型调用顺序为 `document_upload` → `document_operations` → `document_execute` → `document_status`。还可以提交自然语言任务、查询模板、启动和取消批次。文件下载使用同一个 HTTP API。
+
+## 11. 参考资料
 
 - [Pandoc 官方手册](https://pandoc.org/MANUAL.html)
 - [python-docx 文档](https://python-docx.readthedocs.io/en/latest/)
