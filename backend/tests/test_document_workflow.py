@@ -1,6 +1,7 @@
 import uuid
 from types import SimpleNamespace
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 from langchain_core.messages import AIMessage, ToolMessage
 from sqlalchemy import select
@@ -269,11 +270,10 @@ async def test_text_conversation_keeps_context_and_projects_history():
         await close_arq_pool()
 
 
-async def test_document_delivery_repairs_and_rechecks_actual_pdf(monkeypatch):
+@pytest.mark.parametrize("repair_improves", [True, False])
+async def test_document_delivery_repairs_and_rechecks_actual_pdf(monkeypatch, repair_improves):
     import json
     import shutil
-
-    import pytest
 
     from app.engine.documents.pdf import open_pdf
     from app.modules.documents.tools import VisualIssue, VisualReview
@@ -289,7 +289,11 @@ async def test_document_delivery_repairs_and_rechecks_actual_pdf(monkeypatch):
             assert images and images[0].startswith(b"\x89PNG")
             self.calls += 1
             return VisualReview(
-                issues=[VisualIssue(page=1, message="首版排版有问题")] if self.calls == 1 else []
+                issues=(
+                    [VisualIssue(page=1, message="排版问题仍存在")]
+                    if self.calls == 1 or not repair_improves
+                    else []
+                ),
             )
 
     reviewer = Reviewer()
@@ -348,14 +352,21 @@ async def test_document_delivery_repairs_and_rechecks_actual_pdf(monkeypatch):
                 {"chat_model": model, "chat_model_config": {"model": "gpt-5"}}, identifier
             )
             state = await fetch(client, owner, identifier)
-            assert state["status"] == "completed", state
+            assert state["status"] == ("completed" if repair_improves else "partial"), state
             word, pdf = state["result"]["files"]
-            assert word["version"] == 2
+            assert word["version"] == (2 if repair_improves else 1)
             assert word["file_id"] == word["check"]["file_id"] == word["visual"]["file_id"]
             assert pdf["summary"]["from"] == word["file_id"]
-            assert state["result"]["repairs"][0]["status"] == "accepted"
+            repairs = state["result"]["repairs"]
+            assert len(repairs) == 1
+            assert repairs[0]["status"] == ("accepted" if repair_improves else "rejected")
             content = await client.get(f"{BASE}/files/{pdf['file_id']}/download", headers=owner)
-            assert "NEW" in open_pdf(content.content).pages[0].extract_text()
+            assert ("NEW" if repair_improves else "OLD") in open_pdf(content.content).pages[
+                0
+            ].extract_text()
+            if not repair_improves:
+                assert any("排版问题仍存在" in item for item in state["result"]["issues"])
+                assert repairs[0]["revised_file_id"] is None
             assert reviewer.calls == 3
     finally:
         await close_arq_pool()
