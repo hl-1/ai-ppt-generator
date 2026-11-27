@@ -107,6 +107,7 @@ docker compose --env-file deploy/.env.production -f deploy/docker-compose.prod.y
 - [Skill、任务恢复与迁移回退](docs/skill-agent-refactor.md)
 - [Baoyu / Codex PPT 图片式生成与配置](docs/image-deck-skills.md)
 - [多智能体架构、运行与回退](docs/multi-agent-architecture-preview.md)
+- [RAG 与私人 PPT 知识库接入预览](docs/rag-integration-preview.md)
 - [多智能体验证记录](docs/multi-agent-validation.md)
 - [安装、开发、调试和测试](docs/development.md)
 - [配置位置与读取顺序](docs/configuration.md)
