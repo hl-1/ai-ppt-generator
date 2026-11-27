@@ -99,11 +99,14 @@ async def _execute(worker, identifier, user_id, request):
             ):
                 raise DocumentError("所选 Word 模板已不存在", "missing_template")
         previous = []
+        previous_result = None
         parent_id = request.get("parent_run_id")
         while parent_id and len(previous) < 12:
             parent = await session.get(DocumentRun, uuid.UUID(parent_id))
             if parent is None or parent.user_id != user_id:
                 break
+            if not previous and parent.status == "completed":
+                previous_result = parent.result
             previous.append(
                 {
                     "instruction": parent.request["instruction"][:6000],
@@ -120,8 +123,10 @@ async def _execute(worker, identifier, user_id, request):
     model = worker.get("chat_model")
     cfg = worker.get("chat_model_config") or {}
     api_key = chat_api_key(config=cfg) if cfg else ""
-    if is_local_request(request):
-        await run_local_agent(identifier, user_id, request, inputs, model, api_key)
+    if is_local_request(request, previous_result):
+        await run_local_agent(
+            identifier, user_id, request, inputs, model, api_key, previous=previous_result
+        )
         return
     reviewer = None
     if (

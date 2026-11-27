@@ -30,6 +30,21 @@ from app.modules.documents.storage import file_key, safe_filename
 
 ROLE = "local-file-agent"
 SKILL = "local-file-workflow"
+DELETE_VERBS = r"删除|删掉|删了|移除"
+DELETE_COMMAND = re.compile(
+    r"(?:(?:请|你|帮我|给我|再|去|直接)\s*|please\s+)*"
+    rf"(?:(?:{DELETE_VERBS}|delete\s+|trash\s+)\s*(?P<after>.+?)"
+    rf"|(?:把|将)\s*(?P<before>.+?)\s*(?:给我?|帮我)?\s*(?:{DELETE_VERBS}))"
+    r"(?:\s*吧)?\s*[。！!.]?",
+    re.IGNORECASE,
+)
+FILE_REFERENCE = re.compile(
+    r"(?:(?:刚才|刚刚)\s*)?(?:这[个份]|那[个份]|上一[份个]|的)?\s*"
+    r"(?:(?:本地的?|Mac\s*上的?)\s*)?(?:文件|文档|副本)"
+    r"|(?:this|that|the local)\s+file",
+    re.IGNORECASE,
+)
+LOCAL_FILE_PREFIX = re.compile(r"^(?:本地(?:的)?|Mac\s*上(?:的)?)\s*(?:文件|文档|副本)\s+", re.I)
 
 
 class LocalPlan(BaseModel):
@@ -39,8 +54,63 @@ class LocalPlan(BaseModel):
     message: str = Field(default="", max_length=1000)
 
 
-def is_local_request(request):
+def _literal_path(value):
+    value = value.strip()
+    quote_pairs = {'"': '"', "'": "'", "「": "」", "“": "”", "《": "》"}
+    quoted = len(value) >= 2 and quote_pairs.get(value[0]) == value[-1]
+    if quoted:
+        value = value[1:-1]
+    if not re.fullmatch(
+        r"[\w./~ -]+" if quoted else r"[\w./~-]+",
+        value,
+    ):
+        return None
+    if "/" in value or ("." in value.strip(".") and not value.endswith(".")):
+        return value
+    return None
+
+
+def requested_delete(request, previous=None):
+    """Return an explicit path, an empty string for a reference, or None for other requests."""
+    if request.get("mode") != "auto" or request.get("plugin", "auto") not in {
+        "auto",
+        "local-files",
+    }:
+        return None
+    instruction = request["instruction"].strip()
+    if match := DELETE_COMMAND.fullmatch(instruction):
+        target = match["after"] or match["before"]
+        if FILE_REFERENCE.fullmatch(target):
+            return ""
+        target = LOCAL_FILE_PREFIX.sub("", target, count=1)
+        if path := _literal_path(target):
+            return path
+    if previous and previous.get("local_clarification") == "delete_path":
+        return _literal_path(instruction)
+    return None
+
+
+def _recent_local_path(previous, inputs, root):
+    previous = previous or {}
+    action = previous.get("local_action", {})
+    if (
+        action.get("state") != "done"
+        or action.get("root") != str(root)
+        or action.get("directory")
+        or action.get("operation") not in {"save", "read"}
+    ):
+        return None
+    # A newly attached workspace file must not point the deletion at a different local file.
+    file_ids = {action.get("file_id"), *(file["file_id"] for file in previous.get("files", []))}
+    if inputs and not all(str(key) in file_ids for key in inputs):
+        return None
+    return action["path"]
+
+
+def is_local_request(request, previous=None):
     if request.get("local_action") or request.get("plugin") == "local-files":
+        return True
+    if requested_delete(request, previous) is not None:
         return True
     instruction = request.get("instruction", "")
     return (
@@ -173,11 +243,14 @@ def add_event(run, kind, **data):
     run.events = [*run.events, {"seq": len(run.events) + 1, "type": kind, **data}]
 
 
-async def run_local_agent(identifier, user_id, request, inputs, model, api_key):
-    service = await service_for(user_id)
+async def run_local_agent(identifier, user_id, request, inputs, model, api_key, *, previous=None):
     if action := request.get("local_action"):
         await execute_action(
-            identifier, service, action, inputs, rollback=request.get("local_rollback", False)
+            identifier,
+            await service_for(user_id),
+            action,
+            inputs,
+            rollback=request.get("local_rollback", False),
         )
         return
 
@@ -193,34 +266,21 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key):
             await session.commit()
 
     await record("agent_selected", {"agent": ROLE})
+    service = await service_for(user_id)
     await record("skill_loaded", {"skill": SKILL, "version": skill.version})
-    if model is None or not api_key:
-        raise DocumentError("当前未配置本地文件 Agent 使用的文本模型", "model_unavailable")
-    context = ExecutionContext(
-        skill=skill, role_spec=role, max_model_calls=3, max_tool_calls=5, timeout_seconds=120
-    )
-    context.record = record
-    token = execution_context.set(context)
-    try:
-        plan = await StructuredChatClient(model=model, api_key=api_key).complete(
-            LocalPlan,
-            system=role.instructions + "\n" + skill.instructions,
-            user=json.dumps(
-                {
-                    "instruction": request["instruction"],
-                    "authorized_root": str(service.root),
-                    "available_files": [
-                        {"file_id": str(key), "filename": file.filename}
-                        for key, file in inputs.items()
-                    ],
-                },
-                ensure_ascii=False,
-            ),
-            purpose="规划本地文件操作",
-            max_tokens=1500,
+    delete_target = requested_delete(request, previous)
+    if delete_target is None:
+        plan = await _plan_with_model(role, skill, service, request, inputs, model, api_key, record)
+    else:
+        path = delete_target or _recent_local_path(previous, inputs, service.root)
+        plan = (
+            LocalPlan(operation="delete", path=path)
+            if path
+            else LocalPlan(
+                operation="clarify",
+                message="请发一下要删除的本地文件路径。可以使用完整路径，或相对于授权目录的路径。",
+            )
         )
-    finally:
-        execution_context.reset(token)
     if plan.operation == "clarify":
         async with async_session_factory() as session:
             run = await session.get(DocumentRun, identifier, with_for_update=True)
@@ -228,6 +288,8 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key):
                 raise RunCancelled
             run.status = "completed"
             run.result = result_for(message=plan.message or "请明确要操作的文件及目标路径。")
+            if delete_target == "":
+                run.result["local_clarification"] = "delete_path"
             await session.commit()
         return
     if TOOLS[plan.operation] not in role.tools_for(skill):
@@ -254,6 +316,36 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key):
             await session.commit()
         return
     await execute_action(identifier, service, action, inputs)
+
+
+async def _plan_with_model(role, skill, service, request, inputs, model, api_key, record):
+    if model is None or not api_key:
+        raise DocumentError("当前未配置本地文件 Agent 使用的文本模型", "model_unavailable")
+    context = ExecutionContext(
+        skill=skill, role_spec=role, max_model_calls=3, max_tool_calls=5, timeout_seconds=120
+    )
+    context.record = record
+    token = execution_context.set(context)
+    try:
+        return await StructuredChatClient(model=model, api_key=api_key).complete(
+            LocalPlan,
+            system=role.instructions + "\n" + skill.instructions,
+            user=json.dumps(
+                {
+                    "instruction": request["instruction"],
+                    "authorized_root": str(service.root),
+                    "available_files": [
+                        {"file_id": str(key), "filename": file.filename}
+                        for key, file in inputs.items()
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            purpose="规划本地文件操作",
+            max_tokens=1500,
+        )
+    finally:
+        execution_context.reset(token)
 
 
 async def execute_action(identifier, service, action, inputs, *, rollback=False):

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.engine.documents.common import DocumentError
-from app.modules.documents.local_agent import LocalPlan, prepare_action
+from app.modules.documents.local_agent import LocalPlan, is_local_request, prepare_action
 from app.modules.documents.local_files import LocalFiles
 
 
@@ -147,6 +147,100 @@ def test_recovery_before_mutation_and_after_interruption(tmp_path):
         os.rename(name, "removed", src_dir_fd=parent, dst_dir_fd=history)
     service.rollback(receipt)
     assert original.read_text() == "original"
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    ["把这个文件的正文删掉", "删除文件中的第一段", "怎么删除这个文件", "翻译成英文：删除这个文件"],
+)
+def test_file_content_edits_and_questions_keep_their_normal_route(instruction):
+    assert not is_local_request({"mode": "auto", "plugin": "auto", "instruction": instruction})
+
+
+async def test_delete_workspace_file_reference_requests_local_path_then_approval(
+    tmp_path, monkeypatch
+):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.core.config import get_settings
+    from app.infrastructure.database.session import async_session_factory
+    from app.infrastructure.redis.queue import close_arq_pool
+    from app.main import app
+    from app.modules.documents.models import DocumentRun
+    from app.modules.documents.tasks import execute_document_run
+
+    base = "/api/v1/documents"
+    target = tmp_path / "一句话.docx"
+    target.write_text("local copy")
+    email = f"local-{uuid.uuid4().hex}@example.com"
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "development")
+    monkeypatch.setattr(settings, "local_files_root", str(tmp_path))
+    monkeypatch.setattr(settings, "local_files_owner", email)
+    edit_id = uuid.uuid4()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            login = await client.post(
+                "/api/v1/auth/register", json={"email": email, "password": "test-password-123"}
+            )
+            assert login.status_code == 201
+            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+            edit = await client.post(
+                f"{base}/runs",
+                headers=headers,
+                json={
+                    "request_key": str(edit_id),
+                    "mode": "auto",
+                    "instruction": "清空《一句话.docx》的正文",
+                },
+            )
+            assert edit.status_code == 202, edit.text
+            edit_id = edit.json()["id"]
+            # The preceding document result only establishes a workspace filename.
+            async with async_session_factory() as session:
+                row = await session.get(DocumentRun, uuid.UUID(edit_id))
+                row.status = "partial"
+                row.result = {
+                    "agent": "document-editor",
+                    "message": "已清空《一句话.docx》的正文。",
+                }
+                await session.commit()
+
+            async def submit(instruction, parent_id):
+                response = await client.post(
+                    f"{base}/runs",
+                    headers=headers,
+                    json={
+                        "request_key": str(uuid.uuid4()),
+                        "mode": "auto",
+                        "instruction": instruction,
+                        "parent_run_id": parent_id,
+                        "local_permission": "full",
+                    },
+                )
+                assert response.status_code == 202, response.text
+                run_id = response.json()["id"]
+                await execute_document_run({}, run_id)
+                return (await client.get(f"{base}/runs/{run_id}", headers=headers)).json()
+
+            clarification = await submit("你再去把这个文件删掉", edit_id)
+            assert clarification["status"] == "completed", clarification["result"]
+            assert clarification["result"]["agent"] == "local-file-agent"
+            assert "本地文件路径" in clarification["result"]["message"]
+            assert "local_action" not in clarification["result"]
+            assert target.read_text() == "local copy"
+
+            outside = await submit(str(tmp_path.parent / target.name), clarification["id"])
+            assert outside["status"] == "failed"
+            assert outside["result"]["code"] == "local_access_denied"
+
+            pending = await submit(target.name, clarification["id"])
+            assert pending["status"] == "waiting_user", pending["result"]
+            assert pending["result"]["agent"] == "local-file-agent"
+            assert pending["result"]["local_action"]["path"] == str(target)
+            assert target.read_text() == "local copy"
+    finally:
+        await close_arq_pool()
 
 
 async def test_approval_force_stop_and_recovery_flow(tmp_path, monkeypatch):
