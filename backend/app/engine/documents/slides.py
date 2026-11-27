@@ -3,7 +3,7 @@
 import uuid
 from hashlib import sha256
 from io import BytesIO
-from typing import Literal
+from typing import Annotated, Literal
 
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
@@ -48,15 +48,19 @@ class SlideImageEdit(BaseModel):
     image_file_id: uuid.UUID
 
 
+ChartLabel = Annotated[str, Field(max_length=500)]
+ChartValues = Annotated[list[float | None], Field(min_length=1, max_length=50)]
+
+
 class SlideChartEdit(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     kind: Literal["replace_chart_data"]
     slide_id: int = Field(ge=1)
     shape_id: int = Field(ge=1)
-    expected_categories: list[str] = Field(min_length=1, max_length=50)
-    expected_series: list[str] = Field(min_length=1, max_length=8)
-    categories: list[str] = Field(min_length=1, max_length=50)
-    values: list[list[float | None]] = Field(min_length=1, max_length=8)
+    expected_categories: list[ChartLabel] = Field(min_length=1, max_length=50)
+    expected_series: list[ChartLabel] = Field(min_length=1, max_length=8)
+    categories: list[ChartLabel] = Field(min_length=1, max_length=50)
+    values: list[ChartValues] = Field(min_length=1, max_length=8)
 
 
 SlideOperation = SlideEdit | SlideImageEdit | SlideChartEdit
@@ -219,6 +223,11 @@ def edit_slides(
                 or any(len(values) != len(op.categories) for values in op.values)
             ):
                 raise DocumentError("图表类型、原分类或系列不匹配，或数据行列无效")
+            if any(
+                label.startswith(("=", "{=")) or any(not char.isprintable() for char in label)
+                for label in (*op.categories, *op.expected_series)
+            ):
+                raise DocumentError("图表分类和系列须使用普通文字")
             dataset = CategoryChartData()
             dataset.categories = op.categories
             for name, values in zip(op.expected_series, op.values, strict=True):
