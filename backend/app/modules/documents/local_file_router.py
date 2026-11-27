@@ -1,13 +1,19 @@
-"""Approval and recovery for scoped local document jobs."""
+"""Approval, recovery, and native opening for scoped local document jobs."""
 
+import asyncio
+import stat
+import sys
 import uuid
+from subprocess import DEVNULL, CalledProcessError, TimeoutExpired, run
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 
+from app.engine.documents.common import DocumentError
 from app.modules.documents.local_agent import add_event
-from app.modules.documents.local_files import MUTATIONS, allowed_root
+from app.modules.documents.local_files import MUTATIONS, LocalFiles, allowed_root, local_error
 from app.modules.documents.models import DocumentRun
 from app.modules.documents.router import _check_pending, _dispatch, _owned
 from app.modules.documents.schemas import ACTIVE, RunInfo
@@ -19,6 +25,11 @@ router = APIRouter(prefix="/documents/local-files", tags=["local-files"])
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     approve: bool
+
+
+class OpenLocalFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target: Literal["default", "finder", "vscode"]
 
 
 @router.get("/capability")
@@ -59,6 +70,50 @@ def _check_scope(current_user, action):
     root = allowed_root(current_user.email)
     if root is None or str(root) != action.get("root"):
         raise HTTPException(403, "本地文件授权已变化，请检查授权目录")
+    return root
+
+
+def _launch_local_file(root, path, target):
+    service = LocalFiles(root)
+    relative = service.relative(path)
+    info = service.inspect(relative)
+    if info is None or not stat.S_ISREG(info.st_mode):
+        raise DocumentError("本地文件已不存在", "missing_local_file")
+    arguments = {"default": [], "finder": ["-R"], "vscode": ["-b", "com.microsoft.VSCode"]}
+    run(
+        ["/usr/bin/open", *arguments[target], str(root / relative)],
+        stdout=DEVNULL,
+        stderr=DEVNULL,
+        timeout=10,
+        check=True,
+    )
+
+
+@router.post("/runs/{run_id}/open", status_code=204)
+async def open_local_file(
+    run_id: uuid.UUID, body: OpenLocalFile, session: SessionDep, current_user: CurrentUser
+):
+    original = await _owned(session, current_user.id, run_id)
+    action = original.result.get("local_action", {})
+    if (
+        original.status != "completed"
+        or action.get("operation") not in {"save", "read"}
+        or action.get("state") != "done"
+        or action.get("rollback")
+        or not action.get("path")
+    ):
+        raise HTTPException(404, "找不到可打开的本地文件")
+    root = _check_scope(current_user, action)
+    if sys.platform != "darwin":
+        raise HTTPException(422, "当前环境不支持打开 Mac 应用")
+    try:
+        await asyncio.to_thread(_launch_local_file, root, action["path"], body.target)
+    except (CalledProcessError, TimeoutExpired) as error:
+        raise HTTPException(422, "无法打开文件，请检查所选应用是否已安装") from error
+    except (OSError, DocumentError) as error:
+        error = local_error(error)
+        status = 404 if error.code == "missing_local_file" else 422
+        raise HTTPException(status, str(error)) from error
 
 
 async def _child(session, current_user, original, action, *, rollback=False):

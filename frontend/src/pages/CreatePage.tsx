@@ -1,5 +1,5 @@
 import { FileText, Paperclip, Repeat2, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router'
 import { request } from '@/api/client'
@@ -17,7 +17,7 @@ import { TaskStopControl } from '@/features/agents/ForceStopButton'
 import { TemplatePicker } from '@/features/documents/TemplatePicker'
 import { WorkspaceRunResult } from '@/features/documents/WorkspaceRunResult'
 import { WorkspaceFilePreview } from '@/features/documents/WorkspaceFilePreview'
-import { workspaceArtifacts, type WorkspaceArtifact } from '@/features/documents/workspaceArtifacts'
+import { workspaceArtifactHref, workspaceArtifacts, type WorkspaceArtifact } from '@/features/documents/workspaceArtifacts'
 import { useWorkspaceConversation } from '@/features/documents/useWorkspaceConversation'
 import { workspaceAgents, workspacePlugins, type WorkspacePlugin } from '@/features/documents/plugins'
 
@@ -30,6 +30,8 @@ export default function CreatePage() {
   const [params] = useSearchParams()
   const thread = params.get('thread')
   const batchId = params.get('batch')
+  const linkedArtifactKey = params.get('artifact')
+  const linkedLine = Number(params.get('line')) || undefined
   const workspace = useWorkspaceConversation(thread, batchId)
   const capability = useQuery({ queryKey: ['local-files-capability'], queryFn: documentApi.localCapability })
   const [permission, setPermission] = useState<LocalPermission>('ask')
@@ -46,7 +48,7 @@ export default function CreatePage() {
   const [pandoc, setPandoc] = useState<{ target: PandocTarget; file?: File; error?: string }>()
   const [picks, setPicks] = useState<{ id: string; name: string }[]>([])
   const [downloadError, setDownloadError] = useState('')
-  const [previewSelection, setPreviewSelection] = useState<{ scope: string; artifactKey: string }>()
+  const [previewSelection, setPreviewSelection] = useState<{ scope: string; artifactKey: string; line?: number }>()
   const [paneRequest, setPaneRequest] = useState<{ pane: 'preview'; key: number }>()
   const draftInput = useRef<HTMLTextAreaElement>(null)
   const pandocInput = useRef<HTMLInputElement>(null)
@@ -109,13 +111,23 @@ export default function CreatePage() {
   const localRoot = capability.data?.enabled ? capability.data.root : null
   const turns = batchId ? batch?.runs ?? [] : workspace.turns.data ?? []
   const artifactsByRun = new Map(turns.map((run) => [run.id, workspaceArtifacts(run)]))
-  const artifacts = Array.from(artifactsByRun.values()).reverse().flat()
+  const entries = Array.from(artifactsByRun.values()).reverse().flat()
+  const previews = new Map(entries.filter((item) => item.preview?.pages.length).map((item) => [item.fileId, item]))
+  const artifacts = entries.map((item) => {
+    const source = previews.get(item.fileId)
+    return source && !item.preview?.pages.length
+      ? { ...item, preview: source.preview, previewRunId: source.runId } : item
+  })
   const previewScope = batchId ?? turns[0]?.id ?? ''
   const selectedArtifact = (
     previewSelection?.scope === previewScope
       ? artifacts.find((item) => item.key === previewSelection.artifactKey)
       : undefined
-  ) ?? artifacts.find((item) => item.preview?.pages.length) ?? artifacts[0]
+  ) ?? artifacts.find((item) => item.key === linkedArtifactKey)
+    ?? artifacts.find((item) => item.preview?.pages.length) ?? artifacts[0]
+  const previewLine = previewSelection?.scope === previewScope && previewSelection.artifactKey === selectedArtifact?.key
+    ? previewSelection.line : selectedArtifact?.key === linkedArtifactKey ? linkedLine : undefined
+  const linkRequestedPane = useMemo(() => linkedArtifactKey ? { pane: 'preview' as const, key: 0 } : undefined, [linkedArtifactKey])
   const previewAvailable = !!(batchId || plugin || pandoc || template || files.length || picks.length || artifacts.length ||
     turns.some((run) => run.request.file_ids.length || run.request.template_id ||
       (run.result.agent && run.result.agent !== 'text-assistant') ||
@@ -182,15 +194,15 @@ export default function CreatePage() {
       ? current : [...current, { id, name }])
     requestAnimationFrame(() => draftInput.current?.focus())
   }
-  const onOpenArtifact = (artifact: WorkspaceArtifact) => {
+  const onOpenArtifact = (artifact: WorkspaceArtifact, line?: number) => {
     setDownloadError('')
-    setPreviewSelection({ scope: previewScope, artifactKey: artifact.key })
+    setPreviewSelection({ scope: previewScope, artifactKey: artifact.key, line })
     setPaneRequest((current) => ({ pane: 'preview', key: (current?.key ?? 0) + 1 }))
   }
   const sendError = workspace.send.error || workspace.sendBatch.error
   const messageError = start.error || sendError || workspace.turns.error || workspace.cancel.error || workspace.batch.error || workspace.cancelBatch.error || workspace.decision.error || workspace.rollback.error
   const showWelcome = !thread && !batchId && !chooseSkill && !start.isError && !sendError
-  return <WorkspaceLayout previewAvailable={previewAvailable} previewLabel="文件工作区" paneRequest={paneRequest} chat={<>
+  return <WorkspaceLayout previewAvailable={previewAvailable} previewLabel="文件工作区" paneRequest={paneRequest ?? linkRequestedPane} chat={<>
     <ConversationHeader title={batchId ? '批量处理文件' : conversationTitle || '新建对话'} showStatus={false} badge={null} busy={busy || running}
       detail={start.isPending ? '正在启动 Skill…' : undefined} error={!!messageError} />
     <div className="conversation-scroll create-conversation-scroll">
@@ -210,14 +222,17 @@ export default function CreatePage() {
           {turns.map((run) => <section key={run.id} className="space-y-4">
             <div className="flex justify-end">
               <p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">
-                {batchId ? run.request.input_filenames?.join('、') || run.request.instruction : run.request.instruction}
+                {run.request.mode === 'render' && !run.request.instruction
+                  ? `预览 ${run.request.input_filenames?.[0] ?? '文件'}`
+                  : batchId ? run.request.input_filenames?.join('、') || run.request.instruction : run.request.instruction}
               </p>
             </div>
             <AssistantMessage author={workspaceAgents[run.result.agent ?? run.events.find((event) => event.agent)?.agent ?? ''] ?? 'AI 助手'}>
               <WorkspaceRunResult run={run} onCancel={() => workspace.cancel.mutate(run.id)}
                 cancelling={workspace.cancel.isPending}
                 artifacts={artifactsByRun.get(run.id) ?? []} selectedArtifact={selectedArtifact?.key} onOpenArtifact={onOpenArtifact}
-                findArtifact={(fileId) => artifacts.find((item) => item.fileId === fileId)}
+                linkableArtifacts={artifacts}
+                artifactHref={(artifact, line) => workspaceArtifactHref(artifact, { batch: batchId, line })}
                 actionBusy={busy || running} rollbackRun={turns.find((item) => item.id === run.result.local_action?.rollback_id)}
                 onDecision={(approve) => workspace.decision.mutate({ id: run.id, approve })}
                 onReply={run.id === workspace.latest?.id && !batchId
@@ -355,7 +370,11 @@ export default function CreatePage() {
       sendLabel={pandoc ? '开始转换' : '发送'} />
   </>}>
     {previewAvailable && <WorkspaceFilePreview artifacts={artifacts} selected={selectedArtifact}
-      running={running || busy} downloadError={downloadError} onSelect={onOpenArtifact}
-      onDownload={onDownload} onUseFile={onUseFile} />}
+      running={running || busy || awaitingApproval} downloadError={downloadError} onSelect={onOpenArtifact}
+      onDownload={onDownload} onUseFile={onUseFile} line={previewLine} localEnabled={!!localRoot}
+      onRender={!batchId ? (artifact) => workspace.send.mutate({
+        instruction: '', files: [], picks: [{ id: artifact.fileId, name: artifact.filename }], renderOnly: true,
+      }) : undefined}
+      artifactHref={(artifact) => workspaceArtifactHref(artifact, { batch: batchId, line: previewLine })} />}
   </WorkspaceLayout>
 }

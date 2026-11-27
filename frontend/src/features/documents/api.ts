@@ -45,6 +45,7 @@ export interface LocalAction {
   operation: 'list' | 'read' | 'save' | 'mkdir' | 'delete'
   path: string
   state: 'pending' | 'ready' | 'submitted' | 'rejected' | 'executing' | 'done' | 'rolled_back'
+  file_id?: string | null
   directory?: boolean
   rollback?: boolean
   rollback_id?: string
@@ -53,6 +54,8 @@ export interface LocalAction {
   backup_path?: string
   backup_digest?: string
 }
+
+export type LocalOpenTarget = 'default' | 'finder' | 'vscode'
 
 export interface LocalRecovery {
   id: string
@@ -132,6 +135,8 @@ export const documentApi = {
   localCapability: () => request<{ enabled: boolean; root: string | null }>(`${base}/local-files/capability`),
   localDecision: (id: string, approve: boolean) => request<DocumentRun>(`${base}/local-files/runs/${id}/decision`, { method: 'POST', body: JSON.stringify({ approve }) }),
   localRollback: (id: string) => request<DocumentRun>(`${base}/local-files/runs/${id}/rollback`, { method: 'POST' }),
+  openLocal: (id: string, target: LocalOpenTarget) =>
+    request<void>(`${base}/local-files/runs/${id}/open`, { method: 'POST', body: JSON.stringify({ target }) }),
   batches: () => request<BatchSummary[]>(`${base}/batches`),
   batch: (id: string) => request<DocumentBatch>(`${base}/batches/${id}`),
   startBatch: (request_key: string, items: (DocumentRun['request'] & { request_key: string })[]) =>
@@ -145,6 +150,8 @@ export const documentApi = {
     const name = filenameFromDisposition(response.headers.get('Content-Disposition'), filename)
     saveBlob(await response.blob(), name)
   },
+  content: (id: string, signal: AbortSignal) =>
+    requestBinary(`${base}/files/${id}/download`, { signal }).then((response) => response.blob()),
 }
 
 export function activeDocumentRun(run?: DocumentRun) {

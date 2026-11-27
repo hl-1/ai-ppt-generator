@@ -68,9 +68,9 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     onSuccess: (result) => cache.setQueryData(['workspace-batch', result.id], result),
   })
   const send = useMutation({
-    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget, replyTo }: {
+    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget, replyTo, renderOnly }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate; permission?: LocalPermission;
-      conversionTarget?: PandocTarget; replyTo?: string;
+      conversionTarget?: PandocTarget; replyTo?: string; renderOnly?: boolean;
     }) => {
       if (files.length + picks.length > 12) throw new Error('每条消息最多添加 12 个文件。')
       const file_ids = await collectFiles(files, picks)
@@ -79,8 +79,8 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
         file_ids.push(...(lastFiles?.length ? lastFiles : latest.request.file_ids).slice(0, 12))
       }
       const body: DocumentRun['request'] = {
-        mode: conversionTarget ? 'convert' : template ? 'create' : 'auto',
-        plugin: plugin ?? 'auto', instruction: instruction || '阅读这些文件并概括内容。',
+        mode: renderOnly ? 'render' : conversionTarget ? 'convert' : template ? 'create' : 'auto',
+        plugin: plugin ?? 'auto', instruction: renderOnly ? '' : instruction || '阅读这些文件并概括内容。',
         file_ids, local_permission: permission ?? 'ask', ...(latest ? { parent_run_id: latest.id } : {}),
         ...(template ? { template_id: template.template_id, template_version: template.version } : {}),
         ...(conversionTarget ? { conversion_target: conversionTarget } : {}),
