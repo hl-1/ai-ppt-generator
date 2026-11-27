@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from app.core.skill_catalog import is_image_method
-from app.modules.agents.budgets import workflow_limits
+from app.modules.agents.budgets import image_accounting, tracks_image_results, workflow_limits
 from app.modules.agents.models import AgentCall, AgentDependency, AgentRun
 
 
@@ -108,6 +108,10 @@ async def recovery_plan(session, project, root):
     failed = [r for r in rows if retryable_child(root, r)]
     policy = workflow_limits(root)
     limits = {k: max(v, root.state.get("limits", {}).get(k, 0)) for k, v in policy.items()}
+    usage = dict(root.state.get("usage", {}))
+    fixed = tracks_image_results(root)
+    if fixed:
+        usage.update(await image_accounting(session, root))
     result = {
         "run_id": str(root.id),
         "eligible": False,
@@ -115,7 +119,7 @@ async def recovery_plan(session, project, root):
         "action": "none",
         "message": "任务当前不可继续",
         "failure": page_review_failure(root, rows),
-        "no_images_generated": root.state.get("usage", {}).get("images", 0) == 0,
+        "no_images_generated": usage.get("image_completed", usage.get("images", 0)) == 0,
     }
 
     def blocked(code, message, action="none"):
@@ -151,15 +155,20 @@ async def recovery_plan(session, project, root):
     )
     if active:
         return blocked("active_task", "项目已有其他活动任务，请先等待完成或取消")
-    uncertain = await session.scalar(
-        select(AgentCall.id).where(
-            AgentCall.root_run_id == root.id,
-            AgentCall.status.in_(["reserved", "external_outcome_unknown"]),
-            AgentCall.kind == "image",
+    uncertain = set(
+        await session.scalars(
+            select(AgentCall.run_id).where(
+                AgentCall.root_run_id == root.id,
+                AgentCall.status.in_(["reserved", "external_outcome_unknown"]),
+                AgentCall.kind == "image",
+            )
         )
     )
-    if uncertain:
+    recoverable = {r.id for r in rows if r.stage == "image" and r.status != "completed"}
+    if uncertain and (not fixed or not uncertain <= recoverable):
         return blocked("confirmation_required", "存在结果不确定的生图请求，请先确认是否重发")
+    if uncertain:
+        failed.extend(r for r in rows if r.id in uncertain and r not in failed)
     if not failed:
         if result["failure"].get("code") == "page_review_failed":
             if root.state.get("copy_policy_version", 0) < 2:
@@ -184,16 +193,17 @@ async def recovery_plan(session, project, root):
                 "自动修复已停止，请先调整大纲、资料或制作要求，再发起任务；已完成成果保留",
             )
         return blocked("no_failed_work", "没有可接续的失败子任务，请重新发起", "restart")
-    usage = root.state.get("usage", {})
     if delivery_id := root.input.get("delivery_id"):
         from app.modules.agents.models import AgentDelivery
 
         delivery = await session.get(AgentDelivery, uuid.UUID(delivery_id))
         if delivery:
-            usage = {
-                key: max(usage.get(key, 0), delivery.state.get("usage", {}).get(key, 0))
-                for key in limits
-            }
+            delivery_usage = dict(delivery.state.get("usage", {}))
+            if fixed:
+                delivery_usage.update(
+                    await image_accounting(session, root, delivery_id=delivery_id)
+                )
+            usage = {key: max(usage.get(key, 0), delivery_usage.get(key, 0)) for key in limits}
     requested = max(
         (
             r.state.get("failure", {}).get("requested", 0)
@@ -224,7 +234,9 @@ async def recovery_plan(session, project, root):
         code="resumable",
         action="resume",
         message=(
-            "接续原任务并开启新的执行时段，只补做中断阶段，保留已完成成果和累计用量"
+            "恢复原任务，结果不确定的生图请求须确认重发，已有图片和调用记录均保留"
+            if uncertain
+            else "接续原任务并开启新的执行时段，只补做中断阶段，保留已完成成果和累计用量"
             if root.deadline and root.deadline <= datetime.now(UTC)
             else "接续原任务，只补做失败阶段，保留已完成成果和累计用量"
         ),

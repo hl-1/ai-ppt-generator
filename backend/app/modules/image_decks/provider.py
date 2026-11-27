@@ -14,6 +14,10 @@ class SlideImageError(ValueError):
     pass
 
 
+class SlideImageNotSent(SlideImageError):
+    """Connection or pool setup failed before sending the image request."""
+
+
 class SlideImageRequestRejected(SlideImageError):
     """An explicit HTTP rejection, as opposed to a lost provider response."""
 
@@ -93,6 +97,8 @@ class SlideImageProvider:
             item = response.json()["data"][0]
             # The configured endpoint returns base64. Do not fetch arbitrary result URLs.
             data = base64.b64decode(item["b64_json"], validate=True)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as error:
+            raise SlideImageNotSent("生图服务连接失败，请检查网络后重试") from error
         except httpx.HTTPStatusError as error:
             if error.response.status_code in {400, 401, 402, 403, 404, 413, 415, 422, 429}:
                 raise SlideImageRequestRejected(error.response.status_code) from error

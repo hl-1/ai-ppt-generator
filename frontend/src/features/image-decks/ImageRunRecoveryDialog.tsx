@@ -2,7 +2,7 @@ import type { AgentRecovery, AgentRun } from '@/features/agents/api'
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
 import { ImageRunRecovery } from './ImageRunRecovery'
-import { recoveryTitle } from './recovery'
+import { recoveryError, recoveryTitle } from './recovery'
 
 export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, continuing, continueDisabled, onEditOutline, editing, editDisabled, error }: {
   run: AgentRun
@@ -37,9 +37,9 @@ export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, con
     </>}>
     <div className="space-y-4 text-sm leading-6">
       <ImageRunRecovery run={run} recovery={recovery} />
-      {run.error && <section aria-label="具体阻塞原因" className="space-y-2">
+      {recoveryError(run) && <section aria-label="具体阻塞原因" className="space-y-2">
         <h3 className="font-medium">具体原因</h3>
-        <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-surface-soft p-3 text-ink-soft">{run.error}</p>
+        <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-surface-soft p-3 text-ink-soft">{recoveryError(run)}</p>
       </section>}
       {pageDetails.length > 0 && <section aria-label="未通过审核的页面" className="space-y-3">
         {pageDetails.map(page => <div key={page.page_id} className="space-y-2 rounded-xl bg-surface-soft p-3">

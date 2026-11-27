@@ -23,7 +23,7 @@ import { imageRunProgress, useImageRunClock } from './runProgress'
 import { reviewReasons } from './reviewReasons'
 import { ImageRunRecovery } from './ImageRunRecovery'
 import { ImageRunRecoveryDialog } from './ImageRunRecoveryDialog'
-import { recoveryActionLabel, recoveryTitle } from './recovery'
+import { recoveryActionLabel, recoveryError, recoveryTitle } from './recovery'
 import {
   refreshImageDeck,
   currentImageVersion,
@@ -221,7 +221,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const reviewAvailable = (state?.review_page_count ?? 0) > 0
   const continuationLabel = resumeSaved ? '沿用已有结果继续' : '生成剩余页面'
   const runError =
-    failedRun?.error ?? null
+    failedRun ? recoveryError(failedRun) : null
   const recoveryDetailsOnly = recovery.data?.action === 'none' ||
     (recovery.data?.action === 'resume' && !recovery.data.eligible)
   const continueFailed = () => {

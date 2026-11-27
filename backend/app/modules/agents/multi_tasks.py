@@ -768,6 +768,9 @@ async def finish_child(run, context, refs, kind=None, result=None, error=None, s
         )
         if uncertain:
             uncertain.status = "external_outcome_unknown"
+            from app.modules.agents.budgets import refresh_image_accounting
+
+            await refresh_image_accounting(session, root)
             status = "waiting_user"
             error = "生图请求结果不确定，重发可能再次计费"
             result = None

@@ -27,6 +27,7 @@ from app.modules.agents.skills import load_skill
 from app.modules.agents.tasks import execute_agent_run
 from app.modules.image_decks.provider import (
     SlideImageError,
+    SlideImageNotSent,
     SlideImageProvider,
     api_key,
     model_config,
@@ -1072,3 +1073,26 @@ async def test_visual_review_repairs_once_and_retains_failed_candidates(
         assert first["status"] == "failed" and "图片检查未通过" in first["error"]
         assert state["phase"] == "partial"
         assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "error_type,not_sent",
+    [
+        (httpx.ConnectError, True),
+        (httpx.ConnectTimeout, True),
+        (httpx.PoolTimeout, True),
+        (httpx.ReadTimeout, False),
+        (httpx.WriteError, False),
+    ],
+)
+async def test_image_provider_distinguishes_unsent_from_unknown(monkeypatch, error_type, not_sent):
+    monkeypatch.setattr(get_settings(), "skill_image_api_key", "test-key")
+    monkeypatch.setattr(get_settings(), "skill_image_base_url", "https://images.example/v1")
+
+    def handle(request):
+        raise error_type("network unavailable", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(SlideImageError) as caught:
+            await SlideImageProvider(model_config(), client).generate("test")
+    assert isinstance(caught.value, SlideImageNotSent) == not_sent

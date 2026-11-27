@@ -21,6 +21,76 @@ class TokenSettlementDeferred(CapacityDeferred):
     """Wait for live reservations to settle without cancelling their requests."""
 
 
+class ImageSettlementDeferred(CapacityDeferred):
+    """Wait for the currently reserved image slots to settle."""
+
+
+def tracks_image_results(root):
+    return root.input.get("execution_policy") == "fixed-image-v1"
+
+
+async def image_accounting(session, root, *, delivery_id=None, close_stale=False):
+    scope = (
+        AgentCall.data["delivery_id"].as_string() == delivery_id
+        if delivery_id
+        else AgentCall.root_run_id == root.id
+    )
+    rows = (
+        await session.execute(
+            select(AgentCall, AgentRun)
+            .join(AgentRun, AgentRun.id == AgentCall.run_id)
+            .where(scope, AgentCall.kind == "image")
+        )
+    ).all()
+    counts = {
+        "image_attempts": len(rows),
+        "image_completed": 0,
+        "image_reserved": 0,
+        "image_uncertain": 0,
+        "image_resends": 0,
+        "image_failed": 0,
+    }
+    now = datetime.now(UTC)
+    for call, run in rows:
+        status = call.status
+        if status == "reserved" and (
+            run.status != "running"
+            or not run.lease_until
+            or run.lease_until <= now
+            or call.data.get("fencing_token") != run.fencing_token
+        ):
+            status = "external_outcome_unknown"
+            if close_stale:
+                call.status = status
+        counter = {
+            "completed": "image_completed",
+            "reserved": "image_reserved",
+            "external_outcome_unknown": "image_uncertain",
+            "resend_authorized": "image_resends",
+        }
+        counts[counter.get(status, "image_failed")] += 1
+    counts["images"] = counts["image_completed"] + counts["image_reserved"]
+    return counts
+
+
+async def refresh_image_accounting(session, root, *, close_stale=False):
+    if not tracks_image_results(root):
+        return
+    state = copy.deepcopy(root.state)
+    state.setdefault("usage", {}).update(
+        await image_accounting(session, root, close_stale=close_stale)
+    )
+    root.state = state
+    if delivery_id := root.input.get("delivery_id"):
+        from app.modules.agents.models import AgentDelivery
+
+        delivery = await session.get(AgentDelivery, uuid.UUID(delivery_id), with_for_update=True)
+        if delivery:
+            shared = copy.deepcopy(delivery.state)
+            shared["usage"].update(await image_accounting(session, root, delivery_id=delivery_id))
+            delivery.state = shared
+
+
 def root_limits(page_count, *, react=False, shared_page_count=0):
     cfg = get_settings()
     pages = max(1, page_count)
@@ -76,6 +146,14 @@ async def check_admission(session, root, usage, limits, kind, tokens, *, deliver
     try:
         check_limits(usage, limits, kind, tokens)
     except BudgetExhausted as error:
+        if (
+            error.details["code"] == "images"
+            and kind == "image"
+            and tracks_image_results(root)
+            and usage.get("image_reserved", 0)
+            and usage.get("image_completed", 0) < limits["images"]
+        ):
+            raise ImageSettlementDeferred() from None
         if error.details["code"] != "tokens":
             raise
         scope = (
@@ -150,6 +228,9 @@ async def reserve(run, kind, tokens=0):
         usage = state.setdefault(
             "usage", {"model_calls": 0, "tool_calls": 0, "tokens": 0, "images": 0}
         )
+        track_images = kind == "image" and tracks_image_results(root)
+        if track_images:
+            usage.update(await image_accounting(session, root))
         limits = state["limits"]
         key = {"model": "model_calls", "tool": "tool_calls", "image": "images"}[kind]
         if kind in {"model", "image"}:
@@ -194,6 +275,10 @@ async def reserve(run, kind, tokens=0):
             if datetime.now(UTC) >= delivery.deadline:
                 raise BudgetExhausted("整稿达到提交后 600 秒期限", code="time_limit")
             shared = copy.deepcopy(delivery.state)
+            if track_images:
+                shared["usage"].update(
+                    await image_accounting(session, root, delivery_id=delivery_id)
+                )
             await check_admission(
                 session,
                 root,
@@ -203,7 +288,7 @@ async def reserve(run, kind, tokens=0):
                 tokens,
                 delivery_id=delivery_id,
             )
-            if kind in {"model", "image"}:
+            if kind in {"model", "image"} and not track_images:
                 attempts = shared.setdefault("call_attempts", {})
                 for scope in run.input.get("page_ids") or ["shared"]:
                     logical = f"{run.stage}:{scope}"
@@ -212,10 +297,16 @@ async def reserve(run, kind, tokens=0):
                         raise BudgetExhausted("当前阶段达到交付调用上限", code="attempts")
                     attempts[logical] = attempts.get(logical, 0) + 1
             shared["usage"][key] = shared["usage"].get(key, 0) + 1
+            if track_images:
+                shared["usage"]["image_attempts"] += 1
+                shared["usage"]["image_reserved"] += 1
             shared["usage"]["tokens"] = shared["usage"].get("tokens", 0) + tokens
             delivery.state = shared
         await check_admission(session, root, usage, limits, kind, tokens)
         usage[key] = usage.get(key, 0) + 1
+        if track_images:
+            usage["image_attempts"] += 1
+            usage["image_reserved"] += 1
         usage["tokens"] = usage.get("tokens", 0) + tokens
         usage["reserved_tokens"] = usage.get("reserved_tokens", 0) + tokens
         root.state = state
@@ -272,4 +363,6 @@ async def settle(run, call_id, actual=None, data=None, status="completed"):
         call.status = status
         if data is not None:
             call.data = {**call.data, "result": data}
+        if call.kind == "image":
+            await refresh_image_accounting(session, root)
         await session.commit()

@@ -79,7 +79,12 @@ export function AgentRunDetails({ projectId, run, compact = false, confirmations
           {a.data.payload?.entries?.map((source, index) => <p key={index} className="text-xs text-ink-muted">{source.ref} · {source.heading ?? source.locator ?? source.url ?? '项目材料'}</p>)}
         </div>)}
         {!confirmationsOnly && run.usage && <div className="space-y-1 text-xs text-ink-muted">
-          <p>模型调用 {run.usage.model_calls ?? 0}{run.limits?.model_calls ? ` / ${run.limits.model_calls}` : ''} 次 · 图片 {run.usage.images ?? 0}{run.limits?.images ? ` / ${run.limits.images}` : ''} 张</p>
+          <p>模型调用 {run.usage.model_calls ?? 0}{run.limits?.model_calls ? ` / ${run.limits.model_calls}` : ''} 次</p>
+          {run.usage.image_completed !== undefined ? <>
+            <p>图片已生成 {run.usage.image_completed}{run.limits?.images ? ` / ${run.limits.images}` : ''} 张 · 在途预留 {run.usage.image_reserved ?? 0} 张</p>
+            <p>累计请求 {run.usage.image_attempts ?? 0} 次 · 失败 {run.usage.image_failed ?? 0} · 结果未知 {run.usage.image_uncertain ?? 0} · 已确认重发 {run.usage.image_resends ?? 0}</p>
+            {!!((run.usage.image_uncertain ?? 0) + (run.usage.image_resends ?? 0)) && <p>结果未知的请求可能已计费，确认重发可能再次计费。</p>}
+          </> : <p>图片 {run.usage.images ?? 0}{run.limits?.images ? ` / ${run.limits.images}` : ''} 张</p>}
           <p>任务 Token 预算使用 {(run.usage.tokens ?? 0).toLocaleString()}{run.limits?.tokens ? ` / ${run.limits.tokens.toLocaleString()}` : ''}{run.usage.reserved_tokens ? `（其中 ${run.usage.reserved_tokens.toLocaleString()} 为待结算预留）` : ''}，不代表服务商账户余额</p>
           {run.usage.actual_tokens !== undefined && <p>已结算 {run.usage.actual_tokens.toLocaleString()} · 在途预留 {(run.usage.reserved_tokens ?? 0).toLocaleString()} · 用量未知估算 {(run.usage.uncertain_tokens ?? 0).toLocaleString()}（仍计入任务预算）</p>}
         </div>}

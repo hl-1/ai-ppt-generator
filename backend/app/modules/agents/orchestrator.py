@@ -521,9 +521,10 @@ async def finish_root(session, project, root, status, error=None):
         child.fencing_token += 1
         child.lease_owner, child.lease_until = None, None
         await add_event(session, child, "cancelled", {"message": "根任务已结束，停止当前阶段"})
-    from app.modules.agents.budgets import refresh_token_accounting
+    from app.modules.agents.budgets import refresh_image_accounting, refresh_token_accounting
 
     await refresh_token_accounting(session, root, close_stale=True)
+    await refresh_image_accounting(session, root, close_stale=True)
     root.status, root.finish_reason, root.error = status, status, error
     root.lease_owner, root.lease_until = None, None
     if root.input.get("preparation_only"):
@@ -748,7 +749,17 @@ async def advance(root_id):
                     child.status = "queued"
                     child.attempt += 1
                     await outbox.enqueue(session, child)
-        if root.input.get("execution_policy") == "fixed-image-v1" and root.deadline <= now:
+        if root.input.get("execution_policy") == "fixed-image-v1":
+            from app.modules.agents.budgets import refresh_image_accounting
+
+            root.state = state
+            await refresh_image_accounting(session, root)
+            state = copy.deepcopy(root.state)
+        if (
+            root.input.get("execution_policy") == "fixed-image-v1"
+            and root.input.get("delivery_id")
+            and root.deadline <= now
+        ):
             await cancel_tree(session, root)
             root.cancel_requested = False
             await finish_root(

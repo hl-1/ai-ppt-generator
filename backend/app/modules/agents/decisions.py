@@ -30,9 +30,25 @@ async def retry_workflow(session, project, root, request_key):
     assessment, rows, limits = await recovery_plan(session, project, root)
     if not assessment["eligible"]:
         raise HTTPException(409, assessment["message"])
-    from app.modules.agents.budgets import refresh_token_accounting
+    from app.modules.agents.budgets import (
+        refresh_image_accounting,
+        refresh_token_accounting,
+        tracks_image_results,
+    )
 
     await refresh_token_accounting(session, root, close_stale=True)
+    await refresh_image_accounting(session, root, close_stale=True)
+    uncertain = set()
+    if tracks_image_results(root):
+        uncertain = set(
+            await session.scalars(
+                select(AgentCall.run_id).where(
+                    AgentCall.root_run_id == root.id,
+                    AgentCall.kind == "image",
+                    AgentCall.status == "external_outcome_unknown",
+                )
+            )
+        )
     if delivery_id := root.input.get("delivery_id"):
         import uuid
 
@@ -49,6 +65,7 @@ async def retry_workflow(session, project, root, request_key):
     now = datetime.now(UTC)
     state = copy.deepcopy(root.state)
     stopped_at = state.pop("finished_at", None)
+    state.pop("paused_at", None)
     stopped = datetime.fromisoformat(stopped_at) if stopped_at else root.updated_at
     state["paused_seconds"] = state.get("paused_seconds", 0) + max(
         0, (now - stopped).total_seconds()
@@ -72,11 +89,11 @@ async def retry_workflow(session, project, root, request_key):
     }
     root.state.pop("failure", None)
     for row in rows:
-        if row not in failed and row.status != "blocked":
+        if row not in failed and row.status != "blocked" and row.id not in uncertain:
             continue
-        row.status = "pending"
+        row.status = "waiting_user" if row.id in uncertain else "pending"
         row.cancel_requested = False
-        row.error = None
+        row.error = "生图请求结果不确定，重发可能再次计费" if row.id in uncertain else None
         row.finish_reason = None
         row.attempt += 1
         row.state = {k: v for k, v in row.state.items() if k != "finished_at"}
@@ -100,6 +117,15 @@ async def retry_workflow(session, project, root, request_key):
         if row.status in ACTIVE:
             row.deadline = root.deadline
     root.status, root.error, root.finish_reason = "waiting_dependencies", None, None
+    if tracks_image_results(root):
+        root.state = {**root.state, "pending_image_decisions": len(uncertain)}
+        if uncertain and not root.input.get("delivery_capacity"):
+            root.status = "waiting_user"
+            root.state = {
+                **root.state,
+                "paused_at": now.isoformat(),
+                "progress": "有外部请求结果待确认，请查看任务详情",
+            }
     if root.input.get("preparation_only"):
         project.outline.content_preparation = {
             **project.outline.content_preparation,
@@ -116,7 +142,7 @@ async def retry_workflow(session, project, root, request_key):
         state["phase"] = "generating"
         state["workflow_review"] = {
             "run_id": str(root.id),
-            "status": "waiting_dependencies",
+            "status": root.status,
             "error": None,
         }
         for page in state.get("pages", []):
@@ -196,9 +222,8 @@ async def decide_resend(session, project, root, body):
     child.finish_reason = None
     child.attempt += 1
     remaining = any(row.status == "waiting_user" for row in descendants)
-    if parallel:
-        state["pending_image_decisions"] = sum(row.status == "waiting_user" for row in descendants)
-    elif not remaining:
+    state["pending_image_decisions"] = sum(row.status == "waiting_user" for row in descendants)
+    if not parallel and not remaining:
         paused = state.pop("paused_at", None)
         if paused:
             duration = datetime.now(UTC) - datetime.fromisoformat(paused)
@@ -210,6 +235,9 @@ async def decide_resend(session, project, root, body):
                 descendant.deadline = root.deadline
     root.status = "waiting_user" if remaining and not parallel else "waiting_dependencies"
     root.state = state
+    from app.modules.agents.budgets import refresh_image_accounting
+
+    await refresh_image_accounting(session, root)
     session.add(
         AgentDecision(
             root_run_id=root.id,

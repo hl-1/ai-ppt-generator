@@ -1,5 +1,6 @@
 """Image roles reuse the current planners, provider, sample policy and visual review."""
 
+import asyncio
 import hashlib
 import time
 import uuid
@@ -32,6 +33,7 @@ from app.modules.image_decks.planner import (
     review_visual_slide,
 )
 from app.modules.image_decks.provider import (
+    SlideImageNotSent,
     SlideImageProvider,
     SlideImageRequestRejected,
     validate_image,
@@ -505,19 +507,26 @@ async def generate_image(run, root, plan, worker, feedback=None):
         )
     prompt = without_internal_refs(prompt)
     refs = references(root.input) if root.input["model_config"].get("references_enabled") else []
-    call_id = await budgets.reserve(run, "image")
     async with httpx.AsyncClient() as client:
         provider = worker.get("skill_image_provider") or SlideImageProvider(
             root.input["model_config"], client
         )
         started = time.monotonic()
-        try:
-            data = await provider.generate(prompt, refs or None)
-        except SlideImageRequestRejected as error:
-            await budgets.settle(
-                run, call_id, data={"http_status": error.status_code}, status="failed"
-            )
-            raise
+        for attempt in range(3):
+            call_id = await budgets.reserve(run, "image")
+            try:
+                data = await provider.generate(prompt, refs or None)
+                break
+            except SlideImageNotSent:
+                await budgets.settle(run, call_id, data={"reason": "not_sent"}, status="failed")
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(attempt + 1)
+            except SlideImageRequestRejected as error:
+                await budgets.settle(
+                    run, call_id, data={"http_status": error.status_code}, status="failed"
+                )
+                raise
         provider_ms = round((time.monotonic() - started) * 1000, 2)
     width, height = validate_image(data)
     key = store_image(

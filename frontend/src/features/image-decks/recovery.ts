@@ -3,7 +3,7 @@ import type { AgentRecovery, AgentRun } from '../agents/api'
 export function recoveryTitle(run: AgentRun, recovery?: AgentRecovery) {
   if (run.input.image_action === 'review') return '图片复核中断，已有图片已保留'
   const sample = run.input.image_action === 'sample'
-  if (recovery?.no_images_generated ?? run.usage?.images === 0) {
+  if (recovery?.no_images_generated ?? (run.usage?.image_completed ?? run.usage?.images) === 0) {
     return sample ? '样张准备中断，尚未生成图片' : '生成准备中断，尚未生成图片'
   }
   return sample ? '样张任务中断，已有成果已保留' : '生成任务中断，已有成果已保留'
@@ -14,4 +14,14 @@ export function recoveryActionLabel(run: AgentRun, recovery: AgentRecovery) {
   if (recovery.action === 'resume' && recovery.eligible) return sample ? '继续生成样张' : '继续生成'
   if (recovery.action === 'restart') return sample ? '重试生成样张' : '重试生成'
   return recovery.code === 'needs_changes' ? '查看原因并调整' : '查看中断原因'
+}
+
+export function recoveryError(run: AgentRun) {
+  const completed = run.usage?.image_completed
+  const limit = run.limits?.images
+  if (run.failure?.code === 'images' && completed !== undefined && limit && completed < limit) {
+    const unknown = run.usage.image_uncertain ?? 0
+    return `图片额度已重新核算，已生成 ${completed} / ${limit} 张${unknown ? `，${unknown} 次请求结果待确认` : ''}。`
+  }
+  return run.failure?.message ?? run.error
 }

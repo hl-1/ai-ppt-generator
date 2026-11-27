@@ -99,6 +99,15 @@ async def public_runs(session, rows):
         )
         ends = dict(events.all())
     result = [public_run(row) for row in rows]
+    from app.modules.agents.budgets import image_accounting, tracks_image_results
+
+    for row, item in zip(rows, result, strict=True):
+        if (
+            not row.root_run_id
+            and tracks_image_results(row)
+            and "image_completed" not in item.usage
+        ):
+            item.usage = {**item.usage, **await image_accounting(session, row)}
     # Historical runs can have execution events without the newer state snapshots.
     unknown = [run.id for run in result if not run.execution_started]
     starts = set()

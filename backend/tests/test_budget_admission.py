@@ -203,3 +203,88 @@ async def test_legacy_quota_failure_can_resume_without_clearing_consumed_or_unkn
             shared = await session.get(AgentDelivery, uuid.UUID(root.input["delivery_id"]))
             assert shared.state["usage"]["tokens"] == 639_700
             assert shared.state["limits"]["tokens"] == limits(11)["tokens"]
+
+
+@pytest.mark.parametrize("delivery", [False, True])
+async def test_image_quota_waits_for_live_slots_and_releases_failed_attempts(
+    client, monkeypatch, delivery
+):
+    _, _, root_id, (first, second) = await seed(client, monkeypatch, delivery=delivery)
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, uuid.UUID(root_id))
+        root.state = {**root.state, "limits": {**root.state["limits"], "images": 1}}
+        if delivery:
+            shared = await session.get(AgentDelivery, uuid.UUID(root.input["delivery_id"]))
+            shared.state = {**shared.state, "limits": {**shared.state["limits"], "images": 1}}
+        await session.commit()
+    call = await budgets.reserve(first, "image")
+    with pytest.raises(budgets.ImageSettlementDeferred):
+        await budgets.reserve(second, "image")
+    await budgets.settle(first, call, status="failed")
+    for _ in range(3):
+        call = await budgets.reserve(second, "image")
+        await budgets.settle(second, call, status="failed")
+    call = await budgets.reserve(second, "image")
+    await budgets.settle(second, call)
+    with pytest.raises(BudgetExhausted):
+        await budgets.reserve(first, "image")
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, uuid.UUID(root_id))
+        usage = root.state["usage"]
+        assert usage["images"] == usage["image_completed"] == 1
+        assert usage["image_attempts"] == 5
+        assert usage["image_failed"] == 4
+        assert usage["image_reserved"] == 0
+        if delivery:
+            shared = await session.get(AgentDelivery, uuid.UUID(root.input["delivery_id"]))
+            assert shared.state["usage"]["images"] == 1
+            assert shared.state["usage"]["image_failed"] == 4
+
+
+async def test_legacy_image_quota_failure_can_resume_into_confirmation(client, monkeypatch):
+    headers, base, root_id, (first, second) = await seed(client, monkeypatch, delivery=False)
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, uuid.UUID(root_id))
+        first = await session.get(AgentRun, first.id)
+        second = await session.get(AgentRun, second.id)
+        first.stage = second.stage = "image"
+        first.status, first.finish_reason = "cancelled", "root_stopped"
+        second.status, second.finish_reason = "budget_exhausted", "budget_exhausted"
+        root.status = "failed"
+        root.state = {
+            **root.state,
+            "usage": {**root.state["usage"], "images": 16},
+            "image": {root.input["pages"][0]["id"]: str(first.id)},
+            "reviews": {root.input["pages"][0]["id"]: str(second.id)},
+        }
+        for status in ["resend_authorized"] * 15 + ["reserved"]:
+            session.add(
+                AgentCall(
+                    root_run_id=root.id,
+                    run_id=first.id,
+                    kind="image",
+                    status=status,
+                    reserved_tokens=0,
+                    data={"fencing_token": 1},
+                )
+            )
+        await session.commit()
+    path = base + f"/agent-runs/{root_id}"
+    public = (await client.get(path, headers=headers)).json()
+    assert public["usage"]["images"] == 0
+    assert public["usage"]["image_uncertain"] == 1
+    assert public["usage"]["image_resends"] == 15
+    assessment = (await client.get(path + "/recovery", headers=headers)).json()
+    assert assessment["eligible"], assessment
+    retry = await client.post(
+        path + "/retry", headers=headers, json={"request_key": "repair-image-quota"}
+    )
+    assert retry.status_code == 202, retry.text
+    assert retry.json()["status"] == "waiting_user"
+    assert retry.json()["pending_image_decisions"] == 1
+    async with async_session_factory() as session:
+        child = await session.get(AgentRun, first.id)
+        assert child.status == "waiting_user"
+        calls = list(await session.scalars(select(AgentCall).where(AgentCall.run_id == first.id)))
+        assert len(calls) == 16
+        assert sum(c.status == "external_outcome_unknown" for c in calls) == 1
