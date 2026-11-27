@@ -110,7 +110,16 @@ export default function CreatePage() {
   const busy = start.isPending || workspace.send.isPending || workspace.sendBatch.isPending || workspace.decision.isPending || workspace.rollback.isPending
   const localRoot = capability.data?.enabled ? capability.data.root : null
   const turns = batchId ? batch?.runs ?? [] : workspace.turns.data ?? []
-  const artifactsByRun = new Map(turns.map((run) => [run.id, workspaceArtifacts(run)]))
+  const removedArtifacts: WorkspaceArtifact[] = []
+  const artifactsByRun = new Map(turns.map((run) => {
+    const removed = new Set(run.removed_artifact_file_ids)
+    const available = workspaceArtifacts(run).filter((artifact) => {
+      if (!removed.has(artifact.fileId)) return true
+      removedArtifacts.push(artifact)
+      return false
+    })
+    return [run.id, available]
+  }))
   const entries = Array.from(artifactsByRun.values()).reverse().flat()
   const previews = new Map(entries.filter((item) => item.preview?.pages.length).map((item) => [item.fileId, item]))
   const artifacts = entries.map((item) => {
@@ -119,16 +128,17 @@ export default function CreatePage() {
       ? { ...item, preview: source.preview, previewRunId: source.runId } : item
   })
   const previewScope = batchId ?? turns[0]?.id ?? ''
+  const linkedArtifactRemoved = removedArtifacts.some((item) => item.key === linkedArtifactKey)
   const selectedArtifact = (
     previewSelection?.scope === previewScope
       ? artifacts.find((item) => item.key === previewSelection.artifactKey)
       : undefined
-  ) ?? artifacts.find((item) => item.key === linkedArtifactKey)
-    ?? artifacts.find((item) => item.preview?.pages.length) ?? artifacts[0]
+  ) ?? (linkedArtifactRemoved ? undefined : artifacts.find((item) => item.key === linkedArtifactKey)
+    ?? artifacts.find((item) => item.preview?.pages.length) ?? artifacts[0])
   const previewLine = previewSelection?.scope === previewScope && previewSelection.artifactKey === selectedArtifact?.key
     ? previewSelection.line : selectedArtifact?.key === linkedArtifactKey ? linkedLine : undefined
   const linkRequestedPane = useMemo(() => linkedArtifactKey ? { pane: 'preview' as const, key: 0 } : undefined, [linkedArtifactKey])
-  const previewAvailable = !!(batchId || plugin || pandoc || template || files.length || picks.length || artifacts.length ||
+  const previewAvailable = !!(batchId || plugin || pandoc || template || files.length || picks.length || artifacts.length || linkedArtifactRemoved ||
     turns.some((run) => run.request.file_ids.length || run.request.template_id ||
       (run.result.agent && run.result.agent !== 'text-assistant') ||
       (run.request.plugin && run.request.plugin !== 'auto') ||
@@ -231,7 +241,7 @@ export default function CreatePage() {
               <WorkspaceRunResult run={run} onCancel={() => workspace.cancel.mutate(run.id)}
                 cancelling={workspace.cancel.isPending}
                 artifacts={artifactsByRun.get(run.id) ?? []} selectedArtifact={selectedArtifact?.key} onOpenArtifact={onOpenArtifact}
-                linkableArtifacts={artifacts}
+                linkableArtifacts={artifacts} removedArtifacts={removedArtifacts}
                 artifactHref={(artifact, line) => workspaceArtifactHref(artifact, { batch: batchId, line })}
                 actionBusy={busy || running} rollbackRun={turns.find((item) => item.id === run.result.local_action?.rollback_id)}
                 onDecision={(approve) => workspace.decision.mutate({ id: run.id, approve })}
@@ -371,6 +381,7 @@ export default function CreatePage() {
   </>}>
     {previewAvailable && <WorkspaceFilePreview artifacts={artifacts} selected={selectedArtifact}
       running={running || busy || awaitingApproval} downloadError={downloadError} onSelect={onOpenArtifact}
+      removed={!selectedArtifact && (linkedArtifactRemoved || removedArtifacts.length > 0 && artifacts.length === 0)}
       onDownload={onDownload} onUseFile={onUseFile} line={previewLine} localEnabled={!!localRoot}
       onRender={!batchId ? (artifact) => workspace.send.mutate({
         instruction: '', files: [], picks: [{ id: artifact.fileId, name: artifact.filename }], renderOnly: true,

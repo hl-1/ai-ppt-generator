@@ -107,6 +107,10 @@ class RunInfo(BaseModel):
     updated_at: datetime
 
 
+class ConversationRunInfo(RunInfo):
+    removed_artifact_file_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
 class ConversationInfo(BaseModel):
     id: uuid.UUID
     run_id: uuid.UUID

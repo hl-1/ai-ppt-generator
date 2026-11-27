@@ -19,6 +19,7 @@ from app.engine.documents.common import (
 from app.engine.documents.render import PANDOC_READERS
 from app.engine.documents.word import WordContent
 from app.infrastructure.storage import get_storage
+from app.modules.documents.artifact_visibility import removed_artifacts
 from app.modules.documents.models import DocumentBatch, DocumentFile, DocumentRun
 from app.modules.documents.operations import OPERATION_MODES, operation_arguments, operation_schema
 from app.modules.documents.schemas import (
@@ -27,6 +28,7 @@ from app.modules.documents.schemas import (
     BatchRequest,
     BatchSummary,
     ConversationInfo,
+    ConversationRunInfo,
     FileInfo,
     OperationRequest,
     RunInfo,
@@ -536,20 +538,18 @@ async def list_conversations(session: SessionDep, current_user: CurrentUser):
     ]
 
 
-@router.get("/runs/{run_id}/conversation", response_model=list[RunInfo])
+@router.get("/runs/{run_id}/conversation", response_model=list[ConversationRunInfo])
 async def get_conversation(run_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
     latest = await _owned(session, current_user.id, run_id)
     root = latest.request.get("conversation_id") or str(latest.id)
+    conversation = (
+        func.coalesce(DocumentRun.request["conversation_id"].astext, cast(DocumentRun.id, String))
+        == root
+    )
     rows = list(
         await session.scalars(
             select(DocumentRun)
-            .where(
-                DocumentRun.user_id == current_user.id,
-                func.coalesce(
-                    DocumentRun.request["conversation_id"].astext, cast(DocumentRun.id, String)
-                )
-                == root,
-            )
+            .where(DocumentRun.user_id == current_user.id, conversation)
             .order_by(DocumentRun.created_at.desc(), DocumentRun.id.desc())
             .limit(30)
         )
@@ -561,7 +561,13 @@ async def get_conversation(run_id: uuid.UUID, session: SessionDep, current_user:
     if rollback_id and uuid.UUID(rollback_id) not in {row.id for row in rows}:
         rollback_row = await _owned(session, current_user.id, uuid.UUID(rollback_id))
         rows.append(rollback_row)
-    return sorted(rows, key=lambda row: (row.created_at, row.id))
+    removed = await removed_artifacts(session, current_user.id, conversation, rows)
+    return [
+        ConversationRunInfo.model_validate(row).model_copy(
+            update={"removed_artifact_file_ids": removed.get(row.id, [])}
+        )
+        for row in sorted(rows, key=lambda row: (row.created_at, row.id))
+    ]
 
 
 @router.get("/runs/{run_id}", response_model=RunInfo)

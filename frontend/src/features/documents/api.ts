@@ -68,6 +68,7 @@ export interface DocumentRun {
   id: string
   created_at: string
   updated_at?: string
+  removed_artifact_file_ids?: string[]
   status: DocumentStatus
   request: {
     mode: DocumentMode; instruction: string; file_ids: string[];

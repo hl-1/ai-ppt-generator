@@ -309,7 +309,11 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
             async with async_session_factory() as session:
                 row = await session.get(DocumentRun, uuid.UUID(revised["id"]))
                 row.status = "partial"
-                row.result = {"agent": "document-editor", "files": [{"file_id": str(revision)}]}
+                row.result = {
+                    "agent": "document-editor",
+                    "previews": [{"file_id": str(revision), "page_count": 1, "pages": [1]}],
+                    "files": [{"file_id": str(unrelated), "filename": target.name}],
+                }
                 await session.commit()
 
             unrelated_reference = await submit("把这个文件删掉", revised["id"], file_id=unrelated)
@@ -349,6 +353,44 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
                 f"{base}/runs", headers=headers, json={**reply, "request_key": str(uuid.uuid4())}
             )
             assert stale.status_code == 409
+
+            # Link to the older render turn, as a copied preview URL does.
+            async def preview_visibility():
+                response = await client.get(
+                    f"{base}/runs/{revised['id']}/conversation", headers=headers
+                )
+                assert response.status_code == 200, response.text
+                turns = {turn["id"]: turn for turn in response.json()}
+                return {
+                    key: turns[key]["removed_artifact_file_ids"]
+                    for key in (saved["id"], revised["id"])
+                }
+
+            visible = {saved["id"]: [], revised["id"]: []}
+            assert await preview_visibility() == visible
+            # The attached file and the explicit deletion target need not be related.
+            deletion = await submit(f"删除 {target}", revised["id"], file_id=unrelated)
+            assert deletion["status"] == "waiting_user", deletion["result"]
+            approved = await client.post(
+                f"{base}/local-files/runs/{deletion['id']}/decision",
+                headers=headers,
+                json={"approve": True},
+            )
+            assert approved.status_code == 200, approved.text
+            deletion_id = approved.json()["id"]
+            await execute_document_run({}, deletion_id)
+            assert not target.exists()
+            assert await preview_visibility() == {
+                saved["id"]: [str(original)],
+                revised["id"]: [str(revision)],
+            }
+            restored = await client.post(
+                f"{base}/local-files/runs/{deletion_id}/rollback", headers=headers
+            )
+            assert restored.status_code == 200, restored.text
+            await execute_document_run({}, restored.json()["id"])
+            assert target.read_text() == "local copy"
+            assert await preview_visibility() == visible
     finally:
         await close_arq_pool()
 

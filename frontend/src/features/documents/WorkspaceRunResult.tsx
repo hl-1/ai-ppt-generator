@@ -9,12 +9,13 @@ import { DocumentRunActivity } from './DocumentRunActivity'
 import { cn } from '@/lib/utils'
 import { artifactLink, type WorkspaceArtifact } from './workspaceArtifacts'
 
-export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, linkableArtifacts, artifactHref, onDecision, onReply, onRollback, actionBusy, rollbackRun }: {
+export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, linkableArtifacts, removedArtifacts, artifactHref, onDecision, onReply, onRollback, actionBusy, rollbackRun }: {
   run: DocumentRun; cancelling: boolean; onCancel: () => void;
   onDecision: (approve: boolean) => void; onRollback: () => void; actionBusy: boolean; rollbackRun?: DocumentRun;
   onReply?: (value: string) => void;
   artifacts: WorkspaceArtifact[]; selectedArtifact?: string; onOpenArtifact: (artifact: WorkspaceArtifact, line?: number) => void;
-  linkableArtifacts: WorkspaceArtifact[]; artifactHref: (artifact: WorkspaceArtifact, line?: number) => string;
+  linkableArtifacts: WorkspaceArtifact[]; removedArtifacts: WorkspaceArtifact[];
+  artifactHref: (artifact: WorkspaceArtifact, line?: number) => string;
 }) {
   const [reply, setReply] = useState('')
   const needsPath = run.result.pending_input?.kind === 'local_delete_path' || run.result.local_clarification === 'delete_path'
@@ -38,11 +39,12 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
       <DocumentRunActivity run={run} />
       {(activeDocumentRun(run) || waiting) && <TaskStopControl pending={cancelling} onStop={onCancel} />}
       {run.result.message && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml
-        urlTransform={(url) => linkedArtifact(url) ? url : defaultUrlTransform(url)} components={{
+        urlTransform={(url) => linkedArtifact(url) || artifactLink(url, removedArtifacts) ? url : defaultUrlTransform(url)} components={{
         img: ({ alt }) => <span>{alt}</span>,
         a: ({ href, children }) => {
           const link = linkedArtifact(href)
           if (link) return <a {...fileLink(link.artifact, link.line)} className="text-accent hover:underline">{children}</a>
+          if (artifactLink(href, removedArtifacts)) return <span title="文件已移入恢复区">{children}</span>
           return href && !/^\/(?:Users|home)\//.test(href) ? <a href={href}>{children}</a> : <span>{children}</span>
         },
       }}>{run.result.message}</Markdown></div>}
