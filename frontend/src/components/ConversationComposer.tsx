@@ -14,7 +14,7 @@ import { matchingSkills, parseSkillCommand, type PresentationSkill } from '@/fea
 export function ConversationComposer({
   value, onChange, onSend, disabled, busy, placeholder, onFiles, selectedSkill, onSkillChange,
   sendLabel = '发送', canSend = !!value.trim(), ariaLabel = '对话输入',
-  maxLength = 20100, beforeInput, textareaRef, hint, plugin, onPluginChange, onTemplates, onBatch,
+  maxLength = 20100, beforeInput, textareaRef, hint, plugin, onPluginChange, onTemplates, onBatch, toolbar, localFilesEnabled = false,
 }: {
   value: string
   onChange: (value: string) => void
@@ -36,6 +36,8 @@ export function ConversationComposer({
   onPluginChange?: (id: WorkspacePlugin | undefined) => void
   onTemplates?: () => void
   onBatch?: () => void
+  toolbar?: ReactNode
+  localFilesEnabled?: boolean
 }) {
   const choosingModel = useIsMutating({ mutationKey: ['model-selection'] }) > 0
   const sendDisabled = !canSend || disabled || busy || choosingModel
@@ -152,7 +154,7 @@ export function ConversationComposer({
                 {onBatch && <MenuItem icon={FileStack} onSelect={() => { close(); onBatch() }}>批量处理文件</MenuItem>}
                 {onPluginChange && <div role="group" aria-label="插件" className="mt-1 border-t border-line pt-1.5">
                   <p className="px-3 py-1.5 text-xs text-ink-muted" aria-hidden="true">插件</p>
-                  {(Object.keys(workspacePlugins) as WorkspacePlugin[]).map((id) => {
+                  {(Object.keys(workspacePlugins) as WorkspacePlugin[]).filter((id) => id !== 'local-files' || localFilesEnabled).map((id) => {
                     const item = workspacePlugins[id]
                     return <button key={id} type="button" role="menuitemradio" aria-checked={id === plugin}
                       className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left hover:bg-surface-soft aria-checked:bg-surface-soft"
@@ -166,6 +168,7 @@ export function ConversationComposer({
               </>
             )}
           </MenuPopover>
+          {toolbar}
           <div className="ml-auto flex items-center gap-2">
             <span className="composer-key-hint whitespace-nowrap text-[11px] text-ink-muted">Shift + Enter 换行</span>
             <ModelPicker disabled={disabled || busy} />

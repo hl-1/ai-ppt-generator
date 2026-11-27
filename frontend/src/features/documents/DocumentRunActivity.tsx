@@ -5,7 +5,7 @@ import { activeDocumentRun, type DocumentRun } from './api'
 
 export function DocumentRunActivity({ run }: { run: DocumentRun }) {
   const active = activeDocumentRun(run)
-  const [open, setOpen] = useState(active)
+  const [open, setOpen] = useState(active || run.status === 'waiting_user')
   // Historical document events were saved in order without sequence numbers.
   const events: ActivityEvent[] = run.events.map((event, index) => ({ ...event, seq: event.seq ?? index + 1 }))
   const role = run.result.agent ?? run.events.find((event) => event.type === 'agent_selected')?.agent
@@ -14,7 +14,7 @@ export function DocumentRunActivity({ run }: { run: DocumentRun }) {
     : ''
   const failure = run.result.code ? { code: run.result.code } : undefined
 
-  return <ActivityDisclosure status={run.status} active={active} open={open} onOpenChange={setOpen}
+  return <ActivityDisclosure status={run.status} active={active || run.status === 'waiting_user'} open={open} onOpenChange={setOpen}
     duration={duration} failure={failure}>
     <ActivityRows events={events} status={run.status} active={active} runId={run.id}
       role={role} loadedSkills={run.result.skill ? [run.result.skill] : []} showSkill failure={failure} />

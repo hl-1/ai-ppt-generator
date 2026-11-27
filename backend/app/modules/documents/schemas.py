@@ -5,8 +5,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 Mode = Literal["read", "create", "edit", "convert", "pdf", "render"]
-Plugin = Literal["auto", "documents", "pdf", "spreadsheets", "presentations"]
-Status = Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
+Plugin = Literal["auto", "documents", "pdf", "spreadsheets", "presentations", "local-files"]
+Status = Literal["queued", "running", "completed", "partial", "failed", "cancelled", "waiting_user"]
 ACTIVE = ("queued", "running")
 TOOLS = {
     "read": {"read_document"},
@@ -37,6 +37,7 @@ class RunRequest(BaseModel):
     request_key: uuid.UUID
     mode: Mode | Literal["auto"]
     plugin: Plugin = "auto"
+    local_permission: Literal["ask", "auto", "full"] = "ask"
     parent_run_id: uuid.UUID | None = None
     instruction: str = Field(max_length=12000)
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=12)

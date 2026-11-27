@@ -671,6 +671,20 @@ summary.activity-entity-row:hover { background: var(--color-surface-soft); }
   max-height: 100%;
   aspect-ratio: 16 / 9;
 }
+.document-preview-stage {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.document-preview-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.document-preview-thumbnail {
+  width: 88px;
+}
 .image-deck-notices {
   max-height: 25%;
   overflow-y: auto;

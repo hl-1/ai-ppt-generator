@@ -35,7 +35,7 @@ from app.modules.documents.storage import file_key, preview_key, safe_filename
 from app.modules.documents.templates import find_template
 from app.modules.documents.templates import router as templates_router
 from app.modules.projects.router import CurrentUser, QueueDep, SessionDep
-from app.worker.isolation import stop_key
+from app.worker.isolation import signal_stop, wait_stopped
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 router.include_router(templates_router)
@@ -192,7 +192,7 @@ async def _prepare_run(session, user_id, body: RunRequest):
         parent = await _owned(session, user_id, body.parent_run_id)
         if parent.request.get("batch_id") or parent.request.get("operation"):
             raise HTTPException(422, "该任务不属于对话")
-        if parent.status in ACTIVE:
+        if parent.status in (*ACTIVE, "waiting_user"):
             raise HTTPException(409, "请等上一条任务完成后再继续")
     request["conversation_id"] = (
         str(identifier)
@@ -221,6 +221,7 @@ async def start_run(
         previous = {key: value for key, value in row.request.items() if key in request}
         defaults = {
             "plugin": "auto",
+            "local_permission": "ask",
             "parent_run_id": None,
             "template_id": None,
             "template_version": None,
@@ -398,6 +399,10 @@ async def start_batch(
             if isinstance(item, OperationRequest):
                 row = await _prepare_operation(session, current_user.id, item)
             else:
+                from app.modules.documents.local_agent import is_local_request
+
+                if is_local_request(item.model_dump(mode="json")):
+                    raise HTTPException(422, "本地文件操作请逐项提交")
                 if item.parent_run_id:
                     raise HTTPException(422, "批量任务应为独立请求")
                 row = await _prepare_run(session, current_user.id, item)
@@ -510,7 +515,14 @@ async def get_conversation(run_id: uuid.UUID, session: SessionDep, current_user:
             .limit(30)
         )
     )
-    return list(reversed(rows))
+    # A recovery link can target an operation older than the recent transcript.
+    if latest.id not in {row.id for row in rows}:
+        rows.append(latest)
+    rollback_id = latest.result.get("local_action", {}).get("rollback_id")
+    if rollback_id and uuid.UUID(rollback_id) not in {row.id for row in rows}:
+        rollback_row = await _owned(session, current_user.id, uuid.UUID(rollback_id))
+        rows.append(rollback_row)
+    return sorted(rows, key=lambda row: (row.created_at, row.id))
 
 
 @router.get("/runs/{run_id}", response_model=RunInfo)
@@ -518,35 +530,52 @@ async def get_run(run_id: uuid.UUID, session: SessionDep, current_user: CurrentU
     return await _owned(session, current_user.id, run_id)
 
 
+@router.post("/runs/{run_id}/force-stop", response_model=RunInfo)
 @router.post("/runs/{run_id}/cancel", response_model=RunInfo)
 async def cancel_run(
     run_id: uuid.UUID, session: SessionDep, current_user: CurrentUser, queue: QueueDep
 ):
-    row = await _owned(session, current_user.id, run_id, lock=True)
-    if row.status in ACTIVE:
+    return await _force_stop_run(session, current_user.id, queue, run_id)
+
+
+async def _force_stop_run(session, user_id, queue, run_id):
+    row = await _owned(session, user_id, run_id, lock=True)
+    if row.status == "waiting_user":
         _mark_cancelled(row)
         await session.commit()
         await session.refresh(row)
-        await _signal_cancel(queue, [run_id])
+        return row
+    if row.status not in ACTIVE:
+        execution_id = row.result.get("local_action", {}).get("execution_id")
+        if execution_id:
+            await session.commit()
+            return await _force_stop_run(session, user_id, queue, uuid.UUID(execution_id))
+        return row
+    # Release the row lock before waiting for the isolated worker to exit.
+    await session.commit()
+    scope = {f"document:{run_id}"}
+    try:
+        await signal_stop(queue, scope)
+        stopped = await wait_stopped(queue, run_id, scope)
+    except RedisError as error:
+        raise HTTPException(503, "暂时无法确认进程已终止，请重试") from error
+    if not stopped:
+        raise HTTPException(503, "进程尚未确认终止，请重试")
+    row = await _owned(session, user_id, run_id, lock=True)
+    await session.refresh(row)
+    if row.status in (*ACTIVE, "waiting_user"):
+        _mark_cancelled(row)
+        await session.commit()
+        await session.refresh(row)
     return row
 
 
 def _mark_cancelled(row):
     row.status = "cancelled"
-    row.result = {"message": "任务已取消", "retryable": True}
-
-
-async def _signal_cancel(queue, identifiers):
-    try:
-        async with queue.pipeline(transaction=True) as pipe:
-            for identifier in identifiers:
-                key = stop_key(f"document:{identifier}")
-                pipe.set(key, "1", ex=1800)
-                pipe.publish(key, "stop")
-            await pipe.execute()
-    except RedisError:
-        # The worker's checkpoints also observe durable cancellation.
-        pass
+    action = row.result.get("local_action")
+    if action and action.get("state") == "pending":
+        row.result = {**row.result, "local_action": {**action, "state": "rejected"}}
+    row.result = {**row.result, "message": "任务已终止", "retryable": True}
 
 
 @router.post("/batches/{batch_id}/cancel", response_model=BatchInfo)
@@ -557,19 +586,11 @@ async def cancel_batch(
     queue: QueueDep,
 ):
     batch = await _get_batch(session, current_user.id, batch_id)
-    rows = await _batch_rows(session, batch, lock=True)
-    cancelled = []
-    for row in rows:
-        if row.status in ACTIVE:
-            _mark_cancelled(row)
-            cancelled.append(row.id)
-    await session.commit()
-    if cancelled:
-        for row in rows:
-            if row.id in cancelled:
-                await session.refresh(row)
-        await _signal_cancel(queue, cancelled)
-    return _batch_info(batch, rows)
+    rows = await _batch_rows(session, batch)
+    active = [row.id for row in rows if row.status in ACTIVE]
+    for identifier in active:
+        await _force_stop_run(session, current_user.id, queue, identifier)
+    return _batch_info(batch, await _batch_rows(session, batch))
 
 
 @router.get("/runs/{run_id}/previews/{file_id}/{page}")

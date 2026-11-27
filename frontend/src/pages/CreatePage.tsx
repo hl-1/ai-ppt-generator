@@ -10,7 +10,10 @@ import { parseSkillCommand } from '@/features/agents/skillCommands'
 import { clearConversationSeed, useConversationSeed } from '@/features/agents/newConversationSeed'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
-import { activeDocumentRun, documentApi, type DocumentTemplate } from '@/features/documents/api'
+import { activeDocumentRun, documentApi, type DocumentTemplate, type LocalPermission } from '@/features/documents/api'
+import { LocalRecoveries } from '@/features/documents/LocalRecoveries'
+import { LocalPermissionPicker } from '@/features/documents/LocalPermissionPicker'
+import { TaskStopControl } from '@/features/agents/ForceStopButton'
 import { TemplatePicker } from '@/features/documents/TemplatePicker'
 import { WorkspaceRunResult } from '@/features/documents/WorkspaceRunResult'
 import { useWorkspaceConversation } from '@/features/documents/useWorkspaceConversation'
@@ -24,6 +27,8 @@ export default function CreatePage() {
   const thread = params.get('thread')
   const batchId = params.get('batch')
   const workspace = useWorkspaceConversation(thread, batchId)
+  const capability = useQuery({ queryKey: ['local-files-capability'], queryFn: documentApi.localCapability })
+  const [permission, setPermission] = useState<LocalPermission>('ask')
   const catalog = useGenerationMethods()
   const skills = catalog.data ?? []
   const seed = useConversationSeed()
@@ -90,8 +95,10 @@ export default function CreatePage() {
   })
   const recentBatches = useQuery({ queryKey: ['workspace-batches'], queryFn: documentApi.batches, enabled: batchMode })
   const batch = workspace.batch.data
-  const running = activeDocumentRun(workspace.latest) || !!batch?.runs.some(activeDocumentRun)
-  const busy = start.isPending || workspace.send.isPending || workspace.sendBatch.isPending
+  const running = !!workspace.turns.data?.some(activeDocumentRun) || !!batch?.runs.some(activeDocumentRun)
+  const awaitingApproval = !!workspace.turns.data?.some((run) => run.status === 'waiting_user')
+  const busy = start.isPending || workspace.send.isPending || workspace.sendBatch.isPending || workspace.decision.isPending || workspace.rollback.isPending
+  const localRoot = capability.data?.enabled ? capability.data.root : null
   const turns = batchId ? batch?.runs ?? [] : workspace.turns.data ?? []
   const conversationTitle = turns[0]?.request.instruction.slice(0, 45)
   const lastStatus = workspace.latest?.status
@@ -103,7 +110,7 @@ export default function CreatePage() {
   }, [cache, lastStatus, running, thread])
 
   const send = () => {
-    if (busy || running) return
+    if (busy || running || awaitingApproval) return
     if (batchMode) {
       workspace.sendBatch.mutate({ instruction: draft.trim(), files, picks, plugin, template }, {
         onSuccess: () => {
@@ -127,7 +134,7 @@ export default function CreatePage() {
       && skills.some((item) => item.id === 'codex-ppt')) {
       start.mutate({ skill: 'codex-ppt', instruction: draft.trim() })
     } else {
-      workspace.send.mutate({ instruction: draft.trim(), files, picks, plugin, template }, {
+      workspace.send.mutate({ instruction: draft.trim(), files, picks, plugin, template, permission }, {
         onSuccess: () => { setTemplatesOpen(false); setTemplate(undefined) },
       })
     }
@@ -143,7 +150,7 @@ export default function CreatePage() {
     draftInput.current?.focus()
   }
   const sendError = workspace.send.error || workspace.sendBatch.error
-  const messageError = start.error || sendError || workspace.turns.error || workspace.cancel.error || workspace.batch.error || workspace.cancelBatch.error
+  const messageError = start.error || sendError || workspace.turns.error || workspace.cancel.error || workspace.batch.error || workspace.cancelBatch.error || workspace.decision.error || workspace.rollback.error
   const showWelcome = !thread && !batchId && !chooseSkill && !start.isError && !sendError
   return <WorkspaceLayout previewAvailable={false} chat={<>
     <ConversationHeader title={batchId ? '批量处理文件' : conversationTitle || '新建对话'} showStatus={false} badge={null} busy={busy || running}
@@ -160,8 +167,7 @@ export default function CreatePage() {
             <div><p className="whitespace-pre-wrap text-sm">{turns[0].request.instruction}</p>
               <p className="mt-1 text-xs text-ink-muted">已结束 {turns.filter((run) => !activeDocumentRun(run)).length}/{turns.length} 项</p>
             </div>
-            {running && <button type="button" disabled={workspace.cancelBatch.isPending} onClick={() => workspace.cancelBatch.mutate(batch.id)}
-              className="shrink-0 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-soft disabled:opacity-40">取消未完成任务</button>}
+            {running && <TaskStopControl pending={workspace.cancelBatch.isPending} onStop={() => workspace.cancelBatch.mutate(batch.id)} />}
           </div>}
           {turns.map((run) => <section key={run.id} className="space-y-4">
             <div className="flex justify-end">
@@ -171,7 +177,11 @@ export default function CreatePage() {
             </div>
             <AssistantMessage author={workspaceAgents[run.result.agent ?? run.events.find((event) => event.agent)?.agent ?? ''] ?? 'AI 助手'}>
               <WorkspaceRunResult run={run} onCancel={() => workspace.cancel.mutate(run.id)}
-                cancelling={workspace.cancel.isPending} onDownload={onDownload} onUseFile={onUseFile} />
+                cancelling={workspace.cancel.isPending} onDownload={onDownload} onUseFile={onUseFile}
+                findArtifact={(fileId) => artifacts.find((item) => item.fileId === fileId)}
+                actionBusy={busy || running} rollbackRun={turns.find((item) => item.id === run.result.local_action?.rollback_id)}
+                onDecision={(approve) => workspace.decision.mutate({ id: run.id, approve })}
+                onRollback={() => workspace.rollback.mutate(run.id)} />
             </AssistantMessage>
           </section>)}
           <div ref={transcriptEnd} />
@@ -192,17 +202,22 @@ export default function CreatePage() {
         </div>}
       </div>
     </div>
-    <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy} disabled={running}
+    <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy} disabled={running || awaitingApproval}
+      localFilesEnabled={!!localRoot && !batchMode}
+      toolbar={localRoot && !batchMode && <><LocalPermissionPicker value={permission} onChange={setPermission} root={localRoot} disabled={busy || running || awaitingApproval} />
+        <LocalRecoveries onOpenRun={(id) => navigate(`/create?thread=${id}`)} /></>}
       textareaRef={draftInput} maxLength={selectedSkill ? 20100 : 12000}
       placeholder={plugin ? `${workspacePlugins[plugin].label} · 说说你想做什么…` : '输入消息，或添加文件…'}
       plugin={plugin} onPluginChange={(id) => {
         setPlugin(id)
+        if (id === 'local-files') setBatchMode(false)
         if (id) { setSelectedSkill(undefined); setChooseSkill(false) }
         if (id !== 'documents' && id !== 'pdf') setTemplate(undefined)
       }}
       onTemplates={() => setTemplatesOpen((open) => !open)}
       onBatch={() => {
         setBatchMode((open) => !open)
+        if (plugin === 'local-files') setPlugin(undefined)
         setSelectedSkill(undefined); setChooseSkill(false)
       }}
       selectedSkill={selectedSkill} onSkillChange={(id) => {

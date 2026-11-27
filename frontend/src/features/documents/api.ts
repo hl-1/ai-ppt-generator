@@ -4,7 +4,7 @@ import { filenameFromDisposition, saveBlob } from '@/lib/download'
 import type { ActivityEvent } from '@/features/agents/activity'
 
 export type DocumentMode = 'auto' | 'read' | 'create' | 'edit' | 'convert' | 'pdf' | 'render'
-export type DocumentStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled'
+export type DocumentStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled' | 'waiting_user'
 
 export interface DocumentFile {
   id: string
@@ -39,6 +39,25 @@ interface Output {
   visual?: VisualReport
 }
 
+export type LocalPermission = 'ask' | 'auto' | 'full'
+export interface LocalAction {
+  operation: 'list' | 'read' | 'save' | 'mkdir' | 'delete'
+  path: string
+  state: 'pending' | 'ready' | 'submitted' | 'rejected' | 'executing' | 'done' | 'rolled_back'
+  directory?: boolean
+  rollback?: boolean
+  rollback_id?: string
+  execution_id?: string
+  recovery_path?: string
+}
+
+export interface LocalRecovery {
+  id: string
+  status: DocumentStatus
+  created_at: string
+  action: LocalAction
+}
+
 export interface DocumentRun {
   id: string
   created_at: string
@@ -48,7 +67,7 @@ export interface DocumentRun {
     mode: DocumentMode; instruction: string; file_ids: string[];
     plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string;
     template_id?: string; template_version?: number;
-    input_filenames?: string[];
+    input_filenames?: string[]; local_permission?: LocalPermission;
   }
   events: (Omit<ActivityEvent, 'seq'> & { seq?: number; agent?: string })[]
   result: {
@@ -60,6 +79,10 @@ export interface DocumentRun {
     files?: Output[]
     previews?: VisualReport[]
     issues?: string[]
+    local_action?: LocalAction
+    local_entries?: { name: string; directory: boolean; size: number }[]
+    local_preview?: string
+    local_truncated?: boolean
   }
 }
 
@@ -98,7 +121,11 @@ export const documentApi = {
   },
   start: (body: DocumentRun['request'] & { request_key: string }) =>
     request<DocumentRun>(`${base}/runs`, { method: 'POST', body: JSON.stringify(body) }),
-  cancel: (id: string) => request<DocumentRun>(`${base}/runs/${id}/cancel`, { method: 'POST' }),
+  cancel: (id: string) => request<DocumentRun>(`${base}/runs/${id}/force-stop`, { method: 'POST' }),
+  localRecoveries: (offset: number) => request<LocalRecovery[]>(`${base}/local-files/recoveries?offset=${offset}`),
+  localCapability: () => request<{ enabled: boolean; root: string | null }>(`${base}/local-files/capability`),
+  localDecision: (id: string, approve: boolean) => request<DocumentRun>(`${base}/local-files/runs/${id}/decision`, { method: 'POST', body: JSON.stringify({ approve }) }),
+  localRollback: (id: string) => request<DocumentRun>(`${base}/local-files/runs/${id}/rollback`, { method: 'POST' }),
   batches: () => request<BatchSummary[]>(`${base}/batches`),
   batch: (id: string) => request<DocumentBatch>(`${base}/batches/${id}`),
   startBatch: (request_key: string, items: (DocumentRun['request'] & { request_key: string })[]) =>

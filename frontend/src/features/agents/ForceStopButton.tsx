@@ -14,15 +14,22 @@ export function ForceStopButton({ projectId }: { projectId: string }) {
     mutationFn: () => forceStopProjectTasks(projectId),
     onSuccess: () => cache.invalidateQueries({ queryKey: ['projects', projectId] }),
   })
+  return <TaskStopControl pending={stop.isPending} error={stop.error} succeeded={stop.isSuccess}
+    onStop={() => stop.mutate()} />
+}
+
+export function TaskStopControl({ pending, onStop, error, succeeded }: {
+  pending: boolean; onStop: () => void; error?: Error | null; succeeded?: boolean
+}) {
   return <span className="inline-flex flex-wrap items-center gap-2" onClick={(event) => event.stopPropagation()}>
-    <button type="button" aria-label="强制终止当前任务" disabled={stop.isPending}
-      title="立即终止本项目的生成进程与子任务，阻止继续请求模型。第三方已接收请求的计费以其规则为准。"
+    <button type="button" aria-label="强制终止当前任务" disabled={pending}
+      title="终止当前任务的执行进程与子任务"
       className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-negative/30 px-2.5 py-1.5 text-xs font-medium text-negative hover:bg-negative/10 disabled:opacity-50"
-      onClick={(event) => { event.preventDefault(); stop.mutate() }}>
-      {stop.isPending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : <CircleStop aria-hidden="true" className="size-3.5" />}
-      {stop.isPending ? '正在强制终止…' : '强制终止'}
+      onClick={(event) => { event.preventDefault(); onStop() }}>
+      {pending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : <CircleStop aria-hidden="true" className="size-3.5" />}
+      {pending ? '正在强制终止…' : '强制终止'}
     </button>
-    {stop.error && <span role="alert" className="text-xs text-negative">{errorMessage(stop.error)}</span>}
-    {stop.isSuccess && <span role="status" className="text-xs text-ink-muted">生成进程已终止</span>}
+    {!!error && <span role="alert" className="text-xs text-negative">{errorMessage(error)}</span>}
+    {succeeded && <span role="status" className="text-xs text-ink-muted">任务进程已终止</span>}
   </span>
 }

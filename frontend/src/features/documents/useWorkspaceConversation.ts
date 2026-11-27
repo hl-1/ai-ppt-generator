@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { useRef } from 'react'
-import { activeDocumentRun, documentApi, type DocumentBatch, type DocumentRun, type DocumentTemplate } from './api'
+import { activeDocumentRun, documentApi, type DocumentBatch, type DocumentRun, type DocumentTemplate, type LocalPermission } from './api'
 import type { WorkspacePlugin } from './plugins'
 
 type FileSelection = { id: string; name: string }
@@ -29,7 +29,7 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     queryFn: () => documentApi.conversation(runId!),
     enabled: !!runId,
     refetchInterval: (query) =>
-      activeDocumentRun(query.state.data?.at(-1)) ? 1200 : false,
+      query.state.data?.some(activeDocumentRun) ? 1200 : false,
   })
   const latest = turns.data?.at(-1)
   const batch = useQuery({
@@ -42,6 +42,7 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     mutationFn: async ({ instruction, plugin, files, picks, template }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate;
     }) => {
+      if (plugin === 'local-files') throw new Error('本地文件操作请逐项提交。')
       const ids = await collectFiles(files, picks)
       if (ids.length < 2 || ids.length > 8) throw new Error('请选择 2–8 个不同的文件。')
       const items = ids.map((id): DocumentRun['request'] => ({
@@ -67,8 +68,8 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     onSuccess: (result) => cache.setQueryData(['workspace-batch', result.id], result),
   })
   const send = useMutation({
-    mutationFn: async ({ instruction, plugin, files, picks, template }: {
-      instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate;
+    mutationFn: async ({ instruction, plugin, files, picks, template, permission }: {
+      instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate; permission?: LocalPermission;
     }) => {
       if (files.length + picks.length > 12) throw new Error('每条消息最多添加 12 个文件。')
       const file_ids = await collectFiles(files, picks)
@@ -78,7 +79,7 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
       }
       const body: DocumentRun['request'] = {
         mode: template ? 'create' : 'auto', plugin: plugin ?? 'auto', instruction: instruction || '阅读这些文件并概括内容。',
-        file_ids, ...(latest ? { parent_run_id: latest.id } : {}),
+        file_ids, local_permission: permission ?? 'ask', ...(latest ? { parent_run_id: latest.id } : {}),
         ...(template ? { template_id: template.template_id, template_version: template.version } : {}),
       }
       const signature = JSON.stringify(body)
@@ -102,7 +103,21 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
         old && { ...old, runs: old.runs.map((item) => item.id === run.id ? run : item) },
       )
       void cache.invalidateQueries({ queryKey: ['workspace-history'] })
+      void cache.invalidateQueries({ queryKey: ['workspace-conversation'] })
+      void cache.invalidateQueries({ queryKey: ['local-recoveries'] })
     },
   })
-  return { turns, latest, send, cancel, batch, sendBatch, cancelBatch }
+  const refreshLocal = async () => {
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ['workspace-conversation'] }),
+      cache.invalidateQueries({ queryKey: ['workspace-history'] }),
+      cache.invalidateQueries({ queryKey: ['local-recoveries'] }),
+    ])
+  }
+  const decision = useMutation({
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) => documentApi.localDecision(id, approve),
+    onSuccess: refreshLocal,
+  })
+  const rollback = useMutation({ mutationFn: documentApi.localRollback, onSuccess: refreshLocal })
+  return { turns, latest, send, cancel, batch, sendBatch, cancelBatch, decision, rollback }
 }

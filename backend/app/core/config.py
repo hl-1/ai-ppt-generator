@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     preview_pdftoppm: str = "pdftoppm"
     document_pandoc: str = "pandoc"
     document_visual_review: bool = True
+    # Local-only access is enabled explicitly for one authenticated owner and directory.
+    local_files_root: str = ""
+    local_files_owner: str = ""
     export_require_preview: bool = False
     jwt_secret: str = "dev-only-insecure-secret-change-me"
     jwt_algorithm: str = "HS256"

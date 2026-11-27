@@ -61,6 +61,7 @@ export function WorkspaceLayout({
   chatLabel = '对话',
   paneRequest,
   previewAvailable = true,
+  previewLabel = '演示文稿工作区',
 }: {
   chat: ReactNode
   children: ReactNode
@@ -70,18 +71,17 @@ export function WorkspaceLayout({
   chatLabel?: string
   paneRequest?: { pane: WorkspacePane; key: number }
   previewAvailable?: boolean
+  previewLabel?: string
 }) {
   const [pane, setPane] = useState(initialPane)
   const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_WORKSPACE).matches)
-  const hasPanelActions = !!panelActions
   useEffect(() => {
-    if (!hasPanelActions) return
     const media = window.matchMedia(MOBILE_WORKSPACE)
     const update = () => setMobile(media.matches)
     update()
     media.addEventListener('change', update)
     return () => media.removeEventListener('change', update)
-  }, [hasPanelActions])
+  }, [])
   const [previewOpen, setPreviewOpen] = useState(() => {
     try {
       return localStorage.getItem(PREVIEW_OPEN_KEY) !== 'false'
@@ -240,7 +240,7 @@ export function WorkspaceLayout({
         {header && <div className="workspace-topbar">{header}</div>}
         <div className="workspace-mobile-tabs">
           {!header && <SidebarToggle />}
-          <button type="button" aria-pressed={pane === 'chat'} onClick={() => setPane('chat')}>
+          <button type="button" aria-pressed={!previewAvailable || pane === 'chat'} onClick={() => setPane('chat')}>
             <PanelLeftOpen className="size-3.5" />
             {chatLabel}
           </button>
@@ -280,7 +280,7 @@ export function WorkspaceLayout({
           onDoubleClick={() => setPreferredWidth(null)}
           onKeyDown={handleResizeKey}
         />
-        <section id="workspace-preview" className="workspace-preview" aria-label="演示文稿工作区">
+        <section id="workspace-preview" className="workspace-preview" aria-label={previewLabel}>
           {children}
         </section>
       </div>

@@ -296,5 +296,18 @@
       "check_document"
     ],
     "output": "DocumentWorkflowResult"
+  },
+  "local-file-workflow": {
+    "version": "1.0.0",
+    "description": "在授权的本机目录内管理文件",
+    "tools": [
+      "list_local_files",
+      "read_local_file",
+      "save_local_file",
+      "create_local_directory",
+      "delete_local_file",
+      "rollback_local_file"
+    ],
+    "output": "LocalFileResult"
   }
 }

@@ -25,6 +25,7 @@ from app.modules.agents.runtime import (
     model_reservation,
     tool_loop,
 )
+from app.modules.documents.local_agent import is_local_request, run_local_agent
 from app.modules.documents.models import DocumentFile, DocumentRun
 from app.modules.documents.operations import invoke_operation
 from app.modules.documents.quality import review_outputs
@@ -118,6 +119,9 @@ async def _execute(worker, identifier, user_id, request):
     model = worker.get("chat_model")
     cfg = worker.get("chat_model_config") or {}
     api_key = chat_api_key(config=cfg) if cfg else ""
+    if is_local_request(request):
+        await run_local_agent(identifier, user_id, request, inputs, model, api_key)
+        return
     reviewer = None
     if (
         model
@@ -425,7 +429,7 @@ async def _fail(identifier, result):
         row = await session.get(DocumentRun, identifier, with_for_update=True)
         if row is not None and row.status == "running":
             row.status = "failed"
-            row.result = result
+            row.result = {**row.result, **result}
             await session.commit()
 
 
@@ -462,7 +466,11 @@ async def reconcile_document_runs(worker: dict):
             else:
                 if row.status == "running":
                     row.status = "failed"
-                    row.result = {"message": "文档任务已中断，请重试", "retryable": True}
+                    row.result = {
+                        **row.result,
+                        "message": "文档任务已中断，请重试",
+                        "retryable": True,
+                    }
                 if row.pending_keys:
                     try:
                         await remove_pending(row.pending_keys)

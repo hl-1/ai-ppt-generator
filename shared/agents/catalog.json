@@ -166,5 +166,19 @@
       "render_document",
       "check_document"
     ]
+  },
+  "local-file-agent": {
+    "version": "1.0.0",
+    "skills": [
+      "local-file-workflow"
+    ],
+    "allowed_tools": [
+      "list_local_files",
+      "read_local_file",
+      "save_local_file",
+      "create_local_directory",
+      "delete_local_file",
+      "rollback_local_file"
+    ]
   }
 }

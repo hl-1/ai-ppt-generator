@@ -41,6 +41,8 @@ async def main():
             "REDIS_PREFIX": prefix,
             "AGENT_RUNS_ENABLED": "false",
             "MULTI_AGENT_ENABLED": "false",
+            "LOCAL_FILES_ROOT": "",
+            "LOCAL_FILES_OWNER": "",
         }
         python = str(
             ROOT / "backend/.venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

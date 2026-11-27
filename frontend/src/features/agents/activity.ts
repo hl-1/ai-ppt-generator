@@ -7,12 +7,13 @@ export const skillLabels: Record<string, string> = {
   'deck-review': '整稿审核', 'material-research': '资料研究',
   'visual-assets': '视觉素材规划', 'travel-planning': '旅行规划',
   'baoyu-slide-deck': 'Baoyu 幻灯片生成', 'codex-ppt': 'Codex PPT 生成',
-  'document-workflow': '文档处理',
+  'document-workflow': '文档处理', 'local-file-workflow': '本地文件管理',
 }
 
 export const roleLabels: Record<string, string> = {
   coordinator: '统筹智能体', researcher: '资料智能体', content: '内容智能体',
   design: '设计智能体', reviewer: '审核智能体',
+  'local-file-agent': '本地文件 Agent',
   'text-assistant': '文字助手', 'document-editor': '文档 Agent',
   'pdf-editor': 'PDF Agent', 'spreadsheet-editor': '表格 Agent', 'presentation-editor': '演示文稿 Agent',
 }
@@ -58,6 +59,8 @@ export const toolLabels: Record<string, string> = {
   search_web: '搜索网页', read_source: '读取参考资料', generate_image: '生成图片',
   generate_slide_image: '生成页面图片', review_image: '检查页面图片',
   repair_slide_citations: '清理内部编号', validate_slide: '检查页面', review_deck: '检查整稿',
+  list_local_files: '列出本地目录', read_local_file: '读取本地文件', save_local_file: '保存本地文件',
+  create_local_directory: '创建本地目录', delete_local_file: '移入恢复区', rollback_local_file: '回滚本地操作',
   read_document: '读取文件', create_document: '创建文件', edit_document: '编辑文件',
   convert_document: '转换格式', process_pdf: '处理 PDF',
   render_document: '生成页面预览', check_document: '检查文件',
