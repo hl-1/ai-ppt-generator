@@ -1,15 +1,13 @@
 """Strict full-slide image generation. Never fall back to stock or crop slide text."""
 
 import base64
-import json
 from io import BytesIO
-from pathlib import Path
-from urllib.parse import urlparse
 
 import httpx
 from PIL import Image, UnidentifiedImageError
 
 from app.core.config import get_settings
+from app.infrastructure.providers.images.config import image_service_api_key
 
 
 class SlideImageError(ValueError):
@@ -24,21 +22,8 @@ class SlideImageRequestRejected(SlideImageError):
         self.status_code = status_code
 
 
-def api_key() -> str:
-    settings = get_settings()
-    if settings.skill_image_api_key:
-        return settings.skill_image_api_key
-    # 本地沿用用户指定的 Codex 凭证位置；生产必须显式注入，密钥不写入项目。
-    if (
-        settings.app_env != "production"
-        and urlparse(settings.skill_image_base_url).hostname == "codex.wlbclub.com"
-    ):
-        try:
-            value = json.loads((Path.home() / ".codex/auth.json").read_text()).get("OPENAI_API_KEY")
-            return value if isinstance(value, str) else ""
-        except (OSError, ValueError):
-            pass
-    return ""
+def api_key(base_url: str | None = None) -> str:
+    return image_service_api_key(get_settings(), base_url)
 
 
 def model_config() -> dict:
@@ -77,9 +62,9 @@ class SlideImageProvider:
 
     async def generate(self, prompt: str, references: list[bytes] | None = None) -> bytes:
         settings = get_settings()
-        key = api_key()
+        key = api_key(self.config["base_url"])
         if not key:
-            raise SlideImageError("请配置 SKILL_IMAGE_API_KEY；两个 Skill 共用此配置")
+            raise SlideImageError("请配置项目生图服务的 SKILL_IMAGE_API_KEY")
         payload = {key: self.config[key] for key in ("model", "size", "quality", "output_format")}
         payload.update(prompt=prompt, n=1)
         headers = {"Authorization": f"Bearer {key}"}

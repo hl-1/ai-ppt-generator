@@ -78,7 +78,9 @@ async def generate_slide_images(
         )
 
     try:
-        async with asyncio.timeout(get_settings().image_timeout_seconds * len(targets) * 2 + 30):
+        settings = get_settings()
+        image_timeout = settings.skill_image_timeout_seconds + settings.image_timeout_seconds
+        async with asyncio.timeout(image_timeout * len(targets) * 2 + 30):
             async with httpx.AsyncClient(trust_env=False) as client:
                 pipeline = ctx.get("image_pipeline") or create_image_pipeline(
                     client, reserve=reserve

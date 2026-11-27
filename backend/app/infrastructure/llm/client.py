@@ -27,8 +27,9 @@ from app.infrastructure.llm.errors import (
 from app.infrastructure.llm.normalization import model_output_feedback
 from app.infrastructure.llm.skill import (
     create_responses_model,
+    deepseek_api_key,
+    text_model_config,
     unified_api_key,
-    unified_model_config,
 )
 
 T = TypeVar("T", bound=BaseModel)
@@ -43,16 +44,7 @@ _PROMPT = ChatPromptTemplate.from_messages(
 
 
 def chat_model_config(settings: Settings | None = None) -> dict:
-    cfg = settings or get_settings()
-    unified = unified_model_config(cfg)
-    if unified is not None:
-        return unified
-    return {
-        "model": cfg.llm_model,
-        "base_url": cfg.llm_base_url,
-        "thinking_enabled": cfg.llm_thinking_enabled,
-        "timeout": cfg.llm_timeout_seconds,
-    }
+    return text_model_config(settings or get_settings())
 
 
 def chat_api_key(settings: Settings | None = None, *, config: dict | None = None) -> str:
@@ -60,6 +52,8 @@ def chat_api_key(settings: Settings | None = None, *, config: dict | None = None
     config = config or chat_model_config(cfg)
     if config.get("profile") == "unified":
         return unified_api_key(cfg, config)
+    if config.get("profile") == "deepseek":
+        return deepseek_api_key(cfg, config)
     return cfg.llm_api_key if config["base_url"].rstrip("/") == cfg.llm_base_url.rstrip("/") else ""
 
 
@@ -70,7 +64,7 @@ def create_chat_model(
     cfg = settings or get_settings()
     config = config or chat_model_config(cfg)
     api_key = chat_api_key(cfg, config=config)
-    if config.get("profile") == "unified":
+    if config.get("wire_api") == "responses":
         return create_responses_model(config, api_key)
     thinking = config["thinking_enabled"]
     kwargs: dict = {
@@ -104,7 +98,7 @@ class StructuredChatClient:
     """统一读取模型 JSON，再交给各业务结构规范化和校验。"""
 
     def __init__(
-        self, *, model: BaseChatModel, api_key: str, credential_name: str = "LLM_API_KEY"
+        self, *, model: BaseChatModel, api_key: str, credential_name: str = "项目文本模型凭据"
     ) -> None:
         self._model = model
         self._api_key = api_key

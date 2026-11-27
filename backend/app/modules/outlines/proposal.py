@@ -21,7 +21,6 @@ from app.infrastructure.llm.skill import (
     SKILL_METHODS,
     create_skill_chat_model,
     skill_api_key,
-    skill_model_config,
 )
 from app.modules.outlines.inputs import project_input_signature
 from app.modules.outlines.router import QueueDep, SessionDep, generate_outline
@@ -268,13 +267,11 @@ async def generate_outline_proposal(worker: dict, project_id: str, job_id: str):
                 settings = get_settings()
                 if method in SKILL_METHODS:
                     model = worker.get("skill_chat_model") or create_skill_chat_model()
-                    if skill_model_config().get("profile") != "unified":
-                        model = model.model_copy(update={"reasoning": {"effort": "medium"}})
-                    key, credential = skill_api_key(), "SKILL_LLM_API_KEY"
+                    key = skill_api_key()
                 else:
                     model = worker.get("chat_model") or create_chat_model()
-                    key, credential = chat_api_key(settings), "LLM_API_KEY"
-                chat = StructuredChatClient(model=model, api_key=key, credential_name=credential)
+                    key = chat_api_key(settings)
+                chat = StructuredChatClient(model=model, api_key=key)
             draft = await chat.complete(
                 ProposalDraft,
                 system=(

@@ -41,12 +41,14 @@ class GeneratedImageProvider:
         base_url: str,
         api_key: str,
         model: str,
+        quality: str | None = None,
         timeout_seconds: float = 60,
     ) -> None:
         self._client = client
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._model = model
+        self._quality = quality
         self._timeout = timeout_seconds
         self._siliconflow = urlparse(base_url).hostname in {
             "api.siliconflow.cn",
@@ -67,6 +69,8 @@ class GeneratedImageProvider:
                 body["image_size"] = _closest_size(request.aspect_ratio, sizes)
             else:
                 body.update(size=_closest_size(request.aspect_ratio), n=1)
+                if self._quality is not None:
+                    body.update(quality=self._quality, output_format="png")
             response = await self._client.post(
                 f"{self._base_url}/images/generations",
                 headers={"Authorization": f"Bearer {self._api_key}"},

@@ -1,17 +1,21 @@
 import base64
 import json
 import runpy
+from io import BytesIO
 from pathlib import Path
 
 import httpx
 import pytest
 from langchain_openai import ChatOpenAI
+from PIL import Image
 
 from app.core import paths
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.infrastructure.llm import client as llm_client
 from app.infrastructure.providers.images.base import ImageRequest
 from app.infrastructure.providers.images.generated import GeneratedImageProvider
+from app.infrastructure.providers.images.pipeline import create_image_pipeline
+from app.modules.image_decks.provider import SlideImageProvider, model_config
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -48,14 +52,15 @@ async def test_siliconflow_chat_sends_supported_thinking_parameter(monkeypatch, 
             "ChatOpenAI",
             lambda **kwargs: ChatOpenAI(**kwargs, http_async_client=client),
         )
+        base_url = f"https://{host}/v1"
         model = llm_client.create_chat_model(
-            Settings(
-                _env_file=None,
-                llm_api_key="llm-test-key",
-                llm_base_url=f"https://{host}/v1",
-                llm_model="deepseek-ai/DeepSeek-V4.1-Flash",
-                llm_thinking_enabled=enabled,
-            )
+            Settings(_env_file=None, llm_api_key="llm-test-key", llm_base_url=base_url),
+            config={
+                "base_url": base_url,
+                "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+                "thinking_enabled": enabled,
+                "timeout": 60,
+            },
         )
         result = await model.bind(response_format={"type": "json_object"}).ainvoke("Return JSON")
     assert json.loads(result.content) == {"text": "ok"}
@@ -97,31 +102,44 @@ async def test_siliconflow_image_uses_native_size_and_downloads_images_response(
     assert len(calls) == 2
 
 
-async def test_openai_image_request_and_base64_response_remain_supported():
-    image_bytes = b"test-image-bytes"
+async def test_native_and_whole_slide_image_generation_share_flare_settings(monkeypatch):
+    settings = get_settings()
+    for key, value in {
+        "skill_image_base_url": "https://images.example/v1",
+        "skill_image_api_key": "shared-test-key",
+        "skill_image_model": "gpt-image-2.5-flare",
+        "skill_image_quality": "medium",
+        "skill_image_size": "1280x720",
+        "skill_image_timeout_seconds": 123,
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+    output = BytesIO()
+    Image.new("RGB", (1280, 720)).save(output, format="PNG")
+    image_bytes = output.getvalue()
+    bodies = []
 
     def respond(request):
-        assert json.loads(request.content) == {
-            "model": "gpt-image-1",
-            "prompt": "Landscape",
-            "size": "1536x1024",
-            "n": 1,
-        }
+        assert request.url == "https://images.example/v1/images/generations"
+        assert request.headers["Authorization"] == "Bearer shared-test-key"
+        assert request.extensions["timeout"]["read"] == 123
+        bodies.append(json.loads(request.content))
         return httpx.Response(
             200, json={"data": [{"b64_json": base64.b64encode(image_bytes).decode()}]}
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        provider = GeneratedImageProvider(
-            client=client,
-            base_url="https://api.openai.com/v1",
-            api_key="test-key",
-            model="gpt-image-1",
-        )
-        asset = await provider.fetch(
+        native = create_image_pipeline(client=client)
+        asset = await native.fetch(
             ImageRequest(prompt="Landscape", query="land", aspect_ratio=1.5)
         )
+        whole_slide = await SlideImageProvider(model_config(), client).generate("Whole slide")
     assert asset is not None and asset.data == image_bytes
+    assert whole_slide == image_bytes
+    shared = {"model": "gpt-image-2.5-flare", "quality": "medium", "output_format": "png", "n": 1}
+    assert bodies == [
+        {**shared, "prompt": "Landscape", "size": "1536x1024"},
+        {**shared, "prompt": "Whole slide", "size": "1280x720"},
+    ]
 
 
 @pytest.mark.parametrize("mode", ["local", "fallback", "production"])

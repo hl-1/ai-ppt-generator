@@ -10,16 +10,9 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
 
-from app.core.config import get_settings
-from app.core.model_selection import selected_unified_model
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient, chat_api_key, create_chat_model
-from app.infrastructure.llm.errors import (
-    InvalidModelOutputError,
-    LLMNotConfiguredError,
-    LLMUnavailableError,
-)
-from app.infrastructure.llm.skill import SKILL_METHODS, create_skill_chat_model, skill_api_key
+from app.infrastructure.llm.errors import InvalidModelOutputError
 from app.modules.projects.models import Project
 from app.modules.projects.titles import (
     TITLE_PROVIDER_POLICY,
@@ -133,18 +126,11 @@ async def enqueue_project_title(session, project: Project, queue) -> Project:
     return project
 
 
-def _title_chat(ctx: dict, *, use_skill: bool) -> StructuredChatClient:
-    if use_skill:
-        model = ctx.get("skill_chat_model") or create_skill_chat_model()
-        overrides = {"streaming": False}
-        if selected_unified_model(get_settings()) is None:
-            overrides["reasoning"] = {"effort": "low"}
-        model = model.model_copy(update=overrides)
-        key, credential = skill_api_key(), "SKILL_LLM_API_KEY"
-    else:
-        model = ctx.get("chat_model") or create_chat_model()
-        key, credential = chat_api_key(), "LLM_API_KEY"
-    return StructuredChatClient(model=model, api_key=key, credential_name=credential)
+def _title_chat(ctx: dict) -> StructuredChatClient:
+    model = ctx.get("chat_model") or create_chat_model()
+    return StructuredChatClient(
+        model=model.model_copy(update={"streaming": False}), api_key=chat_api_key()
+    )
 
 
 async def _complete_title(chat, payload: dict) -> ConversationTitle:
@@ -186,29 +172,14 @@ async def generate_project_title(ctx: dict, project_id: str, job_id: str):
         payload["nearby_titles"] = [
             plain_title((state or {}).get("title") or title) for title, state in nearby
         ]
-        method = project.generation_method
         _set_state(project, {**state, "status": "running"})
         await session.commit()
     try:
         async with asyncio.timeout(45):
-            if ctx.get("title_chat") is not None:
-                result = await _complete_title(ctx["title_chat"], payload)
-            else:
-                use_skill = method in SKILL_METHODS
-                can_fallback = (
-                    not use_skill
-                    and selected_unified_model(get_settings()) is None
-                    and bool(skill_api_key())
-                )
-                try:
-                    async with asyncio.timeout(15 if can_fallback else 40):
-                        result = await _complete_title(
-                            _title_chat(ctx, use_skill=use_skill), payload
-                        )
-                except (LLMNotConfiguredError, LLMUnavailableError, TimeoutError):
-                    if not can_fallback:
-                        raise
-                    result = await _complete_title(_title_chat(ctx, use_skill=True), payload)
+            chat = ctx.get("title_chat")
+            if chat is None:
+                chat = _title_chat(ctx)
+            result = await _complete_title(chat, payload)
         final = {**state, "status": "ready", **result.model_dump()}
     except Exception as error:
         logger.warning(

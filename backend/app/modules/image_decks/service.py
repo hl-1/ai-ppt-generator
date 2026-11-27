@@ -110,7 +110,7 @@ def public_deck(project) -> dict:
     return state
 
 
-async def create_image_run(session, project, body, *, commit=True):
+async def create_image_run(session, project, body, *, commit=True, retry_of=None):
     from app.core.config import get_settings
     from app.modules.agents.delivery_policy import automatic
     from app.modules.agents.orchestrator import configure, enabled
@@ -144,10 +144,13 @@ async def create_image_run(session, project, body, *, commit=True):
         return await create_edit_run(session, project, body)
     if body.skill == "baoyu-slide-deck" and len(project.outline.pages) > 30:
         raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
-    if body.image_action != "review" and not api_key():
-        raise HTTPException(422, "请先配置 SKILL_IMAGE_API_KEY，两个 Skill 共用此配置")
-    if not skill_api_key():
-        raise HTTPException(422, "请先配置独立的 SKILL_LLM_API_KEY，两个 Skill 不使用默认 LLM 配置")
+    previous = retry_of.input if retry_of else {}
+    image_config = previous.get("model_config") or model_config()
+    text_config = previous.get("text_model_config") or skill_model_config()
+    if body.image_action != "review" and not api_key(image_config["base_url"]):
+        raise HTTPException(422, "请先配置项目生图服务的 SKILL_IMAGE_API_KEY")
+    if not skill_api_key(text_config):
+        raise HTTPException(422, "请先配置当前项目文本模型的凭据")
     if body.image_action == "slide" and not body.slide_id:
         raise HTTPException(422, "请选择要重新生成的页面")
     from app.modules.image_decks.preparation_jobs import stop_react_preparation
@@ -172,7 +175,7 @@ async def create_image_run(session, project, body, *, commit=True):
             "signature": current_signature,
             "sample_approved": False,
             "bundle": bundle(body.skill, project.skill_style),
-            "model_config": model_config(),
+            "model_config": image_config,
         }
     pages_by_id = {p["id"]: p for p in state["pages"]}
     for position, plan in enumerate(project.outline.pages, 1):
@@ -276,7 +279,6 @@ async def create_image_run(session, project, body, *, commit=True):
     saved_design = copy.deepcopy(state.get("design_plan")) if saved else None
     # New runs pick up adapter upgrades; existing runs retain their frozen input.
     current_bundle = bundle(body.skill, project.skill_style)
-    text_config = skill_model_config()
     if (
         state["bundle"] != current_bundle
         or state.get("text_model_config") != text_config
@@ -297,8 +299,8 @@ async def create_image_run(session, project, body, *, commit=True):
     state["bundle"] = current_bundle
     state["text_model_config"] = text_config
     state["outline_contract"] = IMAGE_OUTLINE_CONTRACT
-    if body.image_action == "sample" or (body.skill == "baoyu-slide-deck" and body.regenerate_all):
-        state["model_config"] = model_config()
+    if body.image_action != "review":
+        state["model_config"] = image_config
     for p in state["pages"]:
         if p["id"] in targets:
             p["status"], p["error"] = "pending", None

@@ -3,8 +3,8 @@ from collections.abc import Awaitable, Callable
 import httpx
 
 from app.core.config import get_settings
-from app.infrastructure.providers.images.bailian import BailianImageProvider
 from app.infrastructure.providers.images.base import ImageAsset, ImageProvider, ImageRequest
+from app.infrastructure.providers.images.config import image_service_api_key
 from app.infrastructure.providers.images.errors import ImageFetchError
 from app.infrastructure.providers.images.generated import GeneratedImageProvider
 from app.infrastructure.providers.images.unsplash import UnsplashImageProvider
@@ -62,27 +62,16 @@ def create_image_pipeline(
     reserve: Callable[[str], Awaitable[bool]] | None = None,
 ) -> ImagePipeline:
     settings = get_settings()
-    if settings.image_provider == "bailian":
-        primary: ImageProvider = BailianImageProvider(
-            client=client,
-            api_key=settings.image_api_key,
-            model=settings.image_model,
-            base_url=settings.image_base_url,
-            workspace_id=settings.image_workspace_id,
-            timeout_seconds=settings.image_timeout_seconds,
-        )
-    else:
-        primary = GeneratedImageProvider(
-            client=client,
-            base_url=settings.image_base_url,
-            api_key=settings.image_api_key,
-            model=settings.image_model,
-            timeout_seconds=settings.image_timeout_seconds,
-        )
-
     return ImagePipeline(
         [
-            primary,
+            GeneratedImageProvider(
+                client=client,
+                base_url=settings.skill_image_base_url,
+                api_key=image_service_api_key(settings),
+                model=settings.skill_image_model,
+                quality=settings.skill_image_quality,
+                timeout_seconds=settings.skill_image_timeout_seconds,
+            ),
             UnsplashImageProvider(
                 client=client,
                 access_key=settings.unsplash_access_key,

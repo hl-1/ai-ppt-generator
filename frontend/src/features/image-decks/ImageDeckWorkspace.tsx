@@ -423,12 +423,12 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
                 <div className="space-y-2 text-xs leading-6">
                   {state?.text_configured === false && (
                     <p role="alert" className="text-negative">
-                      Skill 文本模型尚未配置，请配置 SKILL_LLM_API_KEY 后重启 API 和 Worker。
+                      当前文本模型缺少凭据。可切换到已配置的模型。
                     </p>
                   )}
                   {state?.image_configured === false && (
                     <p role="alert" className="text-negative">
-                      整页生图尚未配置，请配置 SKILL_IMAGE_API_KEY 后重启 API 和 Worker。
+                      生图服务缺少凭据，请联系管理员配置。
                     </p>
                   )}
                   {state?.stale && <p className="text-warning">大纲或风格已更新，需重新生成页面。</p>}

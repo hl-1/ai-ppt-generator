@@ -25,11 +25,11 @@
 | --- | --- | --- |
 | `LLM_*` | 标准模式文本规划 | 标准可编辑 |
 | `IMAGE_*` | 原生页面中的配图 | 标准可编辑 |
-| `SKILL_LLM_*` | 大纲、整套设计、逐页提示词、讲稿、图片审稿 | Baoyu 与 Codex PPT 共用 |
-| `SKILL_IMAGE_*` | 完整页面图片 | Baoyu 与 Codex PPT 共用 |
+| 文本模型菜单 | 大纲、整套设计、逐页提示词、讲稿、图片审稿 | 原生模式与两个 Skill 共用 |
+| `SKILL_IMAGE_*` | 原生配图、整页生图和参考图 | 原生模式与两个 Skill 共用 |
 
-两个 Skill 的文本步骤独立使用 `gpt-6.1-sol`，走 Responses 协议及 `xhigh` 推理，
-不修改或回退到默认 `LLM_*`。新多智能体图片任务从已确认清单直接生成协作计划；
+两个 Skill 与原生模式共用模型菜单，默认使用 `gpt-6.2-sol` 轻度，可切换到 `deepseek-flash`。两者都走 Responses 接口。
+新多智能体图片任务从已确认清单直接生成协作计划；
 首次只定义统一视觉系统，逐页构图放到各页设计任务，不先等待全部页面方向完成。
 确认样张后，根据实际样张校准视觉系统，后续任务复用已保存的校准结果。
 单页设计只安排已定稿文案的构图，程序注入准确文案与讲稿，不重复生成内容。
@@ -43,15 +43,16 @@
 生图使用独立并发上限。默认文本 3 槽与图片 3 槽可同时工作，Worker 配置 7 槽（含调度余量），供应商全局准入保持原上限。单页设计失败只影响该页，其他页继续执行。
 图片返回后立即保存并显示预览，检查通过后才标为就绪并允许确认或导出。
 界面显示实际处理阶段、已用时间及当前页面的编排、生图或检查状态。
-生成后仅将实际图片交给独立 GPT 检查文字、截断、重叠和明显风格问题，失败自动重试一次，不再重复来源审核，
+生成后用当前文本模型检查实际图片中的文字、截断、重叠和明显风格问题，失败自动重试一次，不再重复来源审核，
 候选版本和审稿结果均保留。重复失败的页面标记为失败，整份不允许导出。
 已确认样张参与后续整套视觉系统提取与逐页审稿，避免只根据风格名称推测样张效果。
 
 ```dotenv
-SKILL_LLM_API_KEY=
-SKILL_LLM_BASE_URL=https://codex.wlbclub.com
-SKILL_LLM_MODEL=gpt-6.1-sol
-SKILL_LLM_REASONING_EFFORT=xhigh
+UNIFIED_LLM_ENABLED=true
+UNIFIED_LLM_API_KEY=
+UNIFIED_LLM_MODEL=gpt-6.2-sol
+UNIFIED_LLM_REASONING_EFFORT=low
+DEEPSEEK_API_KEY=
 SKILL_LLM_TIMEOUT_SECONDS=300
 SKILL_LLM_STREAMING=true
 SKILL_LLM_CONCURRENCY=3
@@ -66,11 +67,9 @@ SKILL_IMAGE_CONCURRENCY=3
 SKILL_IMAGE_REFERENCES_ENABLED=true
 ```
 
-本地开发、默认供应商且未显式填写 Key 时，两组配置各自从 `~/.codex/auth.json` 的
-`OPENAI_API_KEY` 读取，不写入项目文件。项目不修改 Codex 的 `config.toml`；模型、接口及
-推理强度在自己的 `SKILL_*` 配置中固定。自定义供应商和生产环境均需显式注入
-`SKILL_LLM_API_KEY`、`SKILL_IMAGE_API_KEY`；二者可以不同。
-不会回退使用 `IMAGE_API_KEY` 或 `LLM_API_KEY`。API 与 Worker 需要相同配置和可访问的凭证。
+本地开发使用默认的 Codex 接口时，Sol 与生图服务可从 `~/.codex/auth.json` 读取凭据。
+生产环境显式配置所用文本服务的凭据及 `SKILL_IMAGE_API_KEY`。原生配图和两个 Skill 共用这组生图配置。
+API 与 Worker 需要相同配置和可访问的凭据。
 更改配置后重启本项目 API / Worker。
 
 生成请求使用 OpenAI 兼容 `/images/generations`，包含 model、prompt、n=1、size、quality、

@@ -264,13 +264,7 @@ def travel_input_signature(project: Project) -> str:
     model = chat_model_config(settings)
     payload = {
         "planning_version": 5,
-        "model": model
-        if model.get("profile") == "unified"
-        else {
-            "name": model["model"],
-            "base_url": model["base_url"],
-            "thinking": model["thinking_enabled"],
-        },
+        "model": model,
         "conditions": project.travel_conditions,
         "request": travel_request(project),
         "brief": project.report_brief,

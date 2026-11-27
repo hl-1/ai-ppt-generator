@@ -38,12 +38,9 @@
 - 自动图片整稿使用 `SKILL_DELIVERY_TEXT_CONCURRENCY=10`、`SKILL_DELIVERY_IMAGE_CONCURRENCY=10` 和 `SKILL_DELIVERY_IMAGE_ESTIMATE_SECONDS=70` 做容量估算。单图估时以实际供应商延迟校准。详见 [固定图片工作流](fixed-image-delivery.md)。
 - 前端任务面板：`VITE_AGENT_RUNS_ENABLED` 默认开启；`false` 使用旧同步编辑入口。
 - 认证/跨域：`JWT_SECRET`、`JWT_ALGORITHM`、`JWT_EXPIRE_MINUTES`、`CORS_ORIGINS`。
-- 标准模式文本模型：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_TIMEOUT_SECONDS`。
-- Skill 文本规划：Baoyu 和 Codex PPT 共用 `SKILL_LLM_API_KEY`、`SKILL_LLM_BASE_URL`、`SKILL_LLM_MODEL`、`SKILL_LLM_REASONING_EFFORT`、`SKILL_LLM_TIMEOUT_SECONDS`。默认 `gpt-6.1-sol`，Responses 协议、`xhigh` 推理；大纲、整套设计、逐页提示词、讲稿及图片审稿均走此组，不回退到 `LLM_*`。
-- 统一大模型：在本机环境文件设置 `UNIFIED_LLM_ENABLED=true`，新任务的原生模式、Skill、审稿、旅行研究及配图规划共用 Responses 模型，默认 `UNIFIED_LLM_MODEL=gpt-6.2-sol` 和 `UNIFIED_LLM_REASONING_EFFORT=low`。推理档位也适用于自动整稿和方案讨论。默认 `UNIFIED_LLM_BASE_URL=https://codex.wlbclub.com`、`UNIFIED_LLM_TIMEOUT_SECONDS=300`。本地使用该 HTTPS 服务时可从 Codex 的本机授权读取凭据，也可显式配置 `UNIFIED_LLM_API_KEY`。设为 `false` 并重启 API 和 Worker 即可切回 `LLM_*` 和 `SKILL_LLM_*`。有已保存模型配置的任务继续使用其原配置。
-- 模型菜单由本地的 `UNIFIED_LLM_SELECTION_OWNER` 和 JSON 列表 `UNIFIED_LLM_SELECTABLE_MODELS` 启用。本地菜单提供「6.2 Sol 轻度」和「DeepSeek」，后者启用原有的两组模型配置。选择适用于后续任务，保存在 `.local/runtime/model-selection`。
-- 原生配图：`IMAGE_PROVIDER`、`IMAGE_API_KEY`、`IMAGE_BASE_URL`、`IMAGE_MODEL`、`UNSPLASH_ACCESS_KEY`。
-- Skill 整页生图：Baoyu 和 Codex PPT 共用 `SKILL_IMAGE_API_KEY`、`SKILL_IMAGE_BASE_URL`、`SKILL_IMAGE_MODEL`、`SKILL_IMAGE_SIZE`、`SKILL_IMAGE_QUALITY`；独立于原生配图和文本配置。详细流程与本地凭证读取见 [图片式 Skill](image-deck-skills.md)。
+- 原生模式、两个 Skill、审稿和旅行研究共用文本模型。默认使用 `gpt-6.2-sol`、`low` 和 `UNIFIED_LLM_API_KEY`。DeepSeek 使用官方 Responses 接口的 `deepseek-flash`，优先读取 `DEEPSEEK_API_KEY`，也可复用已指向 `https://api.deepseek.com` 的旧凭据。没有模型菜单时，`UNIFIED_LLM_ENABLED=false` 可选择 DeepSeek。已保存模型快照的任务沿用原模型。
+- 本地用 `UNIFIED_LLM_SELECTION_OWNER` 和 `UNIFIED_LLM_SELECTABLE_MODELS=["gpt-6.2-sol"]` 启用模型菜单。一次选择用于应用后续任务，保存在 `.local/runtime/model-selection`。
+- 原生配图、整页生图和参考图生成统一使用 `SKILL_IMAGE_BASE_URL`、`SKILL_IMAGE_API_KEY` 和 `SKILL_IMAGE_MODEL=gpt-image-2.5-flare`。整页使用 `SKILL_IMAGE_SIZE`，原生配图按版面比例选尺寸。真实景点等需要实景的内容仍可使用图库。详细流程见 [图片式 Skill](image-deck-skills.md)。
 - 旅行：`AMAP_API_KEY`、`QWEATHER_API_HOST`、`QWEATHER_API_KEY`、`FIRECRAWL_API_KEY`，以及 `TRAVEL_*` 超时和并发配置。
 - 视频：`TRAVEL_VIDEO_COOKIE_FILE`、`TRAVEL_VIDEO_ASR_ENABLED`、`TRAVEL_VIDEO_ASR_MODEL` 等。
 - 媒体：`STORAGE_DRIVER=local|cos`、`STORAGE_LOCAL_DIR`、`COS_*`。
@@ -56,11 +53,6 @@
 
 Python 的统一路径定义在 `backend/app/core/paths.py`：字体位于 `backend/fonts/`，
 流程图入口为 `tools/diagram-engine/engine.mjs`，测试报告位于 `.local/reports/`。
-
-硅基流动文本和生图分别使用 `LLM_*` 与 `IMAGE_*` 配置，可填写不同的 API Key。
-两组 `BASE_URL` 均使用 `https://api.siliconflow.cn/v1`，生图设置 `IMAGE_PROVIDER=openai`。
-文本思考开关会映射为硅基流动的 `enable_thinking`，生图适配其 `image_size` 参数和
-`images` 响应格式；`Qwen/Qwen-Image` 使用官方推荐尺寸。
 
 任务层回退需同时关闭后端和前端开关，并先完成或取消活动任务。
 生产保留既有 Redis 命名空间（原来无前缀时设置 `REDIS_PREFIX=`），不要直接切换队列前缀。

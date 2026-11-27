@@ -520,38 +520,19 @@ async def test_deepseek_retries_once_when_model_returns_wrong_page_count() -> No
 
 
 def test_create_chat_model_disables_thinking_by_default() -> None:
-    model = create_chat_model(
-        Settings(
-            llm_api_key="k",
-            llm_thinking_enabled=False,
-            llm_model="deepseek-v4-flash",
-            llm_base_url="https://api.deepseek.com",
-        )
-    )
+    model = _frozen_chat_model("https://api.deepseek.com", "deepseek-v4-flash")
     assert model.extra_body == {"thinking": {"type": "disabled"}}
 
 
 def test_create_chat_model_enables_thinking() -> None:
-    model = create_chat_model(
-        Settings(
-            llm_api_key="k",
-            llm_thinking_enabled=True,
-            llm_base_url="https://api.deepseek.com",
-            llm_model="deepseek-v4-flash",
-        )
+    model = _frozen_chat_model(
+        "https://api.deepseek.com", "deepseek-v4-flash", thinking_enabled=True
     )
     assert model.extra_body == {"thinking": {"type": "enabled"}}
 
 
 def test_tokenhub_flashx_uses_supported_thinking_default() -> None:
-    model = create_chat_model(
-        Settings(
-            llm_api_key="k",
-            llm_thinking_enabled=False,
-            llm_model="glm-5.3-flashx",
-            llm_base_url="https://tokenhub.tencentmaas.com/v1",
-        )
-    )
+    model = _frozen_chat_model("https://tokenhub.tencentmaas.com/v1", "glm-5.3-flashx")
     assert model.extra_body is None
     assert model.reasoning_effort == "high"
 
@@ -564,15 +545,20 @@ def test_tokenhub_flashx_uses_supported_thinking_default() -> None:
     ],
 )
 def test_thinking_compatibility_keeps_other_models_and_providers(base_url, model_name) -> None:
-    model = create_chat_model(
-        Settings(
-            llm_api_key="k",
-            llm_thinking_enabled=False,
-            llm_model=model_name,
-            llm_base_url=base_url,
-        )
-    )
+    model = _frozen_chat_model(base_url, model_name)
     assert model.extra_body == {"thinking": {"type": "disabled"}}
+
+
+def _frozen_chat_model(base_url, model, *, thinking_enabled=False):
+    return create_chat_model(
+        Settings(_env_file=None, llm_api_key="k", llm_base_url=base_url),
+        config={
+            "base_url": base_url,
+            "model": model,
+            "thinking_enabled": thinking_enabled,
+            "timeout": 60,
+        },
+    )
 
 
 @pytest.mark.asyncio

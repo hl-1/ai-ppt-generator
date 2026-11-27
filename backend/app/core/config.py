@@ -48,12 +48,11 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = "https://api.deepseek.com"
     llm_model: str = "deepseek-v4-flash"
-    # 大纲默认关闭思考模式以满足首个结果 10 秒内返回的目标；
-    # 遇到复杂主题时可通过环境变量开启，不把供应商参数写死在工作流里。
+    # 保留旧文本配置供历史任务和本地配置兼容使用。
     llm_thinking_enabled: bool = False
     llm_timeout_seconds: float = 60
-    # Optional Responses profile shared by every model-backed workflow.
-    unified_llm_enabled: bool = False
+    # 所有新文本任务默认用 Sol，切换模型时使用 DeepSeek。
+    unified_llm_enabled: bool = True
     unified_llm_api_key: str = ""
     unified_llm_base_url: str = "https://codex.wlbclub.com"
     unified_llm_model: str = "gpt-6.2-sol"
@@ -61,6 +60,7 @@ class Settings(BaseSettings):
     unified_llm_timeout_seconds: float = 300
     unified_llm_selectable_models: list[str] = Field(default_factory=list)
     unified_llm_selection_owner: str = ""
+    deepseek_api_key: str = ""
     # 单份 PPT 同时生成的页数。调高能缩短总时长，但容易触发供应商限流，
     # 且失败会成片出现；3 是延迟与稳定性之间比较稳妥的取值。
     slide_concurrency: int = 3
@@ -73,14 +73,12 @@ class Settings(BaseSettings):
     # 本项目不做 refresh token，access token 默认 7 天
     jwt_expire_minutes: int = 60 * 24 * 7
 
-    # AI 生图与图库各自独立配置：两者是互相降级的关系，
-    # 只配一个也要能正常工作，因此不共用 LLM 的凭证。
-    # openai = OpenAI 兼容 /images/generations；bailian = 百炼 DashScope 原生接口
+    # 旧版原生生图环境变量。
     image_provider: Literal["openai", "bailian"] = "openai"
     image_api_key: str = ""
     image_base_url: str = "https://api.openai.com/v1"
     image_model: str = "gpt-image-1"
-    # 整页图片式 PPT 共用此组配置，独立于原有配图 IMAGE_* 和文本 LLM_*。
+    # 原生配图、整页生图与参考图使用同一服务，独立于文本和图库凭据。
     skill_image_api_key: str = ""
     skill_image_base_url: str = "https://codex.wlbclub.com/v1"
     skill_image_model: str = "gpt-image-2.5-flare"
@@ -89,7 +87,7 @@ class Settings(BaseSettings):
     skill_image_timeout_seconds: float = 180
     skill_image_concurrency: int = 3
     skill_image_references_enabled: bool = True
-    # 两个图片 Skill 的文本规划独立使用 GPT，不继承默认 LLM_*。
+    # 保留旧 Skill 地址和凭据供历史任务及 DeepSeek 直连复用。
     skill_llm_api_key: str = ""
     skill_llm_base_url: str = "https://codex.wlbclub.com"
     skill_llm_model: str = "gpt-6.1-sol"

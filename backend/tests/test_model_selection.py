@@ -39,8 +39,8 @@ async def test_local_menu_updates_new_work_and_current_work_keeps_its_model(monk
             changed = await client.put(endpoint, json={"model": "legacy"})
             assert changed.json()["active"] == "legacy"
             assert chat_model_config()["model"] == "gpt-6.2-sol"
-        assert chat_model_config()["model"] == cfg.llm_model
-        assert skill_model_config()["model"] == cfg.skill_llm_model
+        assert chat_model_config() == skill_model_config()
+        assert chat_model_config()["model"] == "deepseek-flash"
         assert (await client.put(endpoint, json={"model": "gpt-6.2-sol"})).json()["active"] == (
             "gpt-6.2-sol"
         )

@@ -151,7 +151,9 @@ def source_snapshot(project: Project) -> list[dict]:
     ]
 
 
-async def create_run(session: AsyncSession, project: Project, body: RunCreate) -> AgentRun:
+async def create_run(
+    session: AsyncSession, project: Project, body: RunCreate, *, retry_of: AgentRun | None = None
+) -> AgentRun:
     if project.skill_session and body.skill in {"baoyu-slide-deck", "codex-ppt"}:
         body = body.model_copy(update={"execution_mode": "multi"})
     if not get_settings().agent_runs_enabled:
@@ -208,7 +210,7 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
     if body.skill in {"baoyu-slide-deck", "codex-ppt"}:
         from app.modules.image_decks.service import create_image_run
 
-        return await create_image_run(session, project, body)
+        return await create_image_run(session, project, body, retry_of=retry_of)
     if project.generation_method != "native" and body.skill in {
         "slide-writing",
         "slide-editing",

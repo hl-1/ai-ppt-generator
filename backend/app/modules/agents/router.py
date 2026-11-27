@@ -214,6 +214,7 @@ async def retry_run(
             regenerate_all=regenerate_all,
             image_action=row.input.get("image_action", "all"),
         ),
+        retry_of=row if image_run else None,
     )
     await dispatch(new, queue)
     return public_run(new)

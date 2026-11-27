@@ -76,9 +76,8 @@ async def client(monkeypatch):
         "llm_api_key": "text-test-key",
         "skill_llm_api_key": "skill-text-test-key",
         "skill_llm_streaming": False,
-        "skill_llm_model": "gpt-6.1-sol",
-        "skill_llm_reasoning_effort": "xhigh",
-        "image_api_key": "ordinary-image-test-key",
+        "skill_llm_base_url": "https://api.deepseek.com",
+        "deepseek_api_key": "",
         "skill_image_references_enabled": False,
     }.items():
         monkeypatch.setattr(settings, name, value)
@@ -506,8 +505,9 @@ def test_configuration_isolation_and_pinned_resources(monkeypatch):
 async def test_provider_uses_only_skill_credentials_and_rejects_bad_output(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "skill_image_api_key", "skill-secret")
+    monkeypatch.setattr(settings, "skill_image_base_url", "https://images.example/v1")
     monkeypatch.setattr(settings, "image_api_key", "ordinary-secret")
-    config = {**model_config(), "base_url": "https://images.example/v1", "model": "skill-model"}
+    config = {**model_config(), "model": "skill-model"}
     requests = []
 
     def handle(request):
@@ -535,9 +535,9 @@ async def test_provider_uses_only_skill_credentials_and_rejects_bad_output(monke
 
 async def test_reference_input_is_explicit_and_uses_edit_endpoint(monkeypatch):
     monkeypatch.setattr(get_settings(), "skill_image_api_key", "skill-secret")
+    monkeypatch.setattr(get_settings(), "skill_image_base_url", "https://images.example/v1")
     config = {
         **model_config(),
-        "base_url": "https://images.example/v1",
         "references_enabled": False,
     }
     requests = []
@@ -664,7 +664,11 @@ async def test_codex_sample_gate_versions_notes_and_exports(client, planner):
     assert (await client.get(base + "/image-deck", headers=other)).status_code == 404
 
 
-async def test_partial_failure_retry_preserves_success_and_frozen_inputs(client, planner):
+async def test_partial_failure_retry_preserves_success_and_frozen_inputs(
+    client, planner, monkeypatch
+):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "skill_image_model", "historical-image-model")
     headers = await _sign_up(client)
     base = await project(client, headers, "baoyu-slide-deck")
     run, _ = await launch(client, base, headers)
@@ -677,9 +681,11 @@ async def test_partial_failure_retry_preserves_success_and_frozen_inputs(client,
     async with async_session_factory() as session:
         row = await session.get(AgentRun, uuid.UUID(run["id"]))
         assert row.status == "failed" and row.input["bundle"]["content_hash"]
+        assert row.input["model_config"]["model"] == "historical-image-model"
         assert "api_key" not in row.input["model_config"]
-        assert row.input["text_model_config"]["model"] == "gpt-6.1-sol"
+        assert row.input["text_model_config"]["model"] == "deepseek-flash"
         assert "api_key" not in row.input["text_model_config"]
+    monkeypatch.setattr(settings, "skill_image_model", "gpt-image-2.5-flare")
     response = await client.post(
         base + f"/agent-runs/{run['id']}/retry",
         headers=headers,
@@ -691,10 +697,17 @@ async def test_partial_failure_retry_preserves_success_and_frozen_inputs(client,
     state = await deck(client, base, headers)
     assert state["phase"] == "ready" and len(images.calls) == 6
     for p in state["pages"]:
+        assert p["versions"][-1]["model"] == "historical-image-model"
         if p["id"] in ready:
             assert p["url"] == ready[p["id"]]["url"] and p["versions"] == ready[p["id"]]["versions"]
     await execute(retry, images)
     assert len(images.calls) == 6
+    new_run, _ = await launch(
+        client, base, headers, action="slide", slide_id=state["pages"][0]["id"]
+    )
+    await execute(new_run, images)
+    state = await deck(client, base, headers)
+    assert state["pages"][0]["versions"][-1]["model"] == "gpt-image-2.5-flare"
     # An old deck cannot be exported after the confirmed input changes.
     async with async_session_factory() as session:
         row = await session.get(Project, uuid.UUID(base.rsplit("/", 1)[1]))
@@ -915,8 +928,8 @@ async def test_visual_planning_contract_and_repair_before_image_calls(
         requests.append(payload)
         assert request.url.path == "/responses"
         assert request.headers["authorization"] == "Bearer skill-text-test-key"
-        assert payload["model"] == "gpt-6.1-sol"
-        assert payload["reasoning"] == {"effort": "xhigh"}
+        assert payload["model"] == "deepseek-flash"
+        assert payload["reasoning"] == {"effort": "high"}
         assert payload["text"]["format"] == {"type": "json_object"}
         system = payload["input"][0]["content"]
         user = payload["input"][1]["content"]
@@ -943,7 +956,8 @@ async def test_visual_planning_contract_and_repair_before_image_calls(
                 "object": "response",
                 "created_at": 0,
                 "status": "completed",
-                "model": "gpt-6.1-sol",
+                "model": "deepseek-flash",
+                "usage": {"input_tokens": 1200, "output_tokens": 250, "total_tokens": 1450},
                 "output": [
                     {
                         "id": "msg_plan_test",
@@ -1008,6 +1022,7 @@ async def test_missing_skill_text_key_never_falls_back_to_default_llm(client, mo
     settings = get_settings()
     monkeypatch.setattr(settings, "app_env", "production")
     monkeypatch.setattr(settings, "skill_llm_api_key", "")
+    monkeypatch.setattr(settings, "llm_base_url", "https://unrelated-text.example")
     headers = await _sign_up(client)
     base = await project(client, headers, "baoyu-slide-deck")
     state = await deck(client, base, headers)
@@ -1016,7 +1031,7 @@ async def test_missing_skill_text_key_never_falls_back_to_default_llm(client, mo
     response = await client.post(
         base + "/image-deck/generate", headers=headers, json={"request_key": "missing-text-key"}
     )
-    assert response.status_code == 422 and "SKILL_LLM_API_KEY" in response.text
+    assert response.status_code == 422 and "文本模型的凭据" in response.text
 
 
 @pytest.mark.parametrize("repairable", [True, False])

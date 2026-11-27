@@ -184,9 +184,7 @@ async def test_model_failure_leaves_a_usable_name_and_never_starts_slide_generat
 
 
 @pytest.mark.parametrize("error", [LLMUnavailableError, LLMNotConfiguredError, TimeoutError])
-async def test_native_naming_uses_available_text_model_when_primary_fails(
-    naming_client, monkeypatch, error
-):
+async def test_naming_uses_the_selected_text_model_once(naming_client, monkeypatch, error):
     from app.modules.projects import naming
 
     client, queue = naming_client
@@ -195,26 +193,20 @@ async def test_native_naming_uses_available_text_model_when_primary_fails(
     models_used = []
 
     class Chat:
-        def __init__(self, use_skill):
-            self.use_skill = use_skill
-
         async def complete(self, schema, **kwargs):
-            if not self.use_skill:
-                raise error("primary unavailable")
-            return schema(subject="Workspace", focus="分层加载", title="Workspace 分层加载")
+            raise error("selected model unavailable")
 
-    def chat(ctx, *, use_skill):
-        models_used.append(use_skill)
-        return Chat(use_skill)
+    def chat(ctx):
+        models_used.append(ctx)
+        return Chat()
 
     monkeypatch.setattr(naming, "_title_chat", chat)
-    monkeypatch.setattr(naming, "skill_api_key", lambda: "configured-test-key")
     _, project_id, job_id = queue.calls[0]
     await generate_project_title({}, project_id, job_id)
     response = await client.get(f"/api/v1/projects/{identity}", headers=headers)
-    assert models_used == [False, True]
-    assert response.json()["title_status"] == "ready"
-    assert response.json()["display_title"] == "Workspace 分层加载"
+    assert models_used == [{}]
+    assert response.json()["title_status"] == "failed"
+    assert response.json()["display_title"]
     assert response.json()["status"] == "draft"
     assert len(queue.calls) == 1
 

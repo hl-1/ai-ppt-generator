@@ -29,9 +29,8 @@ from app.worker.context import shutdown, startup
 def skill_transport_defaults(monkeypatch):
     # Transport fixtures must not depend on the developer's selected provider.
     cfg = get_settings()
-    monkeypatch.setattr(cfg, "skill_llm_base_url", "https://codex.wlbclub.com")
-    monkeypatch.setattr(cfg, "skill_llm_model", "gpt-6.1-sol")
-    monkeypatch.setattr(cfg, "skill_llm_reasoning_effort", "xhigh")
+    monkeypatch.setattr(cfg, "skill_llm_base_url", "https://api.deepseek.com")
+    monkeypatch.setattr(cfg, "deepseek_api_key", "")
 
 
 async def test_failed_planning_cancels_and_drains_other_page_jobs():
@@ -60,21 +59,22 @@ def test_skill_key_is_explicit_or_local_codex_only(monkeypatch, tmp_path):
     monkeypatch.setattr(cfg, "skill_image_api_key", "image-secret")
     monkeypatch.setattr(cfg, "app_env", "development")
     monkeypatch.setattr("app.infrastructure.llm.skill.Path.home", lambda: tmp_path)
-    assert skill_api_key() == ""
+    assert skill_api_key({"base_url": cfg.skill_llm_base_url}) == ""
+    monkeypatch.setattr(cfg, "skill_llm_base_url", "https://codex.wlbclub.com")
     auth = tmp_path / ".codex/auth.json"
     auth.parent.mkdir()
     auth.write_text(json.dumps({"OPENAI_API_KEY": "local-codex-secret"}))
-    assert skill_api_key() == "local-codex-secret"
+    assert skill_api_key({"base_url": cfg.skill_llm_base_url}) == "local-codex-secret"
     monkeypatch.setattr(cfg, "app_env", "production")
-    assert skill_api_key() == ""
+    assert skill_api_key({"base_url": cfg.skill_llm_base_url}) == ""
     monkeypatch.setattr(cfg, "app_env", "development")
     monkeypatch.setattr(cfg, "skill_llm_base_url", "https://other.example/v1")
-    assert skill_api_key() == ""
+    assert skill_api_key({"base_url": cfg.skill_llm_base_url}) == ""
     monkeypatch.setattr(cfg, "skill_llm_api_key", "explicit-skill-secret")
-    assert skill_api_key() == "explicit-skill-secret"
+    assert skill_api_key({"base_url": cfg.skill_llm_base_url}) == "explicit-skill-secret"
 
 
-async def test_worker_and_outline_factories_keep_both_models_separate(monkeypatch):
+async def test_worker_and_outline_factories_share_deepseek_settings(monkeypatch):
     cfg = get_settings()
     monkeypatch.setattr(cfg, "llm_api_key", "default-text-key")
     monkeypatch.setattr(cfg, "skill_llm_api_key", "skill-text-key")
@@ -83,19 +83,19 @@ async def test_worker_and_outline_factories_keep_both_models_separate(monkeypatc
     try:
         default, skill = ctx["chat_model"], ctx["skill_chat_model"]
         assert default is not skill
-        assert default.model_name == cfg.llm_model
-        assert default.openai_api_key.get_secret_value() == "default-text-key"
-        assert skill.model_name == "gpt-6.1-sol" and skill.use_responses_api
+        assert default.model_name == "deepseek-flash"
+        assert default.openai_api_key.get_secret_value() == "skill-text-key"
+        assert skill.model_name == "deepseek-flash" and skill.use_responses_api
         assert skill.openai_api_key.get_secret_value() == "skill-text-key"
-        assert skill.reasoning == {"effort": "xhigh"}
+        assert skill.reasoning == default.reasoning == {"effort": "high"}
         assert not skill.extra_body
         assert ctx["outline_generator"]._chat._model is default
         assert ctx["skill_outline_generator"]._chat._model is skill
         for method in ("baoyu-slide-deck", "codex-ppt"):
             generator = create_outline_generator(generation_method=method)
-            assert generator._chat._model.model_name == "gpt-6.1-sol"
+            assert generator._chat._model.model_name == "deepseek-flash"
             assert generator._chat._api_key == "skill-text-key"
-        assert create_chat_model().model_name == cfg.llm_model
+        assert create_chat_model().model_name == "deepseek-flash"
         assert "api_key" not in skill_model_config()
     finally:
         await shutdown(ctx)
@@ -107,8 +107,18 @@ async def test_unified_model_routes_new_work_and_preserves_frozen_credentials(mo
     monkeypatch.setattr(cfg, "skill_llm_api_key", "skill-legacy-key")
     monkeypatch.setattr(cfg, "unified_llm_api_key", "unified-key")
     monkeypatch.setattr(cfg, "unified_llm_enabled", False)
-    native_before = chat_model_config()
-    skill_before = skill_model_config(fixed_delivery=True)
+    native_before = {
+        "model": cfg.llm_model,
+        "base_url": cfg.llm_base_url,
+        "thinking_enabled": False,
+        "timeout": 60,
+    }
+    skill_before = {
+        "model": "gpt-6.1-sol",
+        "base_url": cfg.skill_llm_base_url,
+        "wire_api": "responses",
+        "reasoning_effort": "xhigh",
+    }
     monkeypatch.setattr(cfg, "unified_llm_enabled", True)
     ctx = {}
     await startup(ctx)
@@ -178,7 +188,7 @@ async def test_incomplete_responses_json_is_rejected(monkeypatch):
                 "id": "resp_incomplete",
                 "object": "response",
                 "created_at": 0,
-                "model": "gpt-6.1-sol",
+                "model": "deepseek-flash",
                 "status": "incomplete",
                 "incomplete_details": {"reason": "max_output_tokens"},
                 "output": [
@@ -327,7 +337,7 @@ async def test_streamed_responses_are_decoded_with_skill_credentials(monkeypatch
         "id": "resp_stream",
         "object": "response",
         "created_at": 0,
-        "model": "gpt-6.1-sol",
+        "model": "deepseek-flash",
         "status": "completed",
         "output": [item],
     }
@@ -370,8 +380,8 @@ async def test_streamed_responses_are_decoded_with_skill_credentials(monkeypatch
         assert request.url.path == "/responses"
         assert request.headers["authorization"] == "Bearer skill-stream-key"
         payload = json.loads(request.content)
-        assert payload["stream"] is True and payload["model"] == "gpt-6.1-sol"
-        assert payload["reasoning"]["effort"] == "xhigh"
+        assert payload["stream"] is True and payload["model"] == "deepseek-flash"
+        assert payload["reasoning"]["effort"] == "high"
         content = "".join(
             f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
         )
@@ -411,7 +421,7 @@ async def test_structured_empty_stream_retries_once_with_identical_input(
                 "id": "resp_retry",
                 "object": "response",
                 "created_at": 0,
-                "model": "gpt-6.1-sol",
+                "model": "deepseek-flash",
                 "status": "completed",
                 "output": [
                     {
