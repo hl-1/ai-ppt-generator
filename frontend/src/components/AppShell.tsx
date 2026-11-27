@@ -1,7 +1,6 @@
 import { projectTitle } from '@/features/projects/title'
 import {
   AlertCircle,
-  FileText,
   FolderOpen,
   LogOut,
   MessageSquare,
@@ -11,12 +10,12 @@ import {
   SquarePen,
 } from 'lucide-react'
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router'
 import { BrandMark } from '@/components/BrandMark'
 import { useAuthStore } from '@/features/auth/store'
 import { useProjects } from '@/features/projects/api'
-import type { Project } from '@/features/projects/types'
+import { documentApi } from '@/features/documents/api'
 import { cn } from '@/lib/utils'
 
 const SidebarContext = createContext({ toggle: () => {}, open: true })
@@ -39,7 +38,15 @@ export function SidebarToggle() {
   )
 }
 
-function groupProjects(projects: Project[]) {
+interface HistoryItem {
+  id: string
+  href: string
+  title: string
+  updatedAt: string
+  running: boolean
+}
+
+function groupConversations(items: HistoryItem[]) {
   const today = new Date()
   today.setHours(0, 0, 0, 0)
   const yesterday = new Date(today)
@@ -48,23 +55,29 @@ function groupProjects(projects: Project[]) {
   week.setDate(week.getDate() - 7)
   const groups = ['今天', '昨天', '最近 7 天', '更早'].map((label) => ({
     label,
-    projects: [] as Project[],
+    items: [] as HistoryItem[],
   }))
-  for (const project of [...projects].sort(
-    (a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at),
+  for (const project of [...items].sort(
+    (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
   )) {
-    const date = Date.parse(project.updated_at)
-    groups[date >= +today ? 0 : date >= +yesterday ? 1 : date >= +week ? 2 : 3].projects.push(
+    const date = Date.parse(project.updatedAt)
+    groups[date >= +today ? 0 : date >= +yesterday ? 1 : date >= +week ? 2 : 3].items.push(
       project,
     )
   }
-  return groups.filter((group) => group.projects.length)
+  return groups.filter((group) => group.items.length)
 }
 
 /** 所有创作阶段共用历史导航，切换大纲与画布时保留外壳。 */
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation()
   const projects = useProjects()
+  const workspace = useQuery({
+    queryKey: ['workspace-history'], queryFn: documentApi.conversations,
+    refetchInterval: (query) => query.state.data?.some((item) =>
+      item.status === 'queued' || item.status === 'running') ? 2500 : false,
+  })
+  const activeThread = new URLSearchParams(location.search).get('thread')
   const user = useAuthStore((state) => state.user)
   const logout = useAuthStore((state) => state.logout)
   const queryClient = useQueryClient()
@@ -148,11 +161,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [desktop, searchOpen])
 
-  const groups = groupProjects(
-    (projects.data ?? []).filter((project) =>
-      [projectTitle(project), project.title].some((title) => title.toLowerCase().includes(search.trim().toLowerCase())),
-    ),
-  )
+  const term = search.trim().toLowerCase()
+  const groups = groupConversations([
+    ...(projects.data ?? []).filter((project) =>
+      [projectTitle(project), project.title].some((title) => title.toLowerCase().includes(term)),
+    ).map((project) => ({
+      id: project.id, title: projectTitle(project), updatedAt: project.updated_at,
+      running: project.status === 'generating', href: `/projects/${project.id}`,
+    })),
+    ...(workspace.data ?? []).filter((item) => item.title.toLowerCase().includes(term)).map((item) => ({
+      id: item.id, title: item.title, updatedAt: item.updated_at,
+      running: item.status === 'queued' || item.status === 'running', href: `/create?thread=${item.run_id}`,
+    })),
+  ])
 
   return (
     <SidebarContext value={{ toggle, open: sidebarOpen }}>
@@ -174,7 +195,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="history-header flex h-16 shrink-0 items-center gap-1 px-3">
             <Link to="/create" className="flex min-w-0 flex-1 items-center gap-1.5">
               <BrandMark className="size-8 shrink-0" />
-              <span className="truncate text-base font-bold tracking-tight">AI PPT</span>
+              <span className="truncate text-base font-bold tracking-tight">AI 工作台</span>
             </Link>
             <Link to="/create" aria-label="新建对话" title="新建对话" className="workspace-icon-button">
               <SquarePen className="size-4" />
@@ -225,25 +246,25 @@ export function AppShell({ children }: { children: ReactNode }) {
             className="scrollbar-slim min-h-0 flex-1 overflow-y-auto px-2 pb-4"
             aria-label="对话列表"
           >
-            {projects.isPending && (
+            {(projects.isPending || workspace.isPending) && (
               <p role="status" className="px-3 py-4 text-sm text-ink-muted">
                 正在加载对话…
               </p>
             )}
-            {projects.isError && (
+            {(projects.isError || workspace.isError) && (
               <div role="alert" className="px-3 py-4 text-sm leading-relaxed text-negative">
                 <AlertCircle className="mb-2 size-4" />
                 对话加载失败。
                 <button
                   type="button"
                   className="ml-1 underline"
-                  onClick={() => void projects.refetch()}
+                  onClick={() => { void projects.refetch(); void workspace.refetch() }}
                 >
                   重试
                 </button>
               </div>
             )}
-            {!projects.isPending && !projects.isError && !groups.length && (
+            {!projects.isPending && !workspace.isPending && !projects.isError && !workspace.isError && !groups.length && (
               <p className="px-3 py-4 text-sm leading-relaxed text-ink-muted">
                 {search ? '没有找到相关对话' : '还没有对话，从一个新想法开始吧。'}
               </p>
@@ -253,41 +274,28 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <h2 className="mb-1.5 px-3 text-[13px] font-medium text-ink-muted">
                   {group.label}
                 </h2>
-                {group.projects.map((project) => (
-                  <Link
-                    key={project.id}
-                    to={`/projects/${project.id}`}
-                    title={projectTitle(project)}
-                    aria-current={
-                      location.pathname === `/projects/${project.id}` ? 'page' : undefined
-                    }
+                {group.items.map((item) => {
+                  const active = item.href === location.pathname
+                    || (!!activeThread && item.href === `/create?thread=${activeThread}`)
+                  return <Link
+                    key={item.id}
+                    to={item.href}
+                    title={item.title}
+                    aria-current={active ? 'page' : undefined}
                     className={cn(
                       'mb-0.5 flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2.5 text-[15px] transition-colors hover:bg-black/4',
-                      location.pathname === `/projects/${project.id}` && 'bg-black/6 font-medium',
+                      active && 'bg-black/6 font-medium',
                     )}
                   >
                     <MessageSquare className="size-3.5 shrink-0 text-ink-soft" />
-                    <span className="min-w-0 flex-1 break-words leading-5">{projectTitle(project)}</span>
-                    {project.status === 'generating' && (
-                      <span
-                        title="正在生成"
-                        className="size-1.5 shrink-0 animate-pulse rounded-full bg-orange-500"
-                      />
-                    )}
+                    <span className="min-w-0 flex-1 break-words leading-5">{item.title}</span>
+                    {item.running && <span title="正在处理" className="size-1.5 shrink-0 animate-pulse rounded-full bg-orange-500" />}
                   </Link>
-                ))}
+                })}
               </section>
             ))}
           </nav>
           <div className="shrink-0 px-3 pb-3">
-            <Link
-              to="/documents"
-              aria-current={location.pathname === '/documents' ? 'page' : undefined}
-              className="flex h-11 items-center gap-2.5 border-t border-line px-2 text-[15px] text-ink-soft hover:text-ink"
-            >
-              <FileText className="size-4" />
-              文档工具
-            </Link>
             <Link
               to="/projects"
               aria-current={location.pathname === '/projects' ? 'page' : undefined}

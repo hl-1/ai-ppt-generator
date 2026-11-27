@@ -1,7 +1,8 @@
 import { request, requestBinary } from '@/api/client'
+import type { WorkspacePlugin } from './plugins'
 import { filenameFromDisposition, saveBlob } from '@/lib/download'
 
-export type DocumentMode = 'read' | 'create' | 'edit' | 'convert' | 'pdf' | 'render'
+export type DocumentMode = 'auto' | 'read' | 'create' | 'edit' | 'convert' | 'pdf' | 'render'
 export type DocumentStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled'
 
 export interface DocumentFile {
@@ -34,10 +35,14 @@ export interface DocumentRun {
   id: string
   created_at: string
   status: DocumentStatus
-  request: { mode: DocumentMode; instruction: string; file_ids: string[] }
-  events: { type: string; tool?: string; message?: string; ok?: boolean }[]
+  request: {
+    mode: DocumentMode; instruction: string; file_ids: string[];
+    plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string;
+  }
+  events: { type: string; tool?: string; agent?: string; message?: string; ok?: boolean }[]
   result: {
     message?: string
+    agent?: string
     retryable?: boolean
     files?: Output[]
     previews?: VisualReport[]
@@ -45,12 +50,20 @@ export interface DocumentRun {
   }
 }
 
+export interface WorkspaceConversation {
+  id: string
+  run_id: string
+  title: string
+  status: DocumentStatus
+  updated_at: string
+}
+
 const base = '/documents'
 
 export const documentApi = {
   files: () => request<DocumentFile[]>(`${base}/files`),
-  runs: () => request<DocumentRun[]>(`${base}/runs`),
-  run: (id: string) => request<DocumentRun>(`${base}/runs/${id}`),
+  conversations: () => request<WorkspaceConversation[]>(`${base}/conversations`),
+  conversation: (id: string) => request<DocumentRun[]>(`${base}/runs/${id}/conversation`),
   upload: (file: File) => {
     const body = new FormData()
     body.append('file', file)

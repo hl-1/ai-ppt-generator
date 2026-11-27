@@ -2,6 +2,8 @@ import { ArrowUp, Loader2, Package, Paperclip, Plus, X } from 'lucide-react'
 import { useIsMutating } from '@tanstack/react-query'
 import { useId, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
+import { WORKSPACE_UPLOAD, workspacePlugins, type WorkspacePlugin } from '@/features/documents/plugins'
+import { cn } from '@/lib/utils'
 import { ACCEPTED_UPLOAD } from '@/features/projects/types'
 import { useGenerationMethods } from '@/features/image-decks/api'
 import { ModelPicker } from '@/features/agents/ModelPicker'
@@ -12,7 +14,7 @@ import { matchingSkills, parseSkillCommand, type PresentationSkill } from '@/fea
 export function ConversationComposer({
   value, onChange, onSend, disabled, busy, placeholder, onFiles, selectedSkill, onSkillChange,
   sendLabel = '发送', canSend = !!value.trim(), ariaLabel = '对话输入',
-  maxLength = 20100, beforeInput, textareaRef, hint,
+  maxLength = 20100, beforeInput, textareaRef, hint, plugin, onPluginChange,
 }: {
   value: string
   onChange: (value: string) => void
@@ -30,6 +32,8 @@ export function ConversationComposer({
   beforeInput?: ReactNode
   textareaRef?: RefObject<HTMLTextAreaElement | null>
   hint?: ReactNode
+  plugin?: WorkspacePlugin
+  onPluginChange?: (id: WorkspacePlugin | undefined) => void
 }) {
   const choosingModel = useIsMutating({ mutationKey: ['model-selection'] }) > 0
   const sendDisabled = !canSend || disabled || busy || choosingModel
@@ -44,7 +48,8 @@ export function ConversationComposer({
   const [cursor, setCursor] = useState<number | null>(null)
   const skills = catalog.data ?? []
   const skill = skills.find((item) => item.id === selectedSkill)
-  const matches = !dismissed && !disabled && !busy && cursor !== null
+  const selectedPlugin = plugin ? workspacePlugins[plugin] : undefined
+  const matches = !plugin && !dismissed && !disabled && !busy && cursor !== null
     ? matchingSkills(value, skills, cursor)
     : []
   const updateCursor = ({ selectionStart, selectionEnd }: HTMLTextAreaElement) => {
@@ -89,6 +94,13 @@ export function ConversationComposer({
       </div></div>}
       <div className="composer-box">
         {beforeInput}
+        {selectedPlugin && <span className="mb-2 inline-flex max-w-full items-center gap-1.5 rounded-lg bg-surface-soft px-2 py-1 text-xs text-ink-soft">
+          <selectedPlugin.icon className={cn('size-4 shrink-0 rounded', selectedPlugin.tone)} />
+          <span className="truncate">{selectedPlugin.label}</span>
+          <button type="button" aria-label={`移除 ${selectedPlugin.label}插件`} disabled={disabled || busy}
+            onClick={() => { onPluginChange?.(undefined); input.current?.focus() }}
+            className="grid size-5 shrink-0 place-items-center rounded hover:bg-line disabled:opacity-40"><X className="size-3" /></button>
+        </span>}
         {skill && <span className="mb-2 inline-flex max-w-full items-center gap-1.5 rounded-lg bg-surface-soft px-2 py-1 text-xs text-ink-soft">
           <Package className="activity-entity-icon-skill size-3.5 shrink-0" />
           <span className="truncate">{skill.name}</span>
@@ -123,16 +135,31 @@ export function ConversationComposer({
           }}
           className="block w-full resize-none bg-transparent text-[15px] leading-7 placeholder:text-ink-muted focus:outline-none" />
         <div className="composer-toolbar mt-2 flex items-center gap-2">
-          <input ref={files} type="file" multiple hidden accept={ACCEPTED_UPLOAD} onChange={upload} />
-          <MenuPopover label="添加" side="top" align="left" className="max-h-[50vh] w-[min(18rem,100cqi)] overflow-y-auto p-1"
+          <input ref={files} type="file" multiple hidden accept={onPluginChange ? WORKSPACE_UPLOAD : ACCEPTED_UPLOAD} onChange={upload} />
+          <MenuPopover label="添加" side="top" align="left" className="max-h-[52vh] w-[min(23rem,calc(100vw-3rem))] overflow-y-auto p-1.5"
             trigger={({ open, toggle }) => <button type="button" aria-label="添加" title="添加" aria-haspopup="menu"
               aria-expanded={open} disabled={disabled || busy} onClick={() => { setDismissed(true); toggle() }}
               className="grid size-8 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-surface-soft aria-expanded:bg-surface-soft disabled:opacity-40"><Plus className="size-5" /></button>}
           >
             {({ close }) => (
-              <MenuItem icon={Paperclip} onSelect={() => { close(); files.current?.click() }}>
-                {onFiles ? '上传参考文档' : '为新对话上传参考文档'}
-              </MenuItem>
+              <>
+                <MenuItem icon={Paperclip} onSelect={() => { close(); files.current?.click() }}>
+                  {onFiles ? '上传文件' : '为新对话上传参考文档'}
+                </MenuItem>
+                {onPluginChange && <div role="group" aria-label="插件" className="mt-1 border-t border-line pt-1.5">
+                  <p className="px-3 py-1.5 text-xs text-ink-muted" aria-hidden="true">插件</p>
+                  {(Object.keys(workspacePlugins) as WorkspacePlugin[]).map((id) => {
+                    const item = workspacePlugins[id]
+                    return <button key={id} type="button" role="menuitemradio" aria-checked={id === plugin}
+                      className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left hover:bg-surface-soft aria-checked:bg-surface-soft"
+                      onClick={() => { close(); onPluginChange(id); input.current?.focus() }}>
+                      <span className={cn('grid size-7 shrink-0 place-items-center rounded-lg', item.tone)}><item.icon className="size-4" /></span>
+                      <span className="shrink-0 text-sm font-medium">{item.label}</span>
+                      <span className="min-w-0 truncate text-xs text-ink-muted">{item.description}</span>
+                    </button>
+                  })}
+                </div>}
+              </>
             )}
           </MenuPopover>
           <div className="ml-auto flex items-center gap-2">

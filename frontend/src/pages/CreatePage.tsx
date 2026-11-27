@@ -1,7 +1,7 @@
 import { FileText, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { request } from '@/api/client'
 import { AssistantMessage, ConversationHeader, WorkspaceLayout } from '@/components/WorkspaceLayout'
 import { ConversationComposer } from '@/components/ConversationComposer'
@@ -10,16 +10,29 @@ import { parseSkillCommand } from '@/features/agents/skillCommands'
 import { clearConversationSeed, useConversationSeed } from '@/features/agents/newConversationSeed'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
+import { activeDocumentRun, documentApi } from '@/features/documents/api'
+import { WorkspaceRunResult } from '@/features/documents/WorkspaceRunResult'
+import { useWorkspaceConversation } from '@/features/documents/useWorkspaceConversation'
+import { workspaceAgents, workspacePlugins, type WorkspacePlugin } from '@/features/documents/plugins'
+
 
 export default function CreatePage() {
   const navigate = useNavigate()
   const cache = useQueryClient()
+  const [params] = useSearchParams()
+  const thread = params.get('thread')
+  const workspace = useWorkspaceConversation(thread)
   const catalog = useGenerationMethods()
   const skills = catalog.data ?? []
   const seed = useConversationSeed()
   const [draft, setDraft] = useState(seed?.instruction ?? '')
   const [files, setFiles] = useState<File[]>(() => seed?.files ?? [])
   const [selectedSkill, setSelectedSkill] = useState(seed?.skill)
+  const [plugin, setPlugin] = useState<WorkspacePlugin>()
+  const [picks, setPicks] = useState<{ id: string; name: string }[]>([])
+  const [downloadError, setDownloadError] = useState('')
+  const draftInput = useRef<HTMLTextAreaElement>(null)
+  const transcriptEnd = useRef<HTMLDivElement>(null)
   const [chooseSkill, setChooseSkill] = useState(false)
   const pending = useRef<{ key: string; command: string; submittedAt: string } | null>(null)
   const created = useRef<ProjectDetail | null>(null)
@@ -70,44 +83,103 @@ export default function CreatePage() {
       navigate(`/projects/${project.id}`)
     },
   })
-  const busy = start.isPending
+  const running = activeDocumentRun(workspace.latest)
+  const busy = start.isPending || workspace.send.isPending
+  const turns = workspace.turns.data ?? []
+  const conversationTitle = turns[0]?.request.instruction.slice(0, 45)
+  const lastStatus = workspace.latest?.status
+  useEffect(() => {
+    if (thread) transcriptEnd.current?.scrollIntoView({ block: 'end' })
+  }, [thread, lastStatus])
+  useEffect(() => {
+    if (thread && lastStatus && !running) void cache.invalidateQueries({ queryKey: ['workspace-history'] })
+  }, [cache, lastStatus, running, thread])
+
   const send = () => {
-    if (busy) return
-    const typedCommand = parseSkillCommand(draft, skills)
+    if (busy || running) return
+    const typedCommand = !plugin && parseSkillCommand(draft, skills)
+    const wantsDeck = !thread && !plugin && !selectedSkill && !files.some((file) => /\.pptx$/i.test(file.name))
+      && /(?:制作|生成|做|新建|创建|create|make).{0,20}(?:PPT\b|演示文稿|幻灯片|presentation)/i.test(draft)
     if (typedCommand) {
       start.mutate(typedCommand)
     } else if (selectedSkill && skills.some(({ id }) => id === selectedSkill)) {
       start.mutate({ skill: selectedSkill, instruction: draft.trim() })
-    } else {
+    } else if (wantsDeck) {
       setChooseSkill(true)
+    } else if (plugin === 'presentations' && !thread && !files.length && !picks.length
+      && /(?:制作|生成|做|新建|创建|create|make)/i.test(draft)
+      && skills.some((item) => item.id === 'codex-ppt')) {
+      start.mutate({ skill: 'codex-ppt', instruction: draft.trim() })
+    } else {
+      workspace.send.mutate({ instruction: draft.trim(), files, picks, plugin })
     }
   }
+
+  const onDownload = (id: string, name: string) => {
+    setDownloadError('')
+    void documentApi.download(id, name).catch((error: Error) => setDownloadError(errorMessage(error, '下载失败。')))
+  }
+  const onUseFile = (id: string, name: string) => {
+    setPicks((current) => current.some((item) => item.id === id) ? current : [...current, { id, name }])
+    draftInput.current?.focus()
+  }
+  const sendError = workspace.send.error
+  const messageError = start.error || sendError || workspace.turns.error || workspace.cancel.error
+  const showWelcome = !thread && !chooseSkill && !start.isError && !sendError
   return <WorkspaceLayout previewAvailable={false} chat={<>
-    <ConversationHeader title="新建对话" showStatus={false} busy={busy} detail={busy ? '正在启动 Skill…' : undefined} error={start.isError} />
+    <ConversationHeader title={conversationTitle || '新建对话'} showStatus={false} badge={null} busy={busy || running}
+      detail={start.isPending ? '正在启动 Skill…' : undefined} error={!!messageError} />
     <div className="conversation-scroll create-conversation-scroll">
       <div className="mx-auto w-full max-w-3xl">
-        {!chooseSkill && !start.isError && <div className="create-conversation-welcome">
-          <h2>想做一份什么样的演示？</h2>
-          <p>输入 / 选择技能</p>
+        {showWelcome && <div className="create-conversation-welcome">
+          <h2>今天想处理什么？</h2>
+          <p>直接输入问题，或点「添加」选择插件</p>
+        </div>}
+        {thread && workspace.turns.isPending && <p role="status" className="py-5 text-sm text-ink-muted">正在加载对话…</p>}
+        {turns.length > 0 && <div className="space-y-6 py-6">
+          {turns.map((run) => <section key={run.id} className="space-y-4">
+            <div className="flex justify-end">
+              <p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{run.request.instruction}</p>
+            </div>
+            <AssistantMessage author={workspaceAgents[run.result.agent ?? run.events.find((event) => event.agent)?.agent ?? ''] ?? 'AI 助手'}>
+              <WorkspaceRunResult run={run} onCancel={() => workspace.cancel.mutate(run.id)}
+                cancelling={workspace.cancel.isPending} onDownload={onDownload} onUseFile={onUseFile} />
+            </AssistantMessage>
+          </section>)}
+          <div ref={transcriptEnd} />
         </div>}
         {chooseSkill && <div className="space-y-5 py-6">
           {draft.trim() && <div className="flex justify-end"><p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{draft}</p></div>}
-          <AssistantMessage><p>在草稿开头输入 /，选择技能后再发送。</p></AssistantMessage>
+          <AssistantMessage>
+            <p>选择一种演示文稿制作方式</p>
+            <div className="mt-2 flex flex-wrap gap-2">{skills.map((skill) => (
+              <button type="button" key={skill.id} className="rounded-full border border-line px-3 py-1 text-sm hover:bg-surface-soft"
+                disabled={busy} onClick={() => start.mutate({ skill: skill.id, instruction: draft.trim() })}>{skill.name}</button>
+            ))}</div>
+          </AssistantMessage>
         </div>}
-        {start.isError && <div className="py-5"><p role="alert" className="text-sm text-negative">{errorMessage(start.error)}</p>
+        {(messageError || downloadError) && <div className="py-5">
+          <p role="alert" className="text-sm text-negative">{downloadError || errorMessage(messageError, sendError?.message || undefined)}</p>
           {created.current && <button type="button" className="mt-3 text-sm text-accent" onClick={() => navigate(`/projects/${created.current!.id}`)}>进入已保存的对话，继续补充材料</button>}
         </div>}
-        {files.length > 0 && <div className="flex flex-wrap gap-2 py-4">{files.map((file, index) => <span key={index} className="flex items-center gap-2 rounded-lg bg-surface-soft px-3 py-2 text-xs"><FileText className="size-3.5" />{file.name}
-          <button type="button" aria-label={`移除 ${file.name}`} disabled={busy} onClick={() => setFiles((items) => items.filter((item) => item !== file))}><X className="size-3" /></button></span>)}</div>}
       </div>
     </div>
-    {catalog.isError && !catalog.data && <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-4 pb-2 text-sm">
-      <p role="alert" className="text-negative">Skill 列表加载失败。</p>
-      <button type="button" className="text-accent" onClick={() => void catalog.refetch()}>重试</button>
-    </div>}
-    <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy}
+    <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy} disabled={running}
+      textareaRef={draftInput} maxLength={selectedSkill ? 20100 : 12000}
+      placeholder={plugin ? `${workspacePlugins[plugin].label} · 说说你想做什么…` : '输入消息，或添加文件…'}
+      plugin={plugin} onPluginChange={(id) => { setPlugin(id); if (id) { setSelectedSkill(undefined); setChooseSkill(false) } }}
       selectedSkill={selectedSkill} onSkillChange={(id) => { setSelectedSkill(id); if (id) setChooseSkill(false) }}
-      onFiles={(incoming) => setFiles((current) => [...current, ...incoming])}
-      canSend={skills.length > 0 && (!!selectedSkill || !!draft.trim() || files.length > 0)} sendLabel="启动 Skill" />
+      onFiles={(incoming) => setFiles((current) => [...current, ...incoming].slice(0, Math.max(0, 12 - picks.length)))}
+      beforeInput={files.length + picks.length > 0 && <div className="mb-2 flex flex-wrap gap-2">
+        {[...files.map((file, index) => ({ key: `local-${index}`, name: file.name, remove: () => setFiles((items) => items.filter((_, i) => i !== index)) })),
+          ...picks.map((file) => ({ key: file.id, name: file.name, remove: () => setPicks((items) => items.filter(({ id }) => id !== file.id)) }))].map((file) => (
+          <span key={file.key} className="flex max-w-full items-center gap-2 rounded-lg bg-surface-soft px-3 py-1.5 text-xs">
+            <FileText className="size-3.5 shrink-0" /><span className="truncate">{file.name}</span>
+            <button type="button" aria-label={`移除 ${file.name}`} disabled={busy || running} onClick={file.remove}><X className="size-3" /></button>
+          </span>
+        ))}
+      </div>}
+      canSend={(!thread || !!workspace.latest) && (!!selectedSkill || !!draft.trim() || files.length > 0 || picks.length > 0)}
+      sendLabel="发送" />
   </>}><></></WorkspaceLayout>
 }

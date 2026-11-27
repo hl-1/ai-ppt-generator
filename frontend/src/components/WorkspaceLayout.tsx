@@ -297,6 +297,7 @@ export function ConversationHeader({
   busy = false,
   error = false,
   showStatus = stage !== 0,
+  badge = "PPT",
 }: {
   title: string
   stage?: 0 | 1 | 2 | 3
@@ -304,6 +305,7 @@ export function ConversationHeader({
   busy?: boolean
   error?: boolean
   showStatus?: boolean
+  badge?: string | null
 }) {
   const current = STAGES[stage]
   return (
@@ -313,9 +315,9 @@ export function ConversationHeader({
         <h1 className="min-w-0 flex-1 break-words text-base font-semibold leading-5" title={title}>
           {title}
         </h1>
-        <span className="rounded-md bg-surface-soft px-1.5 py-1 text-[12px] text-ink-muted">
-          PPT
-        </span>
+        {badge && <span className="rounded-md bg-surface-soft px-1.5 py-1 text-[12px] text-ink-muted">
+          {badge}
+        </span>}
         <WorkspaceHeaderActions placement="chat" />
         <PreviewToggle />
       </header>
@@ -349,14 +351,14 @@ export function ConversationHeader({
   )
 }
 
-export function AssistantMessage({ children }: { children: ReactNode }) {
+export function AssistantMessage({ children, author = 'AI PPT' }: { children: ReactNode; author?: string }) {
   return (
     <div className="text-[15px] leading-7 text-ink-soft">
       <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">
         <span className="grid size-6 place-items-center rounded-md bg-ink text-white">
           <Sparkles className="size-3.5" />
         </span>
-        AI PPT
+        {author}
       </div>
       <div className="pl-0.5">{children}</div>
     </div>
