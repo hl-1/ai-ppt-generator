@@ -26,6 +26,7 @@ class SelectionUpdate(BaseModel):
 class SelectionOption(BaseModel):
     id: str
     label: str
+    reasoning_effort: str | None = None
 
 
 class SelectionState(BaseModel):
@@ -45,8 +46,6 @@ def _allowed(user: User, settings: Settings) -> bool:
 def _label(model: str) -> str:
     if model == LEGACY:
         return "DeepSeek"
-    if model == DEFAULT:
-        return "恢复默认"
     return model.removeprefix("gpt-").replace("-", " ").title()
 
 
@@ -60,7 +59,14 @@ def _state(settings: Settings, enabled: bool) -> SelectionState:
         selection=selection,
         active=active,
         reasoning_effort=None if active == LEGACY else settings.unified_llm_reasoning_effort,
-        options=[SelectionOption(id=model, label=_label(model)) for model in choices(settings)]
+        options=[
+            SelectionOption(
+                id=model,
+                label=_label(model),
+                reasoning_effort=None if model == LEGACY else settings.unified_llm_reasoning_effort,
+            )
+            for model in choices(settings)
+        ]
         if enabled
         else [],
     )

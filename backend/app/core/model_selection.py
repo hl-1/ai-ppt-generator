@@ -20,8 +20,8 @@ def selector_enabled(settings: Settings) -> bool:
 
 
 def choices(settings: Settings) -> list[str]:
-    models = dict.fromkeys([*settings.unified_llm_selectable_models, settings.unified_llm_model])
-    return [DEFAULT, LEGACY, *models]
+    models = dict.fromkeys([settings.unified_llm_model, *settings.unified_llm_selectable_models])
+    return [*models, LEGACY]
 
 
 def read_selection(settings: Settings) -> str:

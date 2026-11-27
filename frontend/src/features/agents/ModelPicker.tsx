@@ -7,10 +7,9 @@ import { cn } from '@/lib/utils'
 
 type ModelSelection = {
   enabled: boolean
-  selection: string
   active: string
   reasoning_effort: string | null
-  options: { id: string; label: string }[]
+  options: { id: string; label: string; reasoning_effort: string | null }[]
 }
 
 const selectionKey = ['model-selection'] as const
@@ -59,11 +58,16 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
           <button key={option.id} type="button" role="menuitemradio" aria-checked={option.id === state.active}
             disabled={update.isPending}
             onClick={() => {
-              if (option.id === state.selection) close()
+              if (option.id === state.active) close()
               else update.mutate(option.id, { onSuccess: close })
             }}
             className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-ink hover:bg-surface-soft focus-visible:bg-surface-soft disabled:opacity-60">
-            {option.label}
+            <span className="flex items-center gap-1.5">
+              {option.label}
+              {option.reasoning_effort && <span className="text-xs text-ink-muted">
+                {reasoningLabels[option.reasoning_effort] ?? option.reasoning_effort}
+              </span>}
+            </span>
             {option.id === state.active && <Check className="size-4 shrink-0 text-accent" />}
           </button>
         ))}
