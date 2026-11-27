@@ -10,7 +10,7 @@ import { projectTitle } from '@/features/projects/title'
 import { sourceMessageText } from '@/features/projects/sourceMessages'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
-import { SkillComposer } from './SkillComposer'
+import { ConversationComposer } from '@/components/ConversationComposer'
 import { skillSession } from './skillCommands'
 
 export function SkillTranscript({ project, hideLastPrompt = false }: { project: ProjectDetail; hideLastPrompt?: boolean }) {
@@ -103,7 +103,7 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
         {files.length > 0 && <div className="flex flex-wrap gap-2">{files.map((file, index) => <span key={index} className="flex items-center gap-2 rounded-lg bg-surface-soft px-3 py-2 text-xs"><FileText className="size-3.5" />{file.name}<button type="button" aria-label={`移除 ${file.name}`} disabled={reply.isPending} onClick={() => setFiles((items) => items.filter((item) => item !== file))}><X className="size-3" /></button></span>)}</div>}
       </div>
     </ConversationLog>
-    {session.phase !== 'ready' && <SkillComposer value={draft} onChange={setDraft} onSend={() => send()} busy={reply.isPending}
+    {session.phase !== 'ready' && <ConversationComposer value={draft} onChange={setDraft} onSend={() => send()} busy={reply.isPending}
       canSend={!!draft.trim() || files.length > 0} onFiles={['material', 'receiving'].includes(session.phase) ? (incoming) => setFiles((current) => [...current, ...incoming]) : undefined}
       placeholder={['material', 'receiving'].includes(session.phase) ? '描述主题、粘贴内容，或上传参考文档…' : session.phase === 'style' ? '选择上面的风格，或输入风格名称…' : '例如：12 页，或输入「自动规划」…'} />}
   </>}><></></WorkspaceLayout>

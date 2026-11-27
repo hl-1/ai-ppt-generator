@@ -266,11 +266,15 @@
   background: white;
 }
 .composer-box {
+  container-type: inline-size;
   border: 1px solid var(--color-line-strong);
   border-radius: 12px;
   padding: 12px;
   background: white;
   box-shadow: 0 2px 5px #23232104;
+}
+@container (max-width: 310px) {
+  .composer-key-hint { display: none; }
 }
 .composer-box:focus-within {
   border-color: #aaa9a1;
@@ -447,9 +451,6 @@
 }
 .image-deck-editor .conversation-scroll {
   scrollbar-gutter: stable;
-}
-.image-deck-composer {
-  padding-bottom: 16px;
 }
 .agent-activity {
   color: var(--color-ink-muted);
@@ -653,7 +654,6 @@ summary.activity-entity-row:hover { background: var(--color-surface-soft); }
   scrollbar-color: var(--color-line-strong) transparent;
 }
 .image-deck-page-thumbnail { width: 120px; flex-shrink: 0; text-align: left; }
-.image-deck-editor .conversation-composer { border-top: 0; }
 .workspace-preview:fullscreen { width: 100%; height: 100%; }
 @container (max-width: 480px) {
   .image-deck-preview-toolbar { gap: 6px; padding-inline: 10px; }

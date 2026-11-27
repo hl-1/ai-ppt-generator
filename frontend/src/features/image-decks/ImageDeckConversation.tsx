@@ -5,7 +5,7 @@ import { ProjectBrief } from '@/components/ProjectConversation'
 import { Button } from '@/components/ui/Button'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
 import { AgentActivity } from '@/features/agents/AgentActivity'
-import { SkillComposer } from '@/features/agents/SkillComposer'
+import { ConversationComposer } from '@/components/ConversationComposer'
 import { runIsActive, type AgentRun } from '@/features/agents/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { cn } from '@/lib/utils'
@@ -167,15 +167,13 @@ export function ImageDeckConversation({
         )}
       </ConversationLog>
       {page && (
-        <SkillComposer
-          className="image-deck-composer"
+        <ConversationComposer
           ariaLabel="页面修改要求"
           sendLabel="发送给 Agent"
           value={instruction}
           maxLength={2000}
           busy={busy}
           canSend={canRegenerate}
-          modifierToSend
           onChange={onInstructionChange}
           onSend={onRegenerate}
           placeholder={selections.length ? '例如：删除全部选区；或第 4 页选区 1 改成“新的文字”…' : '告诉我这一页需要怎样调整…'}

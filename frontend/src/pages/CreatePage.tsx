@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { request } from '@/api/client'
 import { AssistantMessage, ConversationHeader, WorkspaceLayout } from '@/components/WorkspaceLayout'
-import { SkillComposer } from '@/features/agents/SkillComposer'
+import { ConversationComposer } from '@/components/ConversationComposer'
 import { useGenerationMethods } from '@/features/image-decks/api'
 import { parseSkillCommand } from '@/features/agents/skillCommands'
 import type { ProjectDetail } from '@/features/projects/types'
@@ -94,7 +94,7 @@ export default function CreatePage() {
       <p role="alert" className="text-negative">Skill 列表加载失败。</p>
       <button type="button" className="text-accent" onClick={() => void catalog.refetch()}>重试</button>
     </div>}
-    <SkillComposer value={draft} onChange={setDraft} onSend={send} busy={busy} commands={catalog.data}
+    <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy} commands={catalog.data}
       onFiles={(incoming) => setFiles((current) => [...current, ...incoming])} canSend={skills.length > 0 && (!!draft.trim() || files.length > 0)} sendLabel="启动 Skill" />
   </>}><></></WorkspaceLayout>
 }

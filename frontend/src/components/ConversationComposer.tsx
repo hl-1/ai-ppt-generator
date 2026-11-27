@@ -2,15 +2,14 @@ import { ArrowUp, Loader2, Package, Paperclip, Slash } from 'lucide-react'
 import { useIsMutating } from '@tanstack/react-query'
 import { useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react'
 import { ACCEPTED_UPLOAD } from '@/features/projects/types'
-import { cn } from '@/lib/utils'
-import { ModelPicker } from './ModelPicker'
-import { matchingSkills, parseSkillCommand, type PresentationSkill } from './skillCommands'
+import { ModelPicker } from '@/features/agents/ModelPicker'
+import { matchingSkills, parseSkillCommand, type PresentationSkill } from '@/features/agents/skillCommands'
 
 /** Shared composer for starting and continuing a presentation conversation. */
-export function SkillComposer({
+export function ConversationComposer({
   value, onChange, onSend, disabled, busy, placeholder, onFiles, commands,
   sendLabel = '发送', canSend = !!value.trim(), ariaLabel = '对话输入',
-  maxLength = 20100, beforeInput, className, modifierToSend = false, textareaRef, hint,
+  maxLength = 20100, beforeInput, textareaRef, hint,
 }: {
   value: string
   onChange: (value: string) => void
@@ -25,8 +24,6 @@ export function SkillComposer({
   ariaLabel?: string
   maxLength?: number
   beforeInput?: ReactNode
-  className?: string
-  modifierToSend?: boolean
   textareaRef?: RefObject<HTMLTextAreaElement | null>
   hint?: ReactNode
 }) {
@@ -51,7 +48,7 @@ export function SkillComposer({
     if (event.target.files) onFiles?.(Array.from(event.target.files))
     event.target.value = ''
   }
-  return <div className={cn('conversation-composer', className)}>
+  return <div className="conversation-composer">
     <div className="relative mx-auto w-full max-w-3xl" onMouseLeave={() => setMenuOpen(false)}>
       {hint && <p className="mb-2 text-xs leading-5 text-ink-muted">{hint}</p>}
       {matches.length > 0 && <div className="absolute inset-x-0 bottom-full z-20 pb-2"><div id="skill-commands" role="listbox" aria-label="选择 Skill"
@@ -84,13 +81,13 @@ export function SkillComposer({
               event.preventDefault()
               pick(matches[Math.min(highlight, matches.length - 1)].id)
             } else if (event.key === 'Escape') { setDismissed(true); setMenuOpen(false) }
-            else if (event.key === 'Enter' && !event.shiftKey && (!modifierToSend || event.metaKey || event.ctrlKey)) {
+            else if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
               if (!sendDisabled) onSend()
             }
           }}
           className="block w-full resize-none bg-transparent text-[15px] leading-7 placeholder:text-ink-muted focus:outline-none" />
-        <div className="mt-2 flex items-center gap-2">
+        <div className="composer-toolbar mt-2 flex items-center gap-2">
           {onFiles && <><button type="button" aria-label="上传参考文档" disabled={disabled || busy}
             onClick={() => files.current?.click()} className="grid size-8 place-items-center rounded-lg text-ink-muted hover:bg-surface-soft disabled:opacity-40"><Paperclip className="size-4" /></button>
             <input ref={files} type="file" multiple hidden accept={ACCEPTED_UPLOAD} onChange={upload} /></>}
@@ -101,7 +98,7 @@ export function SkillComposer({
             onClick={() => { setMenuOpen(true); setHighlight(0); input.current?.focus() }}
             className="grid size-8 place-items-center rounded-lg text-ink-muted hover:bg-surface-soft disabled:opacity-40"><Slash className="size-4" /></button>}
           <div className="ml-auto flex items-center gap-2">
-            <span className="hidden text-[11px] text-ink-muted sm:inline">{modifierToSend ? '⌘ / Ctrl ↵' : 'Shift + Enter 换行'}</span>
+            <span className="composer-key-hint whitespace-nowrap text-[11px] text-ink-muted">Shift + Enter 换行</span>
             <ModelPicker disabled={disabled || busy} />
           </div>
           <button type="button" aria-label={sendLabel} title={sendLabel} disabled={sendDisabled} onClick={onSend}

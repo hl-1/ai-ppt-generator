@@ -12,7 +12,7 @@ import { errorMessage } from '@/lib/errors'
 import { sourceMessageText } from '@/features/projects/sourceMessages'
 import { OutlineExecutionActivity } from '@/features/outline/OutlineExecutionActivity'
 import { SkillTranscript } from '@/features/agents/SkillSessionConversation'
-import { SkillComposer } from '@/features/agents/SkillComposer'
+import { ConversationComposer } from '@/components/ConversationComposer'
 import { skillSession } from '@/features/agents/skillCommands'
 import { ProjectPlanningHistory } from '@/features/agents/ProjectPlanningHistory'
 import { ConversationLog } from '@/components/ConversationLog'
@@ -325,7 +325,7 @@ export function OutlineConversation({
           </p>
         )}
       </ConversationLog>
-      <SkillComposer
+      <ConversationComposer
         textareaRef={composerRef}
         ariaLabel="补充大纲要求"
         sendLabel="发送补充要求"

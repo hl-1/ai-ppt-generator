@@ -1,7 +1,8 @@
-import { ArrowUp, Loader2, MessageSquare, Monitor } from 'lucide-react'
+import { Loader2, Monitor } from 'lucide-react'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AssistantMessage } from '@/components/WorkspaceLayout'
 import { ConversationLog } from '@/components/ConversationLog'
+import { ConversationComposer } from '@/components/ConversationComposer'
 import { useAuthStore } from '@/features/auth/store'
 import { ApiError, request } from '@/api/client'
 import { Button } from '@/components/ui/Button'
@@ -91,7 +92,6 @@ export function AiEditPanel({
   const currentSlide = useRef(slide)
   currentSlide.current = slide
   const titleId = useId()
-  const inputId = useId()
   const [draft, setDraft] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>(() => readHistory(historyKey))
   const [storageError, setStorageError] = useState(false)
@@ -391,64 +391,32 @@ export function AiEditPanel({
             }}>取消</button>
           </p>
         )}
-      </ConversationLog>
-      <div className="conversation-composer">
-        <span className="mb-2 inline-flex max-w-full items-center gap-1.5 rounded-md border border-line px-2 py-1 text-[12px] text-ink-soft">
-          <Monitor className="size-3 shrink-0" />
-          <span className="truncate">{slide.title || '当前页面'}</span>
-        </span>
-        {generating && (
-          <p className="mb-2 text-[12px] text-ink-muted">页面尚未就绪，生成完成后可发起修改</p>
-        )}
-        <div className="composer-box">
-          <label htmlFor={inputId} className="sr-only">
-            修改指令
-          </label>
-          <textarea
-            id={inputId}
-            value={draft}
-            maxLength={500}
-            rows={3}
-            disabled={!canPropose}
-            placeholder="描述你的想法，或告诉我如何修改…"
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                handleSend()
-              }
-            }}
-            className="block w-full resize-none bg-transparent text-base leading-7 placeholder:text-ink-muted focus:outline-none disabled:opacity-40"
-          />
-          <div className="mt-2 flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-[12px] text-ink-muted">
-              <MessageSquare className="size-3" />
-              修改当前页面
-            </span>
-            <button
-              type="button"
-              aria-label="发送修改指令"
-              disabled={!canSend}
-              onClick={handleSend}
-              className="grid size-8 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
-            >
-              {propose.isPending ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <ArrowUp className="size-4" />
-              )}
-            </button>
-          </div>
-        </div>
-        <p className="mt-2 text-right text-[12px] text-ink-muted">
-          {storageError ? '对话暂时无法保存在浏览器中' : 'Enter 发送 · Shift + Enter 换行'}
-        </p>
+        {storageError && <p role="status" className="text-xs text-ink-muted">对话暂时无法保存在浏览器中</p>}
         {latestProposal == null && applyError && (
           <p role="alert" className="mt-2 text-sm text-negative">
             {applyError}
           </p>
         )}
-      </div>
+      </ConversationLog>
+      <ConversationComposer
+        ariaLabel="修改指令"
+        sendLabel="发送修改指令"
+        value={draft}
+        maxLength={500}
+        disabled={!canPropose}
+        busy={propose.isPending || !!runningEdit}
+        canSend={canSend}
+        placeholder="告诉我这一页需要怎样调整…"
+        onChange={setDraft}
+        onSend={handleSend}
+        hint={generating ? '页面尚未就绪，生成完成后可发起修改' : undefined}
+        beforeInput={
+          <span className="mb-2 inline-flex max-w-full items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs text-ink-soft">
+            <Monitor className="size-3 shrink-0" />
+            <span className="truncate">{slide.title || '当前页面'}</span>
+          </span>
+        }
+      />
     </section>
   )
 }

@@ -1,7 +1,7 @@
 import { projectTitle } from '@/features/projects/title'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Loader2, Monitor } from 'lucide-react'
+import { Loader2, Monitor } from 'lucide-react'
 import type { components } from '@/api/schema'
 import { request } from '@/api/client'
 import { ProjectBrief } from '@/components/ProjectConversation'
@@ -21,6 +21,7 @@ import { useAgentRuns } from '@/features/agents/api'
 import { AgentActivity } from '@/features/agents/AgentActivity'
 import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 import { ConversationLog } from '@/components/ConversationLog'
+import { ConversationComposer } from '@/components/ConversationComposer'
 
 type Proposal = components['schemas']['ProposalPublic']
 type ProposalRequest = components['schemas']['ProposalRequest']
@@ -241,38 +242,18 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
               </p>
             )}
           </ConversationLog>
-          <div className="conversation-composer">
-            <div className="composer-box">
-              <textarea
-                ref={composer}
-                aria-label="调整制作方案"
-                placeholder="例如：改成 8 页，先讲架构，再讲实践…"
-                value={draft}
-                maxLength={2000}
-                rows={3}
-                disabled={busy || launching}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault()
-                    if (draft.trim()) submit()
-                  }
-                }}
-                className="block w-full resize-none bg-transparent text-[15px] leading-7 placeholder:text-ink-muted focus:outline-none"
-              />
-              <div className="mt-2 flex justify-end">
-                <button
-                  type="button"
-                  aria-label="发送方案调整要求"
-                  disabled={busy || launching || !draft.trim()}
-                  onClick={() => submit()}
-                  className="grid size-8 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
-                >
-                  <ArrowUp className="size-4" />
-                </button>
-              </div>
-            </div>
-          </div>
+          <ConversationComposer
+            textareaRef={composer}
+            ariaLabel="调整制作方案"
+            sendLabel="发送方案调整要求"
+            placeholder="例如：改成 8 页，先讲架构，再讲实践…"
+            value={draft}
+            maxLength={2000}
+            disabled={busy || launching}
+            busy={propose.isPending}
+            onChange={setDraft}
+            onSend={() => submit()}
+          />
         </>
       }
     >
