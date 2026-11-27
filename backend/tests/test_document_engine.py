@@ -349,3 +349,34 @@ async def test_calc_recalculates_formulas_without_rewriting_other_parts():
             for name in before.namelist()
             if name != "xl/worksheets/sheet2.xml"
         )
+
+
+@pytest.mark.skipif(not shutil.which("pdftoppm") or not ocr.available(), reason="requires OCR")
+async def test_scanned_grid_recovers_cells_and_coordinates(tmp_path):
+    from PIL import ImageDraw, ImageFont
+    from reportlab.lib.utils import ImageReader
+
+    image = Image.new("RGB", (1000, 400), "white")
+    draw = ImageDraw.Draw(image)
+    for x in (100, 500, 900):
+        draw.line((x, 50, x, 350), fill="black", width=3)
+    for y in (50, 200, 350):
+        draw.line((100, y, 900, y), fill="black", width=3)
+    for position, label in [
+        ((160, 105), "Item"),
+        ((560, 105), "Cost"),
+        ((160, 245), "Cable"),
+        ((560, 245), "120"),
+    ]:
+        draw.text(position, label, fill="black", font=ImageFont.load_default(size=44))
+    output = BytesIO()
+    canvas = Canvas(output, pagesize=(500, 200))
+    canvas.drawImage(ImageReader(image), 0, 0, width=500, height=200)
+    canvas.save()
+    data = output.getvalue()
+    result = pdf_info(data)
+    await fill_scanned_pages(result, data, DocumentRenderer(workspace=tmp_path))
+    table = result["pages"][0]["tables"][0]
+    assert table["source"] == "ocr"
+    assert table["bbox_normalized"] == pytest.approx([0.1, 0.125, 0.9, 0.875], abs=0.01)
+    assert table["rows"] == [["Item", "Cost"], ["Cable", "120"]]
