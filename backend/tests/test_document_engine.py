@@ -316,3 +316,36 @@ def test_edit_ppt_objects_preserves_shape_geometry():
     )
     assert [cell.text for cell in output.shapes[1].table.rows[0].cells] == ["New", "Keep"]
     assert list(output.shapes[2].chart.series[0].values) == [3, 4]
+
+
+async def test_calc_recalculates_formulas_without_rewriting_other_parts():
+    if not shutil.which("soffice"):
+        pytest.skip("requires LibreOffice")
+    original = create_sheet(
+        BookContent(
+            sheets=[
+                BookSheet(
+                    name="Input", rows=[["Label", "Value"], ["A", 5], ["B", 7]], chart_title="Costs"
+                ),
+                BookSheet(
+                    name="Results",
+                    rows=[
+                        ["Result", "Label", "Error"],
+                        ["=SUM(Input!B2:B3)", '=IF(A2=12,"Done","Wait")', "=1/0"],
+                    ],
+                ),
+            ]
+        )
+    )
+    result, count = await DocumentRenderer().recalculate_xlsx(original)
+    assert count == 3
+    row = sheet_info(result, sheet_name="Results")["rows"][1]
+    assert [cell["cached_value"] for cell in row] == [12, "Done", "#DIV/0!"]
+    assert row[0]["value"] == "=SUM(Input!B2:B3)"
+    assert sheet_structure(result)["cached_formula_errors"] == ["Results!C2 #DIV/0!"]
+    with ZipFile(BytesIO(original)) as before, ZipFile(BytesIO(result)) as after:
+        assert all(
+            before.read(name) == after.read(name)
+            for name in before.namelist()
+            if name != "xl/worksheets/sheet2.xml"
+        )

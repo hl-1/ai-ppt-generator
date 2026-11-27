@@ -15,6 +15,7 @@ from app.engine.documents.common import (
     page_numbers,
     validate_file,
 )
+from app.engine.documents.formulas import apply_calculated_values, prepare_calculation
 from app.engine.documents.pdf import open_pdf
 from app.engine.documents.word import open_word
 from app.engine.pptx.preview import soffice_pdf_args
@@ -65,6 +66,24 @@ class DocumentRenderer:
     async def word_to_pdf(self, data: bytes) -> bytes:
         return await self.office_to_pdf("docx", data)
 
+    async def recalculate_xlsx(self, data: bytes) -> tuple[bytes, int]:
+        calculation, count = await asyncio.to_thread(prepare_calculation, data)
+        if not count:
+            return data, 0
+        with TemporaryDirectory(prefix="calc-", dir=self.workspace) as directory:
+            root = Path(directory)
+            source = root / "source.xlsx"
+            source.write_bytes(calculation)
+            out = root / "result"
+            out.mkdir()
+            _restricted_profile(root)
+            args = soffice_pdf_args(self.soffice, source, root)
+            args[-4], args[-2] = "xlsx:Calc MS Excel 2007 XML", str(out)
+            await _run(args, root)
+            return await asyncio.to_thread(
+                apply_calculated_values, data, _output(out / "source.xlsx"), count
+            ), count
+
     async def office_to_pdf(self, kind: str, data: bytes) -> bytes:
         if kind not in OFFICE_FORMATS:
             raise DocumentError("无法将此文件转换为 PDF", "unsupported_format")
@@ -73,16 +92,7 @@ class DocumentRenderer:
             root = Path(directory)
             source = root / f"source.{kind}"
             source.write_bytes(data)
-            profile = root / "lo-profile/user"
-            profile.mkdir(parents=True)
-            (profile / "registrymodifications.xcu").write_text(
-                '<?xml version="1.0" encoding="UTF-8"?>'
-                '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
-                '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
-                '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>'
-                '</item><item oor:path="/org.openoffice.Office.Writer/Content/Update">'
-                '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item></oor:items>'
-            )
+            _restricted_profile(root)
             env = {}
             if self.fonts_dir is not None:
                 font_config = root / "fonts.conf"
@@ -143,6 +153,19 @@ class DocumentRenderer:
                 )
                 result[page] = _output(stem.with_suffix(".png"))
             return count, result
+
+
+def _restricted_profile(root: Path) -> None:
+    profile = root / "lo-profile/user"
+    profile.mkdir(parents=True)
+    (profile / "registrymodifications.xcu").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+        '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+        '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>'
+        '</item><item oor:path="/org.openoffice.Office.Writer/Content/Update">'
+        '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item></oor:items>'
+    )
 
 
 def _output(path: Path) -> bytes:

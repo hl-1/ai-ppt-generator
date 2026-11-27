@@ -198,6 +198,7 @@ class Workspace:
         content: WordContent | BookContent | SlidesContent,
         filename: str,
         template_id: uuid.UUID | None = None,
+        recalculate: bool = False,
     ):
         """Create Word from blocks, Excel from sheets, or PPTX from slides."""
         kind = (
@@ -207,6 +208,8 @@ class Workspace:
         )
         if kind != self.default_format:
             raise DocumentError("内容格式与本次任务类型不匹配", "unsupported_format")
+        if recalculate and kind != "xlsx":
+            raise DocumentError("只有 Excel 支持公式重算")
         if any(item.file.format == kind for item in self.candidates.values()):
             raise DocumentError("本次已创建文件，请读取后修正现有候选")
         if kind != "docx":
@@ -215,6 +218,10 @@ class Workspace:
             if isinstance(content, BookContent):
                 data = await asyncio.to_thread(create_sheet, content)
                 detail = {"sheets": [sheet.name for sheet in content.sheets]}
+                if recalculate:
+                    data, detail["recalculated_formulas"] = await self.renderer.recalculate_xlsx(
+                        data
+                    )
             else:
                 data = await asyncio.to_thread(create_slides, content)
                 detail = {"slide_count": len(content.slides)}
@@ -243,10 +250,12 @@ class Workspace:
         self,
         file_id: uuid.UUID,
         expected_version: int,
-        operations: list[ReplaceText | CellEdit | SlideOperation],
+        operations: list[ReplaceText | CellEdit | SlideOperation] | None = None,
+        recalculate: bool = False,
     ):
         """Edit a read Word section, Excel cell, or PPT text, table, picture or chart."""
-        if not 1 <= len(operations) <= 24:
+        operations = operations or []
+        if len(operations) > 24 or (not operations and not recalculate):
             raise DocumentError("每次修改需要 1–24 个明确的定位")
         if self.repair_target is not None and file_id != self.repair_target:
             raise DocumentError("自动修正只允许修改通过复检流程选中的候选文件", "edit_forbidden")
@@ -257,6 +266,8 @@ class Workspace:
         if self.mode != "edit" and file_id not in self.candidates:
             raise DocumentError("本次任务只能修正新生成的文件", "edit_forbidden")
         file, data = await self.load(file_id, *OFFICE_FORMATS)
+        if recalculate and file.format != "xlsx":
+            raise DocumentError("只有 Excel 支持公式重算")
         if file.version != expected_version or file_id in self.superseded:
             raise DocumentError("版本已更新，请读取最新文件", "version_conflict")
         schema, editor = {
@@ -273,11 +284,17 @@ class Workspace:
                 if isinstance(op, SlideImageEdit)
             }
             output, changes = await asyncio.to_thread(editor, data, operations, images)
-        else:
+        elif operations:
             output, changes = await asyncio.to_thread(editor, data, operations)
+        else:
+            output, changes = data, []
         summary = {"kind": "edited", "changes": changes}
         if self.repair_target is not None:
-            summary = {**self.candidates[file_id].summary, **summary}
+            previous = self.candidates[file_id].summary
+            summary = {**previous, **summary}
+            recalculate = recalculate or ("recalculated_formulas" in previous)
+        if recalculate:
+            output, summary["recalculated_formulas"] = await self.renderer.recalculate_xlsx(output)
         result = self.add(file.filename, file.format, output, summary, parent=file)
         if self.repair_target is None:
             self.edits += 1
@@ -360,7 +377,9 @@ class Workspace:
                 issues.append("缓存公式错误仅检查每个工作表前 1000 行、64 列")
             if set(summary.get("sheets", [])) - set(structure["sheets"]):
                 issues.append("缺少预期工作表")
-            structure["formula_status"] = "cached_only"
+            structure["formula_status"] = (
+                "recalculated" if "recalculated_formulas" in summary else "cached_only"
+            )
         elif file.format == "pptx":
             structure = await asyncio.to_thread(slides_info, data, limit=0)
             if summary.get("slide_count", structure["slide_count"]) != structure["slide_count"]:

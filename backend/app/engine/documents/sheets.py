@@ -106,6 +106,7 @@ def _save(book) -> bytes:
 
 def sheet_info(data: bytes, *, sheet_name: str | None = None, offset: int = 0) -> dict:
     book = open_sheet(data, read_only=True)
+    computed = None
     try:
         if sheet_name is not None and sheet_name not in book.sheetnames:
             raise DocumentError("找不到指定工作表")
@@ -114,18 +115,23 @@ def sheet_info(data: bytes, *, sheet_name: str | None = None, offset: int = 0) -
         end = min(sheet.max_row or offset + 30, offset + 30)
         max_columns = min(sheet.max_column or 16, 16)
         if end > offset:
-            for row in sheet.iter_rows(min_row=offset + 1, max_row=end, max_col=max_columns):
+            computed = open_sheet(data, read_only=True, data_only=True)
+            window = {"min_row": offset + 1, "max_row": end, "max_col": max_columns}
+            for row, cached in zip(
+                sheet.iter_rows(**window), computed[sheet.title].iter_rows(**window), strict=True
+            ):
                 rows.append(
                     [
                         {
                             "cell": cell.coordinate,
-                            "value": (
-                                cell.value
-                                if isinstance(cell.value, (int, float, bool))
-                                else str(cell.value)[:1600]
+                            "value": (_read_value(cell.value)),
+                            **(
+                                {"cached_value": _read_value(value.value)}
+                                if cell.data_type == "f"
+                                else {}
                             ),
                         }
-                        for cell in row
+                        for cell, value in zip(row, cached, strict=True)
                         if cell.value is not None
                     ]
                 )
@@ -138,6 +144,12 @@ def sheet_info(data: bytes, *, sheet_name: str | None = None, offset: int = 0) -
         }
     finally:
         book.close()
+        if computed is not None:
+            computed.close()
+
+
+def _read_value(value):
+    return value if isinstance(value, (int, float, bool)) or value is None else str(value)[:1600]
 
 
 def sheet_structure(data: bytes) -> dict:
