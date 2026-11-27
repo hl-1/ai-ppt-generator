@@ -28,6 +28,8 @@ FILE_ROLES = {
     "docx": "document-editor",
     "md": "document-editor",
     "txt": "document-editor",
+    "html": "document-editor",
+    "tex": "document-editor",
     "pdf": "pdf-editor",
     "xlsx": "spreadsheet-editor",
     "pptx": "presentation-editor",

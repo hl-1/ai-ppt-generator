@@ -8,7 +8,7 @@ export const workspacePlugins = {
 } as const
 
 export type WorkspacePlugin = keyof typeof workspacePlugins
-export const WORKSPACE_UPLOAD = '.docx,.pdf,.md,.markdown,.png,.jpg,.jpeg,.xlsx,.pptx,.txt'
+export const WORKSPACE_UPLOAD = '.docx,.pdf,.md,.markdown,.png,.jpg,.jpeg,.xlsx,.pptx,.txt,.html,.htm,.tex,.latex'
 
 export const workspaceAgents: Record<string, string> = {
   'text-assistant': '文字助手',

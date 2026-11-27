@@ -16,7 +16,8 @@ OFFICE_PARTS = {
     "pptx": "ppt/presentation.xml",
 }
 OFFICE_FORMATS = set(OFFICE_PARTS)
-FORMATS = OFFICE_FORMATS | {"pdf", "md", "txt", "png", "jpg"}
+TEXT_FORMATS = {"md", "txt", "html", "tex"}
+FORMATS = OFFICE_FORMATS | TEXT_FORMATS | {"pdf", "png", "jpg"}
 MIME_TYPES = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -24,6 +25,8 @@ MIME_TYPES = {
     "pdf": "application/pdf",
     "md": "text/markdown; charset=utf-8",
     "txt": "text/plain; charset=utf-8",
+    "html": "text/html; charset=utf-8",
+    "tex": "application/x-tex; charset=utf-8",
     "png": "image/png",
     "jpg": "image/jpeg",
 }
@@ -38,10 +41,13 @@ class DocumentError(ValueError):
 
 def file_format(filename: str) -> str:
     extension = PurePosixPath(filename.replace("\\", "/")).suffix.lower().lstrip(".")
-    extension = {"markdown": "md", "jpeg": "jpg"}.get(extension, extension)
+    extension = {"markdown": "md", "jpeg": "jpg", "htm": "html", "latex": "tex"}.get(
+        extension, extension
+    )
     if extension not in FORMATS:
         raise DocumentError(
-            "支持 DOCX、PPTX、XLSX、PDF、Markdown、TXT、PNG 和 JPEG", "unsupported_format"
+            "支持 DOCX、PPTX、XLSX、PDF、Markdown、TXT、HTML、LaTeX、PNG 和 JPEG",
+            "unsupported_format",
         )
     return extension
 
@@ -53,7 +59,7 @@ def validate_file(kind: str, data: bytes) -> None:
         _validate_package(kind, data)
     elif kind == "pdf" and not data.startswith(b"%PDF-"):
         raise DocumentError("文件不是有效的 PDF")
-    elif kind in {"md", "txt"}:
+    elif kind in TEXT_FORMATS:
         try:
             if "\x00" in data.decode("utf-8-sig"):
                 raise UnicodeError

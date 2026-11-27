@@ -380,3 +380,16 @@ async def test_scanned_grid_recovers_cells_and_coordinates(tmp_path):
     assert table["source"] == "ocr"
     assert table["bbox_normalized"] == pytest.approx([0.1, 0.125, 0.9, 0.875], abs=0.01)
     assert table["rows"] == [["Item", "Cost"], ["Cable", "120"]]
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="requires Pandoc")
+@pytest.mark.parametrize(
+    ("kind", "source"),
+    [
+        ("html", b"<h1>Proposal</h1><p>Content</p>"),
+        ("tex", rb"\section{Proposal} Content"),
+    ],
+)
+async def test_text_formats_convert_to_word(kind, source):
+    output = await DocumentRenderer().text_to_word(kind, source)
+    assert [p.text for p in Document(BytesIO(output)).paragraphs] == ["Proposal", "Content"]

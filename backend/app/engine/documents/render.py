@@ -38,15 +38,31 @@ class DocumentRenderer:
         self.fonts_dir = fonts_dir
 
     async def markdown_to_word(self, data: bytes, template: bytes | None = None) -> bytes:
+        return await self.text_to_word("md", data, template)
+
+    async def text_to_word(
+        self,
+        kind: str,
+        data: bytes,
+        template: bytes | None = None,
+    ) -> bytes:
+        readers = {
+            "md": "markdown-raw_html-raw_tex",
+            "html": "html-raw_html",
+            "tex": "latex-raw_tex",
+        }
+        if kind not in readers:
+            raise DocumentError("支持 Markdown、HTML 和 LaTeX 转换", "unsupported_format")
+        validate_file(kind, data)
         with TemporaryDirectory(prefix="pandoc-", dir=self.workspace) as directory:
             root = Path(directory)
-            source, target = root / "source.md", root / "source.docx"
+            source, target = root / f"source.{kind}", root / "source.docx"
             source.write_bytes(data)
             args = [
                 self.pandoc,
                 "--sandbox",
                 "-f",
-                "markdown-raw_html-raw_tex",
+                readers[kind],
                 "-t",
                 "docx",
                 str(source),

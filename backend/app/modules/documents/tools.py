@@ -9,7 +9,13 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from app.engine.documents.common import MAX_PREVIEW, OFFICE_FORMATS, DocumentError, validate_file
+from app.engine.documents.common import (
+    MAX_PREVIEW,
+    OFFICE_FORMATS,
+    TEXT_FORMATS,
+    DocumentError,
+    validate_file,
+)
 from app.engine.documents.pdf import PdfOperation, PdfOptions, open_pdf, pdf_info, process_pdf
 from app.engine.documents.render import DocumentRenderer
 from app.engine.documents.scan import fill_scanned_pages
@@ -169,7 +175,7 @@ class Workspace:
         """Read sections, PDF pages, slides, or worksheet cells with source locations."""
         if offset < 0 or (offset and pages is not None):
             raise DocumentError("请提供非负偏移量或指定页码")
-        file, data = await self.load(file_id, *OFFICE_FORMATS, "pdf", "md", "txt")
+        file, data = await self.load(file_id, *OFFICE_FORMATS, "pdf", *TEXT_FORMATS)
         if sheet_name and file.format != "xlsx":
             raise DocumentError("只有 Excel 文件可以指定工作表")
         if file.format == "xlsx":
@@ -316,20 +322,21 @@ class Workspace:
         target_format: Literal["docx", "pdf"],
         template_id: uuid.UUID | None = None,
     ):
-        """Convert office files to PDF, or Markdown to Word/PDF with an optional DOCX template."""
-        file, data = await self.load(file_id, "md", *OFFICE_FORMATS)
+        """Convert Office to PDF, or Markdown, HTML and LaTeX to Word or PDF."""
+        text_formats = {"md", "html", "tex"}
+        file, data = await self.load(file_id, *text_formats, *OFFICE_FORMATS)
         if file_id in self.superseded:
             raise DocumentError("请选择同一文档的最新版本", "version_conflict")
-        if target_format == "docx" and file.format != "md":
-            raise DocumentError("支持 Markdown 转 Word/PDF 和 Word 转 PDF", "unsupported_format")
-        if template_id and file.format != "md":
-            raise DocumentError("样式参考文件仅用于 Markdown 转换")
-        if file.format == "md":
+        if target_format == "docx" and file.format not in text_formats:
+            raise DocumentError("办公文件可导出 PDF", "unsupported_format")
+        if template_id and file.format not in text_formats:
+            raise DocumentError("样式参考文件仅用于文本转 Word 或 PDF")
+        if file.format in text_formats:
             template = await self._style_template(template_id)
-            data = await self.renderer.markdown_to_word(data, template)
+            data = await self.renderer.text_to_word(file.format, data, template)
         if target_format == "pdf":
             data = await self.renderer.office_to_pdf(
-                "docx" if file.format == "md" else file.format, data
+                "docx" if file.format in text_formats else file.format, data
             )
         return self.add(
             file.filename, target_format, data, {"kind": "converted", "from": str(file_id)}
