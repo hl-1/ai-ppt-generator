@@ -16,6 +16,8 @@ import { LocalPermissionPicker } from '@/features/documents/LocalPermissionPicke
 import { TaskStopControl } from '@/features/agents/ForceStopButton'
 import { TemplatePicker } from '@/features/documents/TemplatePicker'
 import { WorkspaceRunResult } from '@/features/documents/WorkspaceRunResult'
+import { WorkspaceFilePreview } from '@/features/documents/WorkspaceFilePreview'
+import { workspaceArtifacts, type WorkspaceArtifact } from '@/features/documents/workspaceArtifacts'
 import { useWorkspaceConversation } from '@/features/documents/useWorkspaceConversation'
 import { workspaceAgents, workspacePlugins, type WorkspacePlugin } from '@/features/documents/plugins'
 
@@ -41,6 +43,8 @@ export default function CreatePage() {
   const [batchMode, setBatchMode] = useState(false)
   const [picks, setPicks] = useState<{ id: string; name: string }[]>([])
   const [downloadError, setDownloadError] = useState('')
+  const [previewSelection, setPreviewSelection] = useState<{ scope: string; artifactKey: string }>()
+  const [paneRequest, setPaneRequest] = useState<{ pane: 'preview'; key: number }>()
   const draftInput = useRef<HTMLTextAreaElement>(null)
   const transcriptEnd = useRef<HTMLDivElement>(null)
   const [chooseSkill, setChooseSkill] = useState(false)
@@ -100,6 +104,19 @@ export default function CreatePage() {
   const busy = start.isPending || workspace.send.isPending || workspace.sendBatch.isPending || workspace.decision.isPending || workspace.rollback.isPending
   const localRoot = capability.data?.enabled ? capability.data.root : null
   const turns = batchId ? batch?.runs ?? [] : workspace.turns.data ?? []
+  const artifactsByRun = new Map(turns.map((run) => [run.id, workspaceArtifacts(run)]))
+  const artifacts = Array.from(artifactsByRun.values()).reverse().flat()
+  const previewScope = batchId ?? turns[0]?.id ?? ''
+  const selectedArtifact = (
+    previewSelection?.scope === previewScope
+      ? artifacts.find((item) => item.key === previewSelection.artifactKey)
+      : undefined
+  ) ?? artifacts.find((item) => item.preview?.pages.length) ?? artifacts[0]
+  const previewAvailable = !!(batchId || plugin || template || files.length || picks.length || artifacts.length ||
+    turns.some((run) => run.request.file_ids.length || run.request.template_id ||
+      (run.result.agent && run.result.agent !== 'text-assistant') ||
+      (run.request.plugin && run.request.plugin !== 'auto') ||
+      (run.request.mode !== 'auto' && run.request.mode !== 'read')))
   const conversationTitle = turns[0]?.request.instruction.slice(0, 45)
   const lastStatus = workspace.latest?.status
   useEffect(() => {
@@ -147,12 +164,17 @@ export default function CreatePage() {
   const onUseFile = (id: string, name: string) => {
     setPicks((current) => current.some((item) => item.id === id) || current.length + files.length >= (batchMode ? 8 : 12)
       ? current : [...current, { id, name }])
-    draftInput.current?.focus()
+    requestAnimationFrame(() => draftInput.current?.focus())
+  }
+  const onOpenArtifact = (artifact: WorkspaceArtifact) => {
+    setDownloadError('')
+    setPreviewSelection({ scope: previewScope, artifactKey: artifact.key })
+    setPaneRequest((current) => ({ pane: 'preview', key: (current?.key ?? 0) + 1 }))
   }
   const sendError = workspace.send.error || workspace.sendBatch.error
   const messageError = start.error || sendError || workspace.turns.error || workspace.cancel.error || workspace.batch.error || workspace.cancelBatch.error || workspace.decision.error || workspace.rollback.error
   const showWelcome = !thread && !batchId && !chooseSkill && !start.isError && !sendError
-  return <WorkspaceLayout previewAvailable={false} chat={<>
+  return <WorkspaceLayout previewAvailable={previewAvailable} previewLabel="文件工作区" paneRequest={paneRequest} chat={<>
     <ConversationHeader title={batchId ? '批量处理文件' : conversationTitle || '新建对话'} showStatus={false} badge={null} busy={busy || running}
       detail={start.isPending ? '正在启动 Skill…' : undefined} error={!!messageError} />
     <div className="conversation-scroll create-conversation-scroll">
@@ -177,7 +199,8 @@ export default function CreatePage() {
             </div>
             <AssistantMessage author={workspaceAgents[run.result.agent ?? run.events.find((event) => event.agent)?.agent ?? ''] ?? 'AI 助手'}>
               <WorkspaceRunResult run={run} onCancel={() => workspace.cancel.mutate(run.id)}
-                cancelling={workspace.cancel.isPending} onDownload={onDownload} onUseFile={onUseFile}
+                cancelling={workspace.cancel.isPending}
+                artifacts={artifactsByRun.get(run.id) ?? []} selectedArtifact={selectedArtifact?.key} onOpenArtifact={onOpenArtifact}
                 findArtifact={(fileId) => artifacts.find((item) => item.fileId === fileId)}
                 actionBusy={busy || running} rollbackRun={turns.find((item) => item.id === run.result.local_action?.rollback_id)}
                 onDecision={(approve) => workspace.decision.mutate({ id: run.id, approve })}
@@ -196,8 +219,8 @@ export default function CreatePage() {
             ))}</div>
           </AssistantMessage>
         </div>}
-        {(messageError || downloadError) && <div className="py-5">
-          <p role="alert" className="text-sm text-negative">{downloadError || errorMessage(messageError, sendError?.message || undefined)}</p>
+        {messageError && <div className="py-5">
+          <p role="alert" className="text-sm text-negative">{errorMessage(messageError, sendError?.message || undefined)}</p>
           {created.current && <button type="button" className="mt-3 text-sm text-accent" onClick={() => navigate(`/projects/${created.current!.id}`)}>进入已保存的对话，继续补充材料</button>}
         </div>}
       </div>
@@ -263,5 +286,9 @@ export default function CreatePage() {
         ? !!draft.trim() && files.length + picks.length >= 2 && files.length + picks.length <= 8
         : (!thread || !!workspace.latest) && (!!selectedSkill || !!draft.trim() || (!template && (files.length > 0 || picks.length > 0)))}
       sendLabel="发送" />
-  </>}><></></WorkspaceLayout>
+  </>}>
+    {previewAvailable && <WorkspaceFilePreview artifacts={artifacts} selected={selectedArtifact}
+      running={running || busy} downloadError={downloadError} onSelect={onOpenArtifact}
+      onDownload={onDownload} onUseFile={onUseFile} />}
+  </WorkspaceLayout>
 }
