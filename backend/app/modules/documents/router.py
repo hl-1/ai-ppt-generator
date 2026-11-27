@@ -24,6 +24,7 @@ from app.modules.documents.schemas import (
     ACTIVE,
     BatchInfo,
     BatchRequest,
+    BatchSummary,
     ConversationInfo,
     FileInfo,
     OperationRequest,
@@ -160,6 +161,7 @@ async def _validate_inputs(session, user_id, file_ids):
         raise HTTPException(404, "输入文件不存在")
     if sum(item.size for item in files) > 64 * 1024**2:
         raise HTTPException(422, "一次任务的输入总大小不能超过 64 MB")
+    return {item.id: item.filename for item in files}
 
 
 async def _prepare_run(session, user_id, body: RunRequest):
@@ -170,7 +172,8 @@ async def _prepare_run(session, user_id, body: RunRequest):
         raise HTTPException(422, "请选择输入文件")
     if body.mode == "render" and len(body.file_ids) != 1:
         raise HTTPException(422, "每次请选择一个文档生成预览")
-    await _validate_inputs(session, user_id, body.file_ids)
+    filenames = await _validate_inputs(session, user_id, body.file_ids)
+    request["input_filenames"] = [filenames[key] for key in body.file_ids]
     if body.template_id is not None:
         if body.mode not in {"create", "convert"} or body.plugin not in {
             "auto",
@@ -273,7 +276,8 @@ async def _prepare_operation(session, user_id, body):
     targets = [*getattr(args, "file_ids", []), getattr(args, "file_id", None)]
     if any(key is not None and key not in authorized for key in targets):
         raise HTTPException(422, "目标文件须在 file_ids 中明确授权")
-    await _validate_inputs(session, user_id, body.file_ids)
+    filenames = await _validate_inputs(session, user_id, body.file_ids)
+    request["input_filenames"] = [filenames[key] for key in body.file_ids]
     if body.template_id is not None:
         if body.operation == "create_document" and not isinstance(args.content, WordContent):
             raise HTTPException(422, "Word 样式模板用于创建或转换文档")
@@ -420,6 +424,24 @@ async def start_batch(
 async def get_batch(batch_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
     batch = await _get_batch(session, current_user.id, batch_id)
     return _batch_info(batch, await _batch_rows(session, batch))
+
+
+@router.get("/batches", response_model=list[BatchSummary])
+async def list_batches(session: SessionDep, current_user: CurrentUser):
+    rows = await session.execute(
+        select(
+            DocumentBatch.id,
+            DocumentBatch.created_at,
+            DocumentBatch.request["items"][0]["instruction"].astext,
+        )
+        .where(DocumentBatch.user_id == current_user.id)
+        .order_by(DocumentBatch.created_at.desc(), DocumentBatch.id)
+        .limit(20)
+    )
+    return [
+        BatchSummary(id=key, created_at=created, title=(instruction or "文件批量任务")[:72])
+        for key, created, instruction in rows
+    ]
 
 
 @router.get("/conversations", response_model=list[ConversationInfo])

@@ -1,4 +1,4 @@
-import { ArrowUp, FileText, Loader2, Package, Paperclip, Plus, X } from 'lucide-react'
+import { ArrowUp, FileStack, FileText, Loader2, Package, Paperclip, Plus, X } from 'lucide-react'
 import { useIsMutating } from '@tanstack/react-query'
 import { useId, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
@@ -14,7 +14,7 @@ import { matchingSkills, parseSkillCommand, type PresentationSkill } from '@/fea
 export function ConversationComposer({
   value, onChange, onSend, disabled, busy, placeholder, onFiles, selectedSkill, onSkillChange,
   sendLabel = '发送', canSend = !!value.trim(), ariaLabel = '对话输入',
-  maxLength = 20100, beforeInput, textareaRef, hint, plugin, onPluginChange, onTemplates,
+  maxLength = 20100, beforeInput, textareaRef, hint, plugin, onPluginChange, onTemplates, onBatch,
 }: {
   value: string
   onChange: (value: string) => void
@@ -35,6 +35,7 @@ export function ConversationComposer({
   plugin?: WorkspacePlugin
   onPluginChange?: (id: WorkspacePlugin | undefined) => void
   onTemplates?: () => void
+  onBatch?: () => void
 }) {
   const choosingModel = useIsMutating({ mutationKey: ['model-selection'] }) > 0
   const sendDisabled = !canSend || disabled || busy || choosingModel
@@ -148,6 +149,7 @@ export function ConversationComposer({
                   {onFiles ? '上传文件' : '为新对话上传参考文档'}
                 </MenuItem>
                 {onTemplates && <MenuItem icon={FileText} onSelect={() => { close(); onTemplates() }}>Word 模板</MenuItem>}
+                {onBatch && <MenuItem icon={FileStack} onSelect={() => { close(); onBatch() }}>批量处理文件</MenuItem>}
                 {onPluginChange && <div role="group" aria-label="插件" className="mt-1 border-t border-line pt-1.5">
                   <p className="px-3 py-1.5 text-xs text-ink-muted" aria-hidden="true">插件</p>
                   {(Object.keys(workspacePlugins) as WorkspacePlugin[]).map((id) => {

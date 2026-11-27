@@ -152,3 +152,9 @@ class BatchInfo(BaseModel):
     status: Status
     runs: list[RunInfo]
     created_at: datetime
+
+
+class BatchSummary(BaseModel):
+    id: uuid.UUID
+    title: str
+    created_at: datetime

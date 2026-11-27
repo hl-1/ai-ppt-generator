@@ -1,16 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { useRef } from 'react'
-import { activeDocumentRun, documentApi, type DocumentRun, type DocumentTemplate } from './api'
+import { activeDocumentRun, documentApi, type DocumentBatch, type DocumentRun, type DocumentTemplate } from './api'
 import type { WorkspacePlugin } from './plugins'
 
 type FileSelection = { id: string; name: string }
 
-export function useWorkspaceConversation(runId: string | null) {
+export function useWorkspaceConversation(runId: string | null, batchId: string | null) {
   const navigate = useNavigate()
   const cache = useQueryClient()
   const request = useRef<{ signature: string; key: string } | null>(null)
   const uploaded = useRef(new WeakMap<File, string>())
+  const pendingBatch = useRef<{ signature: string; key: string; itemKeys: string[] } | null>(null)
+  const collectFiles = async (files: File[], picks: FileSelection[]) => {
+    const fileIds = picks.map(({ id }) => id)
+    for (const file of files) {
+      let id = uploaded.current.get(file)
+      if (!id) {
+        id = (await documentApi.upload(file)).id
+        uploaded.current.set(file, id)
+      }
+      fileIds.push(id)
+    }
+    return [...new Set(fileIds)]
+  }
   const turns = useQuery({
     queryKey: ['workspace-conversation', runId],
     queryFn: () => documentApi.conversation(runId!),
@@ -19,20 +32,46 @@ export function useWorkspaceConversation(runId: string | null) {
       activeDocumentRun(query.state.data?.at(-1)) ? 1200 : false,
   })
   const latest = turns.data?.at(-1)
+  const batch = useQuery({
+    queryKey: ['workspace-batch', batchId],
+    queryFn: () => documentApi.batch(batchId!),
+    enabled: !!batchId,
+    refetchInterval: (query) => query.state.data?.runs.some(activeDocumentRun) ? 1200 : false,
+  })
+  const sendBatch = useMutation({
+    mutationFn: async ({ instruction, plugin, files, picks, template }: {
+      instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate;
+    }) => {
+      const ids = await collectFiles(files, picks)
+      if (ids.length < 2 || ids.length > 8) throw new Error('请选择 2–8 个不同的文件。')
+      const items = ids.map((id): DocumentRun['request'] => ({
+        mode: template ? 'create' : 'auto', plugin: plugin ?? 'auto', instruction, file_ids: [id],
+        ...(template ? { template_id: template.template_id, template_version: template.version } : {}),
+      }))
+      const signature = JSON.stringify(items)
+      if (pendingBatch.current?.signature !== signature) {
+        pendingBatch.current = { signature, key: crypto.randomUUID(), itemKeys: items.map(() => crypto.randomUUID()) }
+      }
+      const { key, itemKeys } = pendingBatch.current
+      return documentApi.startBatch(key, items.map((item, index) => ({ ...item, request_key: itemKeys[index] })))
+    },
+    onSuccess: (result) => {
+      pendingBatch.current = null
+      cache.setQueryData(['workspace-batch', result.id], result)
+      void cache.invalidateQueries({ queryKey: ['workspace-batches'] })
+      navigate(`/create?batch=${result.id}`)
+    },
+  })
+  const cancelBatch = useMutation({
+    mutationFn: documentApi.cancelBatch,
+    onSuccess: (result) => cache.setQueryData(['workspace-batch', result.id], result),
+  })
   const send = useMutation({
     mutationFn: async ({ instruction, plugin, files, picks, template }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate;
     }) => {
       if (files.length + picks.length > 12) throw new Error('每条消息最多添加 12 个文件。')
-      const file_ids = picks.map(({ id }) => id)
-      for (const file of files) {
-        let id = uploaded.current.get(file)
-        if (!id) {
-          id = (await documentApi.upload(file)).id
-          uploaded.current.set(file, id)
-        }
-        file_ids.push(id)
-      }
+      const file_ids = await collectFiles(files, picks)
       if (!file_ids.length && latest) {
         const lastFiles = latest.result.files?.map((file) => file.file_id)
         file_ids.push(...(lastFiles?.length ? lastFiles : latest.request.file_ids).slice(0, 12))
@@ -59,8 +98,11 @@ export function useWorkspaceConversation(runId: string | null) {
       cache.setQueryData<DocumentRun[]>(['workspace-conversation', runId], (old) =>
         old?.map((turn) => turn.id === run.id ? run : turn),
       )
+      if (batchId) cache.setQueryData<DocumentBatch>(['workspace-batch', batchId], (old) =>
+        old && { ...old, runs: old.runs.map((item) => item.id === run.id ? run : item) },
+      )
       void cache.invalidateQueries({ queryKey: ['workspace-history'] })
     },
   })
-  return { turns, latest, send, cancel }
+  return { turns, latest, send, cancel, batch, sendBatch, cancelBatch }
 }

@@ -495,6 +495,10 @@ async def test_direct_operations_and_batch_are_idempotent_and_cancel_pending():
             result = response.json()
             assert result["status"] == "partial"
             assert [item["status"] for item in result["runs"]] == ["completed", "cancelled"]
+            assert [
+                item["id"] for item in (await client.get(f"{BASE}/batches", headers=owner)).json()
+            ] == [batch_id]
+            assert (await client.get(f"{BASE}/batches", headers=other)).json() == []
             assert not (await client.get(f"{BASE}/conversations", headers=owner)).json()
     finally:
         await close_arq_pool()

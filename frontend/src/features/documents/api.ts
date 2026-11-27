@@ -48,6 +48,7 @@ export interface DocumentRun {
     mode: DocumentMode; instruction: string; file_ids: string[];
     plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string;
     template_id?: string; template_version?: number;
+    input_filenames?: string[];
   }
   events: (Omit<ActivityEvent, 'seq'> & { seq?: number; agent?: string })[]
   result: {
@@ -70,6 +71,15 @@ export interface WorkspaceConversation {
   updated_at: string
 }
 
+export interface DocumentBatch {
+  id: string
+  status: DocumentStatus
+  runs: DocumentRun[]
+  created_at: string
+}
+
+type BatchSummary = Pick<DocumentBatch, 'id' | 'created_at'> & { title: string }
+
 const base = '/documents'
 
 export const documentApi = {
@@ -89,6 +99,11 @@ export const documentApi = {
   start: (body: DocumentRun['request'] & { request_key: string }) =>
     request<DocumentRun>(`${base}/runs`, { method: 'POST', body: JSON.stringify(body) }),
   cancel: (id: string) => request<DocumentRun>(`${base}/runs/${id}/cancel`, { method: 'POST' }),
+  batches: () => request<BatchSummary[]>(`${base}/batches`),
+  batch: (id: string) => request<DocumentBatch>(`${base}/batches/${id}`),
+  startBatch: (request_key: string, items: (DocumentRun['request'] & { request_key: string })[]) =>
+    request<DocumentBatch>(`${base}/batches`, { method: 'POST', body: JSON.stringify({ request_key, items }) }),
+  cancelBatch: (id: string) => request<DocumentBatch>(`${base}/batches/${id}/cancel`, { method: 'POST' }),
   preview: (runId: string, fileId: string, page: number, signal: AbortSignal) =>
     requestBinary(`${base}/runs/${runId}/previews/${fileId}/${page}`, { signal })
       .then((response) => response.blob()),

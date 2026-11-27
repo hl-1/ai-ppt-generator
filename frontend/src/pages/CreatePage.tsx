@@ -1,6 +1,6 @@
 import { FileText, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router'
 import { request } from '@/api/client'
 import { AssistantMessage, ConversationHeader, WorkspaceLayout } from '@/components/WorkspaceLayout'
@@ -22,7 +22,8 @@ export default function CreatePage() {
   const cache = useQueryClient()
   const [params] = useSearchParams()
   const thread = params.get('thread')
-  const workspace = useWorkspaceConversation(thread)
+  const batchId = params.get('batch')
+  const workspace = useWorkspaceConversation(thread, batchId)
   const catalog = useGenerationMethods()
   const skills = catalog.data ?? []
   const seed = useConversationSeed()
@@ -32,6 +33,7 @@ export default function CreatePage() {
   const [plugin, setPlugin] = useState<WorkspacePlugin>()
   const [template, setTemplate] = useState<DocumentTemplate>()
   const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [batchMode, setBatchMode] = useState(false)
   const [picks, setPicks] = useState<{ id: string; name: string }[]>([])
   const [downloadError, setDownloadError] = useState('')
   const draftInput = useRef<HTMLTextAreaElement>(null)
@@ -86,20 +88,31 @@ export default function CreatePage() {
       navigate(`/projects/${project.id}`)
     },
   })
-  const running = activeDocumentRun(workspace.latest)
-  const busy = start.isPending || workspace.send.isPending
-  const turns = workspace.turns.data ?? []
+  const recentBatches = useQuery({ queryKey: ['workspace-batches'], queryFn: documentApi.batches, enabled: batchMode })
+  const batch = workspace.batch.data
+  const running = activeDocumentRun(workspace.latest) || !!batch?.runs.some(activeDocumentRun)
+  const busy = start.isPending || workspace.send.isPending || workspace.sendBatch.isPending
+  const turns = batchId ? batch?.runs ?? [] : workspace.turns.data ?? []
   const conversationTitle = turns[0]?.request.instruction.slice(0, 45)
   const lastStatus = workspace.latest?.status
   useEffect(() => {
-    if (thread) transcriptEnd.current?.scrollIntoView({ block: 'end' })
-  }, [thread, lastStatus])
+    if (thread || batchId) transcriptEnd.current?.scrollIntoView({ block: 'end' })
+  }, [thread, batchId, lastStatus, batch?.status])
   useEffect(() => {
     if (thread && lastStatus && !running) void cache.invalidateQueries({ queryKey: ['workspace-history'] })
   }, [cache, lastStatus, running, thread])
 
   const send = () => {
     if (busy || running) return
+    if (batchMode) {
+      workspace.sendBatch.mutate({ instruction: draft.trim(), files, picks, plugin, template }, {
+        onSuccess: () => {
+          setBatchMode(false); setTemplatesOpen(false); setTemplate(undefined)
+          setDraft(''); setPicks([]); setFiles([])
+        },
+      })
+      return
+    }
     const typedCommand = !plugin && parseSkillCommand(draft, skills)
     const wantsDeck = !thread && !plugin && !selectedSkill && !files.some((file) => /\.pptx$/i.test(file.name))
       && /(?:制作|生成|做|新建|创建|create|make).{0,20}(?:PPT\b|演示文稿|幻灯片|presentation)/i.test(draft)
@@ -125,14 +138,15 @@ export default function CreatePage() {
     void documentApi.download(id, name).catch((error: Error) => setDownloadError(errorMessage(error, '下载失败。')))
   }
   const onUseFile = (id: string, name: string) => {
-    setPicks((current) => current.some((item) => item.id === id) ? current : [...current, { id, name }])
+    setPicks((current) => current.some((item) => item.id === id) || current.length + files.length >= (batchMode ? 8 : 12)
+      ? current : [...current, { id, name }])
     draftInput.current?.focus()
   }
-  const sendError = workspace.send.error
-  const messageError = start.error || sendError || workspace.turns.error || workspace.cancel.error
-  const showWelcome = !thread && !chooseSkill && !start.isError && !sendError
+  const sendError = workspace.send.error || workspace.sendBatch.error
+  const messageError = start.error || sendError || workspace.turns.error || workspace.cancel.error || workspace.batch.error || workspace.cancelBatch.error
+  const showWelcome = !thread && !batchId && !chooseSkill && !start.isError && !sendError
   return <WorkspaceLayout previewAvailable={false} chat={<>
-    <ConversationHeader title={conversationTitle || '新建对话'} showStatus={false} badge={null} busy={busy || running}
+    <ConversationHeader title={batchId ? '批量处理文件' : conversationTitle || '新建对话'} showStatus={false} badge={null} busy={busy || running}
       detail={start.isPending ? '正在启动 Skill…' : undefined} error={!!messageError} />
     <div className="conversation-scroll create-conversation-scroll">
       <div className="mx-auto w-full max-w-3xl">
@@ -140,11 +154,20 @@ export default function CreatePage() {
           <h2>今天想处理什么？</h2>
           <p>直接输入问题，或点「添加」选择插件</p>
         </div>}
-        {thread && workspace.turns.isPending && <p role="status" className="py-5 text-sm text-ink-muted">正在加载对话…</p>}
+        {((thread && workspace.turns.isPending) || (batchId && workspace.batch.isPending)) && <p role="status" className="py-5 text-sm text-ink-muted">正在加载对话…</p>}
         {turns.length > 0 && <div className="space-y-6 py-6">
+          {batch && <div className="flex items-start justify-between gap-4">
+            <div><p className="whitespace-pre-wrap text-sm">{turns[0].request.instruction}</p>
+              <p className="mt-1 text-xs text-ink-muted">已结束 {turns.filter((run) => !activeDocumentRun(run)).length}/{turns.length} 项</p>
+            </div>
+            {running && <button type="button" disabled={workspace.cancelBatch.isPending} onClick={() => workspace.cancelBatch.mutate(batch.id)}
+              className="shrink-0 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-soft disabled:opacity-40">取消未完成任务</button>}
+          </div>}
           {turns.map((run) => <section key={run.id} className="space-y-4">
             <div className="flex justify-end">
-              <p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{run.request.instruction}</p>
+              <p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">
+                {batchId ? run.request.input_filenames?.join('、') || run.request.instruction : run.request.instruction}
+              </p>
             </div>
             <AssistantMessage author={workspaceAgents[run.result.agent ?? run.events.find((event) => event.agent)?.agent ?? ''] ?? 'AI 助手'}>
               <WorkspaceRunResult run={run} onCancel={() => workspace.cancel.mutate(run.id)}
@@ -178,12 +201,30 @@ export default function CreatePage() {
         if (id !== 'documents' && id !== 'pdf') setTemplate(undefined)
       }}
       onTemplates={() => setTemplatesOpen((open) => !open)}
+      onBatch={() => {
+        setBatchMode((open) => !open)
+        setSelectedSkill(undefined); setChooseSkill(false)
+      }}
       selectedSkill={selectedSkill} onSkillChange={(id) => {
         setSelectedSkill(id)
-        if (id) { setChooseSkill(false); setTemplate(undefined) }
+        if (id) { setChooseSkill(false); setTemplate(undefined); setBatchMode(false) }
       }}
-      onFiles={(incoming) => setFiles((current) => [...current, ...incoming].slice(0, Math.max(0, 12 - picks.length)))}
+      onFiles={(incoming) => setFiles((current) => [...current, ...incoming].slice(0, Math.max(current.length, (batchMode ? 8 : 12) - picks.length)))}
       beforeInput={<>
+        {batchMode && <section aria-label="批量处理文件" className="mb-3 rounded-xl border border-line bg-surface px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm">添加 2–8 个文件。每个文件使用同一条指令，分别处理。</p>
+            <button type="button" aria-label="关闭批量模式" disabled={busy} onClick={() => setBatchMode(false)} className="rounded p-1 hover:bg-surface-soft"><X className="size-4" /></button>
+          </div>
+          {!!recentBatches.data?.length && <details className="mt-1 text-xs">
+            <summary className="cursor-pointer text-ink-muted">最近批量任务</summary>
+            <ul className="mt-1 max-h-28 overflow-y-auto">{recentBatches.data.map((item) => <li key={item.id}>
+              <button type="button" className="block w-full truncate rounded px-2 py-1 text-left hover:bg-surface-soft" onClick={() => {
+                setBatchMode(false); navigate(`/create?batch=${item.id}`)
+              }}>{item.title}</button>
+            </li>)}</ul>
+          </details>}
+        </section>}
         {templatesOpen && <TemplatePicker onClose={() => { setTemplatesOpen(false); draftInput.current?.focus() }}
           onPick={(item) => {
             setTemplate(item); setTemplatesOpen(false); setPlugin('documents'); setSelectedSkill(undefined)
@@ -203,7 +244,9 @@ export default function CreatePage() {
         ))}
       </div>}
       </>}
-      canSend={(!thread || !!workspace.latest) && (!!selectedSkill || !!draft.trim() || (!template && (files.length > 0 || picks.length > 0)))}
+      canSend={batchMode
+        ? !!draft.trim() && files.length + picks.length >= 2 && files.length + picks.length <= 8
+        : (!thread || !!workspace.latest) && (!!selectedSkill || !!draft.trim() || (!template && (files.length > 0 || picks.length > 0)))}
       sendLabel="发送" />
   </>}><></></WorkspaceLayout>
 }
