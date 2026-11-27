@@ -7,6 +7,7 @@ import tempfile
 _STORAGE_DIR = tempfile.mkdtemp(prefix="aippt-test-storage-")
 os.environ["STORAGE_LOCAL_DIR"] = _STORAGE_DIR
 os.environ["STORAGE_DRIVER"] = "local"
+os.environ.setdefault("UNIFIED_LLM_ENABLED", "false")
 
 import pytest  # noqa: E402
 

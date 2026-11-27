@@ -12,7 +12,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
-from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
+from app.infrastructure.llm.client import StructuredChatClient, chat_api_key, create_chat_model
 from app.infrastructure.llm.errors import (
     InvalidModelOutputError,
     LLMNotConfiguredError,
@@ -135,11 +135,14 @@ async def enqueue_project_title(session, project: Project, queue) -> Project:
 def _title_chat(ctx: dict, *, use_skill: bool) -> StructuredChatClient:
     if use_skill:
         model = ctx.get("skill_chat_model") or create_skill_chat_model()
-        model = model.model_copy(update={"reasoning": {"effort": "low"}, "streaming": False})
+        overrides = {"streaming": False}
+        if not get_settings().unified_llm_enabled:
+            overrides["reasoning"] = {"effort": "low"}
+        model = model.model_copy(update=overrides)
         key, credential = skill_api_key(), "SKILL_LLM_API_KEY"
     else:
         model = ctx.get("chat_model") or create_chat_model()
-        key, credential = get_settings().llm_api_key, "LLM_API_KEY"
+        key, credential = chat_api_key(), "LLM_API_KEY"
     return StructuredChatClient(model=model, api_key=key, credential_name=credential)
 
 
@@ -191,7 +194,11 @@ async def generate_project_title(ctx: dict, project_id: str, job_id: str):
                 result = await _complete_title(ctx["title_chat"], payload)
             else:
                 use_skill = method in SKILL_METHODS
-                can_fallback = not use_skill and bool(skill_api_key())
+                can_fallback = (
+                    not use_skill
+                    and not get_settings().unified_llm_enabled
+                    and bool(skill_api_key())
+                )
                 try:
                     async with asyncio.timeout(15 if can_fallback else 40):
                         result = await _complete_title(

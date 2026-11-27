@@ -15,7 +15,7 @@ from redis.exceptions import RedisError
 
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
-from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
+from app.infrastructure.llm.client import StructuredChatClient, chat_api_key, create_chat_model
 from app.infrastructure.llm.errors import LLMNotConfiguredError
 from app.infrastructure.llm.skill import SKILL_METHODS, create_skill_chat_model, skill_api_key
 from app.modules.outlines.inputs import project_input_signature
@@ -263,11 +263,12 @@ async def generate_outline_proposal(worker: dict, project_id: str, job_id: str):
                 settings = get_settings()
                 if method in SKILL_METHODS:
                     model = worker.get("skill_chat_model") or create_skill_chat_model()
-                    model = model.model_copy(update={"reasoning": {"effort": "medium"}})
+                    if not settings.unified_llm_enabled:
+                        model = model.model_copy(update={"reasoning": {"effort": "medium"}})
                     key, credential = skill_api_key(), "SKILL_LLM_API_KEY"
                 else:
                     model = worker.get("chat_model") or create_chat_model()
-                    key, credential = settings.llm_api_key, "LLM_API_KEY"
+                    key, credential = chat_api_key(settings), "LLM_API_KEY"
                 chat = StructuredChatClient(model=model, api_key=key, credential_name=credential)
             draft = await chat.complete(
                 ProposalDraft,

@@ -10,7 +10,7 @@ from app.engine.content.content import ImageBlock, Slide
 from app.engine.layout.geometry import CANVAS_HEIGHT_PT, CANVAS_WIDTH_PT, Rect
 from app.engine.layout.slide_geometry import placed_by_block_id
 from app.engine.layout.theme import Theme
-from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
+from app.infrastructure.llm.client import StructuredChatClient, chat_api_key, create_chat_model
 from app.infrastructure.providers.images.base import ImageRequest
 from app.infrastructure.providers.images.errors import ImageFetchError
 from app.infrastructure.providers.images.pipeline import ImagePipeline
@@ -27,7 +27,7 @@ class _VisualScene(BaseModel):
 async def _visualize_concept(subject: str, *, deck_title: str) -> str:
     """Turn an abstract fallback title into a concrete scene before image generation."""
     settings = get_settings()
-    client = StructuredChatClient(model=create_chat_model(settings), api_key=settings.llm_api_key)
+    client = StructuredChatClient(model=create_chat_model(settings), api_key=chat_api_key(settings))
     result = await client.complete(
         _VisualScene,
         system=(

@@ -350,7 +350,7 @@ async def role_context(role, snapshot=None):
 def chat(model=None, config=None):
     return StructuredChatClient(
         model=model or create_skill_chat_model(config),
-        api_key=skill_api_key(),
+        api_key=skill_api_key(config),
         credential_name="SKILL_LLM_API_KEY",
     )
 

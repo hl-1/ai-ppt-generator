@@ -9,7 +9,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.core.config import get_settings
-from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
+from app.infrastructure.llm.client import StructuredChatClient, chat_model_config, create_chat_model
 from app.infrastructure.llm.errors import (
     InvalidModelOutputError,
     ModelOutputTruncatedError,
@@ -17,6 +17,7 @@ from app.infrastructure.llm.errors import (
 )
 from app.infrastructure.llm.factory import create_outline_generator
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key, skill_model_config
+from app.modules.agents.multi_tasks import chat_for
 from app.modules.agents.runtime import ExecutionContext, execution_context
 from app.modules.image_decks.planner import plan_visual_slide
 from app.modules.image_decks.schemas import VisualSlidePlan
@@ -96,6 +97,49 @@ async def test_worker_and_outline_factories_keep_both_models_separate(monkeypatc
             assert generator._chat._api_key == "skill-text-key"
         assert create_chat_model().model_name == cfg.llm_model
         assert "api_key" not in skill_model_config()
+    finally:
+        await shutdown(ctx)
+
+
+async def test_unified_model_routes_new_work_and_preserves_frozen_credentials(monkeypatch):
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "llm_api_key", "native-legacy-key")
+    monkeypatch.setattr(cfg, "skill_llm_api_key", "skill-legacy-key")
+    monkeypatch.setattr(cfg, "unified_llm_api_key", "unified-key")
+    monkeypatch.setattr(cfg, "unified_llm_enabled", False)
+    native_before = chat_model_config()
+    skill_before = skill_model_config(fixed_delivery=True)
+    monkeypatch.setattr(cfg, "unified_llm_enabled", True)
+    ctx = {}
+    await startup(ctx)
+    try:
+        for method, config in (
+            ("native", chat_model_config()),
+            ("codex-ppt", skill_model_config(fixed_delivery=True)),
+        ):
+            root = SimpleNamespace(
+                skill_name=method,
+                input={"execution_policy": "fixed-image-v1", "text_model_config": config},
+            )
+            chat = chat_for(root, ctx)
+            assert chat._model.model_name == "gpt-6.2-sol"
+            assert chat._model.reasoning == {"effort": "low"}
+            assert chat._model.use_responses_api
+            assert chat._api_key == "unified-key"
+            assert "api_key" not in config
+
+        for method, config, key in (
+            ("native", native_before, "native-legacy-key"),
+            ("codex-ppt", skill_before, "skill-legacy-key"),
+        ):
+            root = SimpleNamespace(
+                skill_name=method,
+                input={"execution_policy": "fixed-image-v1", "text_model_config": config},
+            )
+            chat = chat_for(root, ctx)
+            assert chat._model.model_name == config["model"]
+            assert chat._model.openai_api_key.get_secret_value() == key
+            assert chat._api_key == key
     finally:
         await shutdown(ctx)
 

@@ -25,6 +25,11 @@ from app.infrastructure.llm.errors import (
     safe_error_details,
 )
 from app.infrastructure.llm.normalization import model_output_feedback
+from app.infrastructure.llm.skill import (
+    create_responses_model,
+    unified_api_key,
+    unified_model_config,
+)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -37,28 +42,55 @@ _PROMPT = ChatPromptTemplate.from_messages(
 )
 
 
-def create_chat_model(settings: Settings | None = None) -> ChatOpenAI:
-    """用 ChatOpenAI 对接 DeepSeek 兼容接口，业务层不再持有 OpenAI SDK。"""
+def chat_model_config(settings: Settings | None = None) -> dict:
     cfg = settings or get_settings()
-    kwargs: dict = {
+    if cfg.unified_llm_enabled:
+        return unified_model_config(cfg)
+    return {
         "model": cfg.llm_model,
-        "api_key": cfg.llm_api_key or "not-configured",
         "base_url": cfg.llm_base_url,
+        "thinking_enabled": cfg.llm_thinking_enabled,
         "timeout": cfg.llm_timeout_seconds,
+    }
+
+
+def chat_api_key(settings: Settings | None = None, *, config: dict | None = None) -> str:
+    cfg = settings or get_settings()
+    config = config or chat_model_config(cfg)
+    if config.get("profile") == "unified":
+        return unified_api_key(cfg, config)
+    return cfg.llm_api_key if config["base_url"].rstrip("/") == cfg.llm_base_url.rstrip("/") else ""
+
+
+def create_chat_model(
+    settings: Settings | None = None, *, config: dict | None = None
+) -> ChatOpenAI:
+    """创建原生工作流使用的模型，可恢复已保存的模型配置。"""
+    cfg = settings or get_settings()
+    config = config or chat_model_config(cfg)
+    api_key = chat_api_key(cfg, config=config)
+    if config.get("profile") == "unified":
+        return create_responses_model(config, api_key)
+    thinking = config["thinking_enabled"]
+    kwargs: dict = {
+        "model": config["model"],
+        "api_key": api_key or "not-configured",
+        "base_url": config["base_url"],
+        "timeout": config["timeout"],
         # 工作流负责显式重试；避免客户端和任务叠加隐式重试。
         "max_retries": 0,
         "extra_body": {
             "thinking": {
-                "type": "enabled" if cfg.llm_thinking_enabled else "disabled",
+                "type": "enabled" if thinking else "disabled",
             }
         },
     }
-    provider_host = urlparse(cfg.llm_base_url).hostname
+    provider_host = urlparse(config["base_url"]).hostname
     if provider_host in {"api.siliconflow.cn", "api.siliconflow.com"}:
-        kwargs["extra_body"] = {"enable_thinking": cfg.llm_thinking_enabled}
+        kwargs["extra_body"] = {"enable_thinking": thinking}
     elif (
-        not cfg.llm_thinking_enabled
-        and cfg.llm_model == "glm-5.3-flashx"
+        not thinking
+        and config["model"] == "glm-5.3-flashx"
         and provider_host == "tokenhub.tencentmaas.com"
     ):
         # TokenHub FlashX rejects disabled thinking; use the model's supported default.

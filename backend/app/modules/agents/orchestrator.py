@@ -67,6 +67,7 @@ async def assert_admission(session, project, *, exclude=None, multi_only=False):
 
 def configure(run, project):
     """Called in the same transaction as domain admission and request creation."""
+    from app.infrastructure.llm.client import chat_model_config
     from app.infrastructure.llm.skill import skill_model_config
 
     cfg = get_settings()
@@ -98,12 +99,7 @@ def configure(run, project):
         or (
             skill_model_config()
             if project.generation_method in IMAGE_METHODS
-            else {
-                "model": cfg.llm_model,
-                "base_url": cfg.llm_base_url,
-                "thinking_enabled": cfg.llm_thinking_enabled,
-                "timeout": cfg.llm_timeout_seconds,
-            }
+            else chat_model_config(cfg)
         ),
         "role_specs": {
             r: load_agent(r).model_dump(mode="json")
@@ -125,7 +121,9 @@ def configure(run, project):
     )
     if fixed:
         run.input = {**run.input, "execution_policy": POLICY}
-        run.input["text_model_config"]["reasoning_effort"] = cfg.skill_delivery_reasoning_effort
+        text_config = run.input["text_model_config"]
+        if text_config.get("profile") != "unified":
+            text_config["reasoning_effort"] = cfg.skill_delivery_reasoning_effort
         run.executor_version, use_react = REACT_VERSION, True
     if delivery.get("execution_policy") == POLICY:
         run.input = {**run.input, "execution_policy": POLICY, "delivery_id": delivery["id"]}

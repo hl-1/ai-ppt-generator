@@ -113,7 +113,9 @@ async def execute_image_deck(run, worker, model):
         sample_approved = project.image_deck.get("sample_approved", False)
     semaphore = asyncio.Semaphore(max(1, min(8, get_settings().skill_image_concurrency)))
     chat = StructuredChatClient(
-        model=model, api_key=skill_api_key(), credential_name="SKILL_LLM_API_KEY"
+        model=model,
+        api_key=skill_api_key(snapshot.get("text_model_config")),
+        credential_name="SKILL_LLM_API_KEY",
     )
     plans = {str(p["id"]): p for p in snapshot["pages"]}
     style = snapshot["bundle"]["style_text"]

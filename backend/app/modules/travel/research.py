@@ -17,7 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
-from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
+from app.infrastructure.llm.client import (
+    StructuredChatClient,
+    chat_api_key,
+    chat_model_config,
+    create_chat_model,
+)
 from app.infrastructure.llm.errors import (
     MODEL_ERROR_LABELS,
     NON_RETRYABLE_MODEL_ERRORS,
@@ -256,12 +261,15 @@ def travel_request(project: Project) -> str:
 
 def travel_input_signature(project: Project) -> str:
     settings = get_settings()
+    model = chat_model_config(settings)
     payload = {
         "planning_version": 5,
-        "model": {
-            "name": settings.llm_model,
-            "base_url": settings.llm_base_url,
-            "thinking": settings.llm_thinking_enabled,
+        "model": model
+        if settings.unified_llm_enabled
+        else {
+            "name": model["model"],
+            "base_url": model["base_url"],
+            "thinking": model["thinking_enabled"],
         },
         "conditions": project.travel_conditions,
         "request": travel_request(project),
@@ -341,7 +349,7 @@ async def create_research(
 
 async def extract_conditions(text: str) -> TravelExtractResult:
     settings = get_settings()
-    chat = StructuredChatClient(model=create_chat_model(), api_key=settings.llm_api_key)
+    chat = StructuredChatClient(model=create_chat_model(), api_key=chat_api_key(settings))
     async with asyncio.timeout(min(settings.llm_timeout_seconds, 25)):
         conditions = await chat.complete(
             ModelTravelConditions,
@@ -459,10 +467,9 @@ async def execute_research(research_id: uuid.UUID, *, model=None, progress=None)
                 candidates = list(dict.fromkeys([*conditions.must_visit, *conditions.interests]))[
                     :place_limit
                 ]
-                chat = StructuredChatClient(
-                    model=model or create_chat_model(), api_key=settings.llm_api_key
-                )
-                if len(candidates) < place_limit and settings.llm_api_key:
+                key = chat_api_key(settings)
+                chat = StructuredChatClient(model=model or create_chat_model(), api_key=key)
+                if len(candidates) < place_limit and key:
                     try:
                         async with asyncio.timeout(20):
                             query = await chat.complete(
@@ -615,7 +622,7 @@ async def execute_research(research_id: uuid.UUID, *, model=None, progress=None)
                     data,
                     conditions,
                 )
-                if web_sources and settings.llm_api_key:
+                if web_sources and key:
                     fact_semaphore = asyncio.Semaphore(2)
                     failures = {}
                     remaining_sources = {source.id for source in web_sources}

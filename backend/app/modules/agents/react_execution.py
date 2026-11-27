@@ -556,10 +556,13 @@ class RoleTools:
                 **self.worker,
                 "skill_chat_model": chat._model,
                 "chat_model": chat._model,
+                "chat_model_config": self.root.input["text_model_config"],
                 "skill_model_config": self.root.input["text_model_config"],
             }
             generator = create_outline_generator(
-                chat._model, generation_method=self.root.input.get("generation_method", "native")
+                chat._model,
+                generation_method=self.root.input.get("generation_method", "native"),
+                config=self.root.input["text_model_config"],
             )
             worker.update(outline_generator=generator, skill_outline_generator=generator)
         else:

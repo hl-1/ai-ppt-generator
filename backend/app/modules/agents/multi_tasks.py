@@ -13,9 +13,14 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
-from app.infrastructure.llm.client import StructuredChatClient, create_chat_model
+from app.infrastructure.llm.client import (
+    StructuredChatClient,
+    chat_api_key,
+    chat_model_config,
+    create_chat_model,
+)
 from app.infrastructure.llm.errors import InvalidModelOutputError, ModelOutputTruncatedError
-from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key
+from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key, skill_model_config
 from app.modules.agents import image_workflow, outbox, planning_cache
 from app.modules.agents.artifacts import inputs_for, publish
 from app.modules.agents.budgets import CapacityDeferred, TokenSettlementDeferred
@@ -59,34 +64,21 @@ class EvidenceAssessment(BaseModel):
 
 def chat_for(root, worker):
     cfg = get_settings()
+    frozen = root.input["text_model_config"]
     if root.skill_name in IMAGE_METHODS or root.input.get("generation_method") in IMAGE_METHODS:
-        frozen = root.input["text_model_config"]
         model = worker.get("skill_chat_model")
-        from app.infrastructure.llm.skill import skill_model_config
-
-        current_config = skill_model_config()
-        if root.input.get("execution_policy") == "fixed-image-v1":
-            current_config["reasoning_effort"] = cfg.skill_delivery_reasoning_effort
+        current_config = skill_model_config(
+            fixed_delivery=root.input.get("execution_policy") == "fixed-image-v1"
+        )
         if model is None or worker.get("skill_model_config", current_config) != frozen:
             model = create_skill_chat_model(frozen)
         return StructuredChatClient(
-            model=model, api_key=skill_api_key(), credential_name="SKILL_LLM_API_KEY"
+            model=model, api_key=skill_api_key(frozen), credential_name="SKILL_LLM_API_KEY"
         )
-    frozen = root.input["text_model_config"]
-    settings = cfg.model_copy(
-        update={
-            "llm_model": frozen["model"],
-            "llm_base_url": frozen["base_url"],
-            "llm_thinking_enabled": frozen["thinking_enabled"],
-            "llm_timeout_seconds": frozen["timeout"],
-        }
-    )
-    model = (
-        create_chat_model(settings)
-        if root.executor_version == REACT_VERSION
-        else (worker.get("chat_model") or create_chat_model(settings))
-    )
-    return StructuredChatClient(model=model, api_key=cfg.llm_api_key)
+    model = worker.get("chat_model")
+    if model is None or worker.get("chat_model_config", chat_model_config(cfg)) != frozen:
+        model = create_chat_model(cfg, config=frozen)
+    return StructuredChatClient(model=model, api_key=chat_api_key(cfg, config=frozen))
 
 
 async def require_tool(run, name):
