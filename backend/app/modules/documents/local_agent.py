@@ -8,6 +8,7 @@ import uuid
 from typing import Literal
 
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from app.engine.documents.common import TEXT_FORMATS, DocumentError, file_format, validate_file
 from app.infrastructure.database.session import async_session_factory
@@ -45,6 +46,10 @@ FILE_REFERENCE = re.compile(
     re.IGNORECASE,
 )
 LOCAL_FILE_PREFIX = re.compile(r"^(?:本地(?:的)?|Mac\s*上(?:的)?)\s*(?:文件|文档|副本)\s+", re.I)
+PATH_LIST_MARKER = re.compile(r"^(?:[·•‧▪*-]|\d+[.、)])[ \t]+")
+PATH_LABEL = re.compile(r"^(?:本地)?(?:文件)?路径(?:\s*(?:是|为)\s*[:：]?|\s*[:：])\s*")
+PATH_QUOTES = {'"': '"', "'": "'", "「": "」", "“": "”", "《": "》", "\x60": "\x60"}
+DELETE_PATH_PROMPT = "请提供一个要删除的本地文件路径，可以使用完整路径或相对于授权目录的路径。"
 
 
 class LocalPlan(BaseModel):
@@ -56,8 +61,7 @@ class LocalPlan(BaseModel):
 
 def _literal_path(value):
     value = value.strip()
-    quote_pairs = {'"': '"', "'": "'", "「": "」", "“": "”", "《": "》"}
-    quoted = len(value) >= 2 and quote_pairs.get(value[0]) == value[-1]
+    quoted = len(value) >= 2 and PATH_QUOTES.get(value[0]) == value[-1]
     if quoted:
         value = value[1:-1]
     if not re.fullmatch(
@@ -67,6 +71,22 @@ def _literal_path(value):
         return None
     if "/" in value or ("." in value.strip(".") and not value.endswith(".")):
         return value
+    return None
+
+
+def _path_reply(instruction):
+    lines = [line.strip() for line in instruction.splitlines() if line.strip()]
+    for line in lines:
+        candidate = PATH_LABEL.sub("", PATH_LIST_MARKER.sub("", line, count=1), count=1)
+        path = _literal_path(candidate)
+        if not path:
+            if len(candidate) >= 2 and PATH_QUOTES.get(candidate[0]) == candidate[-1]:
+                candidate = candidate[1:-1]
+            if candidate.startswith(("/", "~/", "./", "../")):
+                path = candidate
+        if path:
+            # Multiple paths or an oversized path need clarification in the same flow.
+            return path if len(lines) == 1 and len(path) <= 4000 else ""
     return None
 
 
@@ -86,25 +106,69 @@ def requested_delete(request, previous=None):
         if path := _literal_path(target):
             return path
     if previous and previous.get("local_clarification") == "delete_path":
-        return _literal_path(instruction)
+        return _path_reply(instruction)
     return None
 
 
-def _recent_local_path(previous, inputs, root):
-    previous = previous or {}
-    action = previous.get("local_action", {})
+def local_followup_result(history):
+    if not history:
+        return None
+    parent = history[0]
+    if parent.status == "completed" or parent.result.get("local_clarification") == "delete_path":
+        return parent.result
+    # Older workers sometimes routed the path reply to the text assistant and lost the prompt.
+    if parent.status != "failed" or parent.result.get("local_action") or len(history) < 2:
+        return None
+    grandparent = history[1]
     if (
-        action.get("state") != "done"
-        or action.get("root") != str(root)
-        or action.get("directory")
-        or action.get("operation") not in {"save", "read"}
+        grandparent.status == "completed"
+        and grandparent.result.get("local_clarification") == "delete_path"
+        and requested_delete(parent.request, grandparent.result) is not None
     ):
+        return grandparent.result
+    return None
+
+
+async def _recent_local_path(history, inputs, user_id, root):
+    roots = {file.root_id for file in inputs.values()}
+    if len(roots) > 1:
         return None
-    # A newly attached workspace file must not point the deletion at a different local file.
-    file_ids = {action.get("file_id"), *(file["file_id"] for file in previous.get("files", []))}
-    if inputs and not all(str(key) in file_ids for key in inputs):
+    candidates = {}
+    later_writes = set()
+    for turn in history if inputs else history[:1]:
+        action = turn.result.get("local_action", {})
+        path, operation, state = action.get("path"), action.get("operation"), action.get("state")
+        if not path or action.get("root") != str(root) or path in later_writes:
+            continue
+        if operation in {"save", "delete"} and state in {"done", "executing"}:
+            later_writes.add(path)
+        if turn.status != "completed" or state != "done" or operation not in {"save", "read"}:
+            continue
+        if action.get("directory") or action.get("rollback"):
+            continue
+        if not inputs:
+            return path
+        ids = (
+            [action.get("file_id")]
+            if operation == "save"
+            else [file.get("file_id") for file in turn.result.get("files", [])]
+        )
+        candidates.setdefault(path, set()).update(uuid.UUID(file_id) for file_id in ids if file_id)
+    if not candidates:
         return None
-    return action["path"]
+    candidate_ids = {file_id for file_ids in candidates.values() for file_id in file_ids}
+    async with async_session_factory() as session:
+        matches = set(
+            await session.scalars(
+                select(DocumentFile.id).where(
+                    DocumentFile.id.in_(candidate_ids),
+                    DocumentFile.user_id == user_id,
+                    DocumentFile.root_id.in_(roots),
+                )
+            )
+        )
+    paths = [path for path, file_ids in candidates.items() if file_ids & matches]
+    return paths[0] if len(paths) == 1 else None
 
 
 def is_local_request(request, previous=None):
@@ -243,7 +307,21 @@ def add_event(run, kind, **data):
     run.events = [*run.events, {"seq": len(run.events) + 1, "type": kind, **data}]
 
 
-async def run_local_agent(identifier, user_id, request, inputs, model, api_key, *, previous=None):
+async def _request_delete_path(identifier, error=None):
+    async with async_session_factory() as session:
+        run = await session.get(DocumentRun, identifier, with_for_update=True)
+        if run is None or run.status != "running":
+            raise RunCancelled
+        run.status = "failed" if error else "completed"
+        run.result = result_for(
+            message=f"{error}。{DELETE_PATH_PROMPT}" if error else DELETE_PATH_PROMPT,
+            local_clarification="delete_path",
+            **({"code": error.code, "retryable": True} if error else {}),
+        )
+        await session.commit()
+
+
+async def run_local_agent(identifier, user_id, request, inputs, model, api_key, *, history):
     if action := request.get("local_action"):
         await execute_action(
             identifier,
@@ -268,19 +346,18 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key, 
     await record("agent_selected", {"agent": ROLE})
     service = await service_for(user_id)
     await record("skill_loaded", {"skill": SKILL, "version": skill.version})
+    previous = local_followup_result(history)
     delete_target = requested_delete(request, previous)
     if delete_target is None:
         plan = await _plan_with_model(role, skill, service, request, inputs, model, api_key, record)
     else:
-        path = delete_target or _recent_local_path(previous, inputs, service.root)
-        plan = (
-            LocalPlan(operation="delete", path=path)
-            if path
-            else LocalPlan(
-                operation="clarify",
-                message="请发一下要删除的本地文件路径。可以使用完整路径，或相对于授权目录的路径。",
-            )
-        )
+        path = delete_target
+        if not path and (previous or {}).get("local_clarification") != "delete_path":
+            path = await _recent_local_path(history, inputs, user_id, service.root)
+        if not path:
+            await _request_delete_path(identifier)
+            return
+        plan = LocalPlan(operation="delete", path=path)
     if plan.operation == "clarify":
         async with async_session_factory() as session:
             run = await session.get(DocumentRun, identifier, with_for_update=True)
@@ -288,8 +365,6 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key, 
                 raise RunCancelled
             run.status = "completed"
             run.result = result_for(message=plan.message or "请明确要操作的文件及目标路径。")
-            if delete_target == "":
-                run.result["local_clarification"] = "delete_path"
             await session.commit()
         return
     if TOOLS[plan.operation] not in role.tools_for(skill):
@@ -304,7 +379,11 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key, 
             request["instruction"],
         )
     except (OSError, DocumentError) as error:
-        raise local_error(error) from error
+        failure = local_error(error)
+        if delete_target is not None:
+            await _request_delete_path(identifier, failure)
+            return
+        raise failure from error
     if action["state"] == "pending":
         async with async_session_factory() as session:
             run = await session.get(DocumentRun, identifier, with_for_update=True)

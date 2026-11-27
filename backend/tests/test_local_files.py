@@ -166,7 +166,7 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
     from app.infrastructure.database.session import async_session_factory
     from app.infrastructure.redis.queue import close_arq_pool
     from app.main import app
-    from app.modules.documents.models import DocumentRun
+    from app.modules.documents.models import DocumentFile, DocumentRun
     from app.modules.documents.tasks import execute_document_run
 
     base = "/api/v1/documents"
@@ -206,7 +206,7 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
                 }
                 await session.commit()
 
-            async def submit(instruction, parent_id):
+            async def submit(instruction, parent_id, *, file_id=None, execute=True):
                 response = await client.post(
                     f"{base}/runs",
                     headers=headers,
@@ -216,9 +216,12 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
                         "instruction": instruction,
                         "parent_run_id": parent_id,
                         "local_permission": "full",
+                        "file_ids": [str(file_id)] if file_id else [],
                     },
                 )
                 assert response.status_code == 202, response.text
+                if not execute:
+                    return response.json()
                 run_id = response.json()["id"]
                 await execute_document_run({}, run_id)
                 return (await client.get(f"{base}/runs/{run_id}", headers=headers)).json()
@@ -234,10 +237,77 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
             assert outside["status"] == "failed"
             assert outside["result"]["code"] == "local_access_denied"
 
-            pending = await submit(target.name, clarification["id"])
+            formatted_path = f"· {target}"
+            copying_two_paths = await submit(f"{formatted_path}\n· {target}", outside["id"])
+            assert copying_two_paths["result"]["local_clarification"] == "delete_path"
+            assert "local_action" not in copying_two_paths["result"]
+
+            # Reproduce a stored failure from the worker that sent the pasted path to text chat.
+            legacy = await submit(formatted_path, clarification["id"], execute=False)
+            async with async_session_factory() as session:
+                row = await session.get(DocumentRun, uuid.UUID(legacy["id"]))
+                row.status = "failed"
+                row.result = {"message": "文档任务执行失败，请稍后重试"}
+                row.events = [{"type": "agent_selected", "agent": "text-assistant"}]
+                await session.commit()
+            missing = await submit(f"本地路径是 {tmp_path / '不存在 (1).docx'}", legacy["id"])
+            assert missing["result"]["agent"] == "local-file-agent"
+            assert missing["result"]["code"] == "missing_local_file"
+            assert missing["result"]["local_clarification"] == "delete_path"
+
+            pending = await submit(formatted_path, missing["id"])
             assert pending["status"] == "waiting_user", pending["result"]
             assert pending["result"]["agent"] == "local-file-agent"
-            assert pending["result"]["local_action"]["path"] == str(target)
+            action = pending["result"]["local_action"]
+            assert action["path"] == str(target) and action["operation"] == "delete"
+            assert target.read_text() == "local copy"
+
+            # A saved v1 and a subsequently edited v2 share a document root.
+            saved = await submit("保存本地副本", edit_id, execute=False)
+            original, revision, unrelated = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+            async with async_session_factory() as session:
+                row = await session.get(DocumentRun, uuid.UUID(saved["id"]))
+                for file_id, root_id, version in [
+                    (original, original, 1),
+                    (revision, original, 2),
+                    (unrelated, unrelated, 1),
+                ]:
+                    session.add(
+                        DocumentFile(
+                            id=file_id,
+                            root_id=root_id,
+                            version=version,
+                            user_id=row.user_id,
+                            filename=target.name,
+                            format="docx",
+                            size=42,
+                        )
+                    )
+                row.status = "completed"
+                row.result = {
+                    "agent": "local-file-agent",
+                    "local_action": {
+                        "operation": "save",
+                        "state": "done",
+                        "path": str(target),
+                        "root": str(tmp_path),
+                        "file_id": str(original),
+                    },
+                }
+                await session.commit()
+            revised = await submit("改一下正文", saved["id"], file_id=original, execute=False)
+            async with async_session_factory() as session:
+                row = await session.get(DocumentRun, uuid.UUID(revised["id"]))
+                row.status = "partial"
+                row.result = {"agent": "document-editor", "files": [{"file_id": str(revision)}]}
+                await session.commit()
+
+            unrelated_reference = await submit("把这个文件删掉", revised["id"], file_id=unrelated)
+            assert unrelated_reference["result"]["local_clarification"] == "delete_path"
+            assert "local_action" not in unrelated_reference["result"]
+            remembered = await submit("把这个文件删掉", revised["id"], file_id=revision)
+            assert remembered["status"] == "waiting_user", remembered["result"]
+            assert remembered["result"]["local_action"]["path"] == str(target)
             assert target.read_text() == "local copy"
     finally:
         await close_arq_pool()
