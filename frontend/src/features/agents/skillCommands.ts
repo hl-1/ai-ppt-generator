@@ -30,7 +30,11 @@ export function parseSkillCommand(
   return { skill: match[1], instruction: (match[2] ?? '').trim() }
 }
 
-export function matchingSkills(value: string, skills: readonly PresentationSkill[]) {
-  const match = value.trimStart().match(/^\/([^\s]*)$/)
+export function matchingSkills(
+  value: string,
+  skills: readonly PresentationSkill[],
+  cursor = value.length,
+) {
+  const match = value.slice(0, cursor).trimStart().match(/^\/([^\s]*)$/)
   return match ? skills.filter(({ id }) => id.startsWith(match[1])) : []
 }

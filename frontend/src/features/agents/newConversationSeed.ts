@@ -3,6 +3,7 @@ import { create } from 'zustand'
 
 interface ConversationSeed {
   skill?: string
+  instruction?: string
   files?: File[]
 }
 

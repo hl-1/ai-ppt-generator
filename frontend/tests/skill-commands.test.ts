@@ -25,3 +25,11 @@ test('the slash menu and command parser both accept new entries from the server'
   assert.equal(matchingSkills('/codex-ppt 内容', catalog).length, 0)
   assert.equal(matchingSkills('普通内容', catalog).length, 0)
 })
+
+test('a slash before a draft opens the Skill list at the cursor', () => {
+  const draft = 'https://example.com/docs 生成 PPT'
+  assert.deepEqual(matchingSkills(`/${draft}`, skills, 1), skills)
+  assert.deepEqual(matchingSkills(`/ ${draft}`, skills, 1), skills)
+  assert.deepEqual(matchingSkills(`/cod ${draft}`, skills, 4), [skills[1]])
+  assert.deepEqual(matchingSkills(draft, skills, draft.indexOf('/') + 1), [])
+})

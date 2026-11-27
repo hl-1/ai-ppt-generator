@@ -17,7 +17,7 @@ export default function CreatePage() {
   const catalog = useGenerationMethods()
   const skills = catalog.data ?? []
   const seed = useConversationSeed()
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useState(seed?.instruction ?? '')
   const [files, setFiles] = useState<File[]>(() => seed?.files ?? [])
   const [selectedSkill, setSelectedSkill] = useState(seed?.skill)
   const [chooseSkill, setChooseSkill] = useState(false)
@@ -88,11 +88,11 @@ export default function CreatePage() {
       <div className="mx-auto w-full max-w-3xl">
         {!chooseSkill && !start.isError && <div className="create-conversation-welcome">
           <h2>想做一份什么样的演示？</h2>
-          <p>从输入框的「＋」菜单选择技能</p>
+          <p>输入 / 选择技能</p>
         </div>}
         {chooseSkill && <div className="space-y-5 py-6">
           {draft.trim() && <div className="flex justify-end"><p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{draft}</p></div>}
-          <AssistantMessage><p>请从输入框左下角的「＋」菜单选择技能，再发送。</p></AssistantMessage>
+          <AssistantMessage><p>在草稿开头输入 /，选择技能后再发送。</p></AssistantMessage>
         </div>}
         {start.isError && <div className="py-5"><p role="alert" className="text-sm text-negative">{errorMessage(start.error)}</p>
           {created.current && <button type="button" className="mt-3 text-sm text-accent" onClick={() => navigate(`/projects/${created.current!.id}`)}>进入已保存的对话，继续补充材料</button>}

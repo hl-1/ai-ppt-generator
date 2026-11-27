@@ -41,17 +41,24 @@ export function ConversationComposer({
   const commandListId = useId()
   const [highlight, setHighlight] = useState(0)
   const [dismissed, setDismissed] = useState(false)
+  const [cursor, setCursor] = useState<number | null>(null)
   const skills = catalog.data ?? []
   const skill = skills.find((item) => item.id === selectedSkill)
-  const matches = onSkillChange && !dismissed && !disabled && !busy ? matchingSkills(value, skills) : []
+  const matches = !dismissed && !disabled && !busy && cursor !== null
+    ? matchingSkills(value, skills, cursor)
+    : []
+  const updateCursor = ({ selectionStart, selectionEnd }: HTMLTextAreaElement) => {
+    setCursor(selectionStart === selectionEnd ? selectionStart : null)
+  }
   const pick = (item: PresentationSkill) => {
+    if (cursor === null) return
+    const parsed = parseSkillCommand(value, skills)
+    const instruction = parsed?.instruction ?? value.slice(cursor).trimStart()
     if (!onSkillChange) {
-      startConversation({ skill: item.id })
+      startConversation({ skill: item.id, instruction })
       return
     }
-    const parsed = parseSkillCommand(value, skills)
-    if (parsed) onChange(parsed.instruction)
-    else if (matches.length) onChange('')
+    onChange(instruction)
     onSkillChange(item.id)
     setDismissed(true)
     input.current?.focus()
@@ -68,7 +75,7 @@ export function ConversationComposer({
       {hint && <p className="mb-2 text-xs leading-5 text-ink-muted">{hint}</p>}
       {matches.length > 0 && <div className="absolute inset-x-0 bottom-full z-20 pb-2"><div id={commandListId} role="listbox" aria-label="选择 Skill"
         className="rounded-2xl border border-line bg-surface p-1.5 shadow-card">
-        <p className="px-3 pt-2 pb-1.5 text-xs text-ink-muted">技能</p>
+        <p className="px-3 pt-2 pb-1.5 text-xs text-ink-muted">{onSkillChange ? '技能' : '用技能开始新对话'}</p>
         {matches.map((skill, index) => <button type="button" key={skill.id} role="option"
           title={`/${skill.id} · ${skill.description}`}
           id={`${commandListId}-${index}`} aria-selected={Math.min(highlight, matches.length - 1) === index}
@@ -93,7 +100,13 @@ export function ConversationComposer({
           aria-label={ariaLabel} placeholder={placeholder ?? '描述你想做的 PPT…'}
           aria-controls={matches.length ? commandListId : undefined}
           aria-activedescendant={matches.length ? `${commandListId}-${Math.min(highlight, matches.length - 1)}` : undefined}
-          onChange={(event) => { onChange(event.target.value); setHighlight(0); setDismissed(false) }}
+          onSelect={(event) => updateCursor(event.currentTarget)}
+          onChange={(event) => {
+            updateCursor(event.currentTarget)
+            onChange(event.currentTarget.value)
+            setHighlight(0)
+            setDismissed(false)
+          }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return
             if (matches.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
@@ -116,18 +129,11 @@ export function ConversationComposer({
               aria-expanded={open} disabled={disabled || busy} onClick={() => { setDismissed(true); toggle() }}
               className="grid size-8 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-surface-soft aria-expanded:bg-surface-soft disabled:opacity-40"><Plus className="size-5" /></button>}
           >
-            {({ close }) => <>
+            {({ close }) => (
               <MenuItem icon={Paperclip} onSelect={() => { close(); files.current?.click() }}>
                 {onFiles ? '上传参考文档' : '为新对话上传参考文档'}
               </MenuItem>
-              <div className="mt-1 border-t border-line px-4 pt-2 pb-1 text-xs text-ink-muted">
-                {onSkillChange ? '技能' : '用技能开始新对话'}
-              </div>
-              {catalog.isPending && <p role="status" className="px-4 py-2 text-xs text-ink-muted">正在加载技能…</p>}
-              {catalog.isError && !skills.length && <MenuItem onSelect={() => void catalog.refetch()}>重试加载技能</MenuItem>}
-              {skills.map((item) => <MenuItem key={item.id} icon={Package} hint={item.description}
-                onSelect={() => { close(); pick(item) }}>{item.name}</MenuItem>)}
-            </>}
+            )}
           </MenuPopover>
           <div className="ml-auto flex items-center gap-2">
             <span className="composer-key-hint whitespace-nowrap text-[11px] text-ink-muted">Shift + Enter 换行</span>
