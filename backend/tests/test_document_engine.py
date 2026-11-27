@@ -244,3 +244,75 @@ def test_pdf_watermark_targets_selected_page():
     assert "Internal Review" in pages[0].extract_text()
     assert not pages[1].extract_text()
     assert summary["source_pages"] == [1]
+
+
+def test_edit_ppt_objects_preserves_shape_geometry():
+    from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.util import Inches
+
+    from app.engine.documents.slides import SlideChartEdit, SlideImageEdit
+
+    def image(color):
+        buffer = BytesIO()
+        Image.new("RGB", (20, 20), color).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    import uuid
+
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    group = slide.shapes.add_group_shape()
+    picture = group.shapes.add_picture(BytesIO(image("red")), Inches(1), Inches(2), Inches(1))
+    table = slide.shapes.add_table(1, 2, 0, 0, Inches(4), Inches(1))
+    table.table.cell(0, 0).text = "Old"
+    table.table.cell(0, 1).text = "Keep"
+    data = CategoryChartData()
+    data.categories = ["A", "B"]
+    data.add_series("Revenue", [1, 2])
+    chart = slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, 0, 0, Inches(4), Inches(3), data)
+    original = BytesIO()
+    deck.save(original)
+    shapes = {s["shape_id"]: s for s in slides_info(original.getvalue())["slides"][0]["shapes"]}
+    image_id = uuid.uuid4()
+    result, _ = edit_slides(
+        original.getvalue(),
+        [
+            SlideEdit(
+                slide_id=slide.slide_id,
+                shape_id=table.shape_id,
+                row=1,
+                column=1,
+                old_text="Old",
+                new_text="New",
+            ),
+            SlideImageEdit(
+                kind="replace_picture",
+                slide_id=slide.slide_id,
+                shape_id=picture.shape_id,
+                image_file_id=image_id,
+                expected_sha256=shapes[picture.shape_id]["picture"]["sha256"],
+            ),
+            SlideChartEdit(
+                kind="replace_chart_data",
+                slide_id=slide.slide_id,
+                shape_id=chart.shape_id,
+                expected_categories=["A", "B"],
+                expected_series=["Revenue"],
+                categories=["A", "B"],
+                values=[[3, 4]],
+            ),
+        ],
+        {image_id: image("blue")},
+    )
+    output = Presentation(BytesIO(result)).slides[0]
+    updated_picture = output.shapes[0].shapes[0]
+    assert updated_picture.image.blob == image("blue")
+    assert (updated_picture.left, updated_picture.top, updated_picture.width) == (
+        picture.left,
+        picture.top,
+        picture.width,
+    )
+    assert [cell.text for cell in output.shapes[1].table.rows[0].cells] == ["New", "Keep"]
+    assert list(output.shapes[2].chart.series[0].values) == [3, 4]

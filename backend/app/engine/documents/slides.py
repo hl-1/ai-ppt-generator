@@ -1,9 +1,14 @@
 """Reuse the native PPT exporter and support scoped edits on uploaded slides."""
 
 import uuid
+from hashlib import sha256
 from io import BytesIO
+from typing import Literal
 
 from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.engine.content.content import BulletsBlock, Deck, Slide, TextBlock
@@ -30,6 +35,64 @@ class SlideEdit(BaseModel):
     paragraph: int = Field(default=1, ge=1)
     old_text: str = Field(min_length=1, max_length=3000)
     new_text: str = Field(max_length=3000)
+    row: int | None = Field(default=None, ge=1)
+    column: int | None = Field(default=None, ge=1)
+
+
+class SlideImageEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["replace_picture"]
+    slide_id: int = Field(ge=1)
+    shape_id: int = Field(ge=1)
+    expected_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    image_file_id: uuid.UUID
+
+
+class SlideChartEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    kind: Literal["replace_chart_data"]
+    slide_id: int = Field(ge=1)
+    shape_id: int = Field(ge=1)
+    expected_categories: list[str] = Field(min_length=1, max_length=50)
+    expected_series: list[str] = Field(min_length=1, max_length=8)
+    categories: list[str] = Field(min_length=1, max_length=50)
+    values: list[list[float | None]] = Field(min_length=1, max_length=8)
+
+
+SlideOperation = SlideEdit | SlideImageEdit | SlideChartEdit
+_CATEGORY_CHARTS = {
+    XL_CHART_TYPE.BAR_CLUSTERED,
+    XL_CHART_TYPE.BAR_STACKED,
+    XL_CHART_TYPE.COLUMN_CLUSTERED,
+    XL_CHART_TYPE.COLUMN_STACKED,
+    XL_CHART_TYPE.LINE,
+    XL_CHART_TYPE.LINE_MARKERS,
+    XL_CHART_TYPE.PIE,
+    XL_CHART_TYPE.DOUGHNUT,
+}
+
+
+def _all_shapes(shapes):
+    for shape in shapes:
+        yield shape
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            yield from _all_shapes(shape.shapes)
+
+
+def _chart_details(chart):
+    supported = len(chart.plots) == 1 and chart.chart_type in _CATEGORY_CHARTS
+    if not supported:
+        return {"editable": False}
+    plot = chart.plots[0]
+    if len(plot.categories) > 50 or len(plot.series) > 8 or plot.categories.depth != 1:
+        return {"editable": False}
+    return {
+        "editable": True,
+        "categories": [category.label for category in plot.categories],
+        "series": [
+            {"name": series.name, "values": list(series.values)[:50]} for series in plot.series
+        ],
+    }
 
 
 def _open(data: bytes):
@@ -73,7 +136,7 @@ def slides_info(data: bytes, *, offset: int = 0, limit: int = 6) -> dict:
     slides = []
     for index, slide in enumerate(list(deck.slides)[offset : offset + limit], offset + 1):
         shapes = []
-        for shape in list(slide.shapes)[:30]:
+        for shape in list(_all_shapes(slide.shapes))[:30]:
             if shape.has_text_frame:
                 shapes.append(
                     {
@@ -93,6 +156,15 @@ def slides_info(data: bytes, *, offset: int = 0, limit: int = 6) -> dict:
                         ],
                     }
                 )
+            elif shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                shapes.append(
+                    {
+                        "shape_id": shape.shape_id,
+                        "picture": {"sha256": sha256(shape.image.blob).hexdigest()},
+                    }
+                )
+            elif shape.has_chart:
+                shapes.append({"shape_id": shape.shape_id, "chart": _chart_details(shape.chart)})
         slides.append(
             {
                 "slide_id": slide.slide_id,
@@ -108,27 +180,77 @@ def slides_info(data: bytes, *, offset: int = 0, limit: int = 6) -> dict:
     }
 
 
-def edit_slides(data: bytes, operations: list[SlideEdit]) -> tuple[bytes, list[dict]]:
+def edit_slides(
+    data: bytes,
+    operations: list[SlideOperation],
+    images: dict[uuid.UUID, bytes] | None = None,
+) -> tuple[bytes, list[dict]]:
     deck = _open(data)
     changes = []
     for op in operations:
         slide = deck.slides.get(op.slide_id)
-        shape = (
-            next((item for item in slide.shapes if item.shape_id == op.shape_id), None)
+        matches = (
+            [shape for shape in _all_shapes(slide.shapes) if shape.shape_id == op.shape_id]
             if slide
-            else None
+            else []
         )
-        if not shape or not shape.has_text_frame or op.paragraph > len(shape.text_frame.paragraphs):
-            raise DocumentError("找不到 PPT 的目标文本框或段落", "ambiguous_target")
-        para = shape.text_frame.paragraphs[op.paragraph - 1]
-        text = para.text
-        runs = [run for run in para.runs if op.old_text in run.text]
-        if text.count(op.old_text) != 1 or len(runs) != 1:
-            raise DocumentError("原文需在目标段落的单一文本片段中唯一匹配", "ambiguous_target")
-        runs[0].text = runs[0].text.replace(op.old_text, op.new_text, 1)
-        changes.append(
-            {"slide_id": op.slide_id, "shape_id": op.shape_id, "paragraph": op.paragraph}
-        )
+        if len(matches) != 1:
+            raise DocumentError("找不到唯一的 PPT 对象", "ambiguous_target")
+        shape = matches[0]
+        detail = {"slide_id": op.slide_id, "shape_id": op.shape_id}
+        if isinstance(op, SlideImageEdit):
+            picture = (images or {}).get(op.image_file_id)
+            if (
+                not picture
+                or shape.shape_type != MSO_SHAPE_TYPE.PICTURE
+                or sha256(shape.image.blob).hexdigest() != op.expected_sha256
+            ):
+                raise DocumentError("图片不在授权范围内，或原图摘要不匹配", "ambiguous_target")
+            _, relationship = slide.part.get_or_add_image_part(BytesIO(picture))
+            shape._element.blipFill.blip.rEmbed = relationship
+            detail["kind"] = op.kind
+        elif isinstance(op, SlideChartEdit):
+            current = _chart_details(shape.chart) if shape.has_chart else {}
+            if (
+                not current.get("editable")
+                or current["categories"] != op.expected_categories
+                or [series["name"] for series in current["series"]] != op.expected_series
+                or len(op.values) != len(op.expected_series)
+                or any(len(values) != len(op.categories) for values in op.values)
+            ):
+                raise DocumentError("图表类型、原分类或系列不匹配，或数据行列无效")
+            dataset = CategoryChartData()
+            dataset.categories = op.categories
+            for name, values in zip(op.expected_series, op.values, strict=True):
+                dataset.add_series(name, values)
+            shape.chart.replace_data(dataset)
+            detail["kind"] = op.kind
+        else:
+            _replace_slide_text(shape, op)
+            detail.update(paragraph=op.paragraph, row=op.row, column=op.column)
+        changes.append(detail)
     output = BytesIO()
     deck.save(output)
     return output.getvalue(), changes
+
+
+def _replace_slide_text(shape, op):
+    frame = shape.text_frame if shape.has_text_frame else None
+    if op.row is not None or op.column is not None:
+        if not (
+            shape.has_table
+            and op.row
+            and op.column
+            and op.row <= len(shape.table.rows)
+            and op.column <= len(shape.table.columns)
+        ):
+            raise DocumentError("找不到 PPT 表格内的目标单元格", "ambiguous_target")
+        cell = shape.table.cell(op.row - 1, op.column - 1)
+        frame = None if cell.is_spanned else cell.text_frame
+    if frame is None or op.paragraph > len(frame.paragraphs):
+        raise DocumentError("找不到 PPT 的目标文本框或段落", "ambiguous_target")
+    paragraph = frame.paragraphs[op.paragraph - 1]
+    runs = [run for run in paragraph.runs if op.old_text in run.text]
+    if paragraph.text.count(op.old_text) != 1 or len(runs) != 1:
+        raise DocumentError("原文需在目标段落的单一文本片段中唯一匹配", "ambiguous_target")
+    runs[0].text = runs[0].text.replace(op.old_text, op.new_text, 1)

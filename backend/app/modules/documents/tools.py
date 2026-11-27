@@ -22,7 +22,10 @@ from app.engine.documents.sheets import (
     sheet_structure,
 )
 from app.engine.documents.slides import (
+    SlideChartEdit,
     SlideEdit,
+    SlideImageEdit,
+    SlideOperation,
     SlidesContent,
     create_slides,
     edit_slides,
@@ -240,9 +243,9 @@ class Workspace:
         self,
         file_id: uuid.UUID,
         expected_version: int,
-        operations: list[ReplaceText | CellEdit | SlideEdit],
+        operations: list[ReplaceText | CellEdit | SlideOperation],
     ):
-        """Edit a previously read Word section, Excel cell, or PPT text box."""
+        """Edit a read Word section, Excel cell, or PPT text, table, picture or chart."""
         if not 1 <= len(operations) <= 24:
             raise DocumentError("每次修改需要 1–24 个明确的定位")
         if self.repair_target is not None and file_id != self.repair_target:
@@ -259,11 +262,19 @@ class Workspace:
         schema, editor = {
             "docx": (ReplaceText, edit_word),
             "xlsx": (CellEdit, edit_sheet),
-            "pptx": (SlideEdit, edit_slides),
+            "pptx": ((SlideEdit, SlideImageEdit, SlideChartEdit), edit_slides),
         }[file.format]
         if not all(isinstance(operation, schema) for operation in operations):
             raise DocumentError("修改定位类型与源文件格式不匹配")
-        output, changes = await asyncio.to_thread(editor, data, operations)
+        if file.format == "pptx":
+            images = {
+                op.image_file_id: (await self.load(op.image_file_id, "png", "jpg"))[1]
+                for op in operations
+                if isinstance(op, SlideImageEdit)
+            }
+            output, changes = await asyncio.to_thread(editor, data, operations, images)
+        else:
+            output, changes = await asyncio.to_thread(editor, data, operations)
         summary = {"kind": "edited", "changes": changes}
         if self.repair_target is not None:
             summary = {**self.candidates[file_id].summary, **summary}
