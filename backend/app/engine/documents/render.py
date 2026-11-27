@@ -20,6 +20,12 @@ from app.engine.documents.pdf import open_pdf
 from app.engine.documents.word import open_word
 from app.engine.pptx.preview import soffice_pdf_args
 
+PANDOC_READERS = {
+    "md": "markdown-raw_html-raw_tex",
+    "html": "html-raw_html",
+    "tex": "latex-raw_tex",
+}
+
 
 class DocumentRenderer:
     def __init__(
@@ -46,12 +52,7 @@ class DocumentRenderer:
         data: bytes,
         template: bytes | None = None,
     ) -> bytes:
-        readers = {
-            "md": "markdown-raw_html-raw_tex",
-            "html": "html-raw_html",
-            "tex": "latex-raw_tex",
-        }
-        if kind not in readers:
+        if kind not in PANDOC_READERS:
             raise DocumentError("支持 Markdown、HTML 和 LaTeX 转换", "unsupported_format")
         validate_file(kind, data)
         with TemporaryDirectory(prefix="pandoc-", dir=self.workspace) as directory:
@@ -62,7 +63,7 @@ class DocumentRenderer:
                 self.pandoc,
                 "--sandbox",
                 "-f",
-                readers[kind],
+                PANDOC_READERS[kind],
                 "-t",
                 "docx",
                 str(source),

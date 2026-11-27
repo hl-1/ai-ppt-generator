@@ -4,6 +4,7 @@ import { filenameFromDisposition, saveBlob } from '@/lib/download'
 import type { ActivityEvent } from '@/features/agents/activity'
 
 export type DocumentMode = 'auto' | 'read' | 'create' | 'edit' | 'convert' | 'pdf' | 'render'
+export type PandocTarget = 'docx' | 'pdf'
 export type DocumentStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled' | 'waiting_user'
 
 export interface DocumentFile {
@@ -68,6 +69,7 @@ export interface DocumentRun {
     plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string;
     template_id?: string; template_version?: number;
     input_filenames?: string[]; local_permission?: LocalPermission;
+    conversion_target?: PandocTarget;
   }
   events: (Omit<ActivityEvent, 'seq'> & { seq?: number; agent?: string })[]
   result: {

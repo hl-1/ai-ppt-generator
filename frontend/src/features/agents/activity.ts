@@ -11,6 +11,7 @@ export const skillLabels: Record<string, string> = {
 }
 
 export const roleLabels: Record<string, string> = {
+  pandoc: 'Pandoc',
   coordinator: '统筹智能体', researcher: '资料智能体', content: '内容智能体',
   design: '设计智能体', reviewer: '审核智能体',
   'local-file-agent': '本地文件 Agent',

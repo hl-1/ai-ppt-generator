@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { useRef } from 'react'
-import { activeDocumentRun, documentApi, type DocumentBatch, type DocumentRun, type DocumentTemplate, type LocalPermission } from './api'
+import { activeDocumentRun, documentApi, type DocumentBatch, type DocumentRun, type DocumentTemplate, type LocalPermission, type PandocTarget } from './api'
 import type { WorkspacePlugin } from './plugins'
 
 type FileSelection = { id: string; name: string }
@@ -68,19 +68,22 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     onSuccess: (result) => cache.setQueryData(['workspace-batch', result.id], result),
   })
   const send = useMutation({
-    mutationFn: async ({ instruction, plugin, files, picks, template, permission }: {
+    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate; permission?: LocalPermission;
+      conversionTarget?: PandocTarget;
     }) => {
       if (files.length + picks.length > 12) throw new Error('每条消息最多添加 12 个文件。')
       const file_ids = await collectFiles(files, picks)
-      if (!file_ids.length && latest) {
+      if (!conversionTarget && !file_ids.length && latest) {
         const lastFiles = latest.result.files?.map((file) => file.file_id)
         file_ids.push(...(lastFiles?.length ? lastFiles : latest.request.file_ids).slice(0, 12))
       }
       const body: DocumentRun['request'] = {
-        mode: template ? 'create' : 'auto', plugin: plugin ?? 'auto', instruction: instruction || '阅读这些文件并概括内容。',
+        mode: conversionTarget ? 'convert' : template ? 'create' : 'auto',
+        plugin: plugin ?? 'auto', instruction: instruction || '阅读这些文件并概括内容。',
         file_ids, local_permission: permission ?? 'ask', ...(latest ? { parent_run_id: latest.id } : {}),
         ...(template ? { template_id: template.template_id, template_version: template.version } : {}),
+        ...(conversionTarget ? { conversion_target: conversionTarget } : {}),
       }
       const signature = JSON.stringify(body)
       if (request.current?.signature !== signature) request.current = { signature, key: crypto.randomUUID() }

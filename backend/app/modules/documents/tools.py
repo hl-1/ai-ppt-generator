@@ -17,7 +17,7 @@ from app.engine.documents.common import (
     validate_file,
 )
 from app.engine.documents.pdf import PdfOperation, PdfOptions, open_pdf, pdf_info, process_pdf
-from app.engine.documents.render import DocumentRenderer
+from app.engine.documents.render import PANDOC_READERS, DocumentRenderer
 from app.engine.documents.scan import fill_scanned_pages
 from app.engine.documents.sheets import (
     BookContent,
@@ -323,7 +323,7 @@ class Workspace:
         template_id: uuid.UUID | None = None,
     ):
         """Convert Office to PDF, or Markdown, HTML and LaTeX to Word or PDF."""
-        text_formats = {"md", "html", "tex"}
+        text_formats = PANDOC_READERS
         file, data = await self.load(file_id, *text_formats, *OFFICE_FORMATS)
         if file_id in self.superseded:
             raise DocumentError("请选择同一文档的最新版本", "version_conflict")

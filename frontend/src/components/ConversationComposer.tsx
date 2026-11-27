@@ -1,4 +1,4 @@
-import { ArrowUp, FileStack, FileText, Loader2, Package, Paperclip, Plus, X } from 'lucide-react'
+import { ArrowUp, FileStack, FileText, Loader2, Package, Paperclip, Plus, Repeat2, X } from 'lucide-react'
 import { useIsMutating } from '@tanstack/react-query'
 import { useId, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
@@ -14,7 +14,8 @@ import { matchingSkills, parseSkillCommand, type PresentationSkill } from '@/fea
 export function ConversationComposer({
   value, onChange, onSend, disabled, busy, placeholder, onFiles, selectedSkill, onSkillChange,
   sendLabel = '发送', canSend = !!value.trim(), ariaLabel = '对话输入',
-  maxLength = 20100, beforeInput, textareaRef, hint, plugin, onPluginChange, onTemplates, onBatch, toolbar, localFilesEnabled = false,
+  maxLength = 20100, beforeInput, textareaRef, hint, plugin, onPluginChange, onTemplates, onBatch, onPandoc, toolbar,
+  localFilesEnabled = false, showTextInput = true, filePicker,
 }: {
   value: string
   onChange: (value: string) => void
@@ -36,14 +37,18 @@ export function ConversationComposer({
   onPluginChange?: (id: WorkspacePlugin | undefined) => void
   onTemplates?: () => void
   onBatch?: () => void
+  onPandoc?: () => void
   toolbar?: ReactNode
   localFilesEnabled?: boolean
+  showTextInput?: boolean
+  filePicker?: { ref: RefObject<HTMLInputElement | null>; accept: string; multiple: boolean }
 }) {
   const choosingModel = useIsMutating({ mutationKey: ['model-selection'] }) > 0
-  const sendDisabled = !canSend || disabled || busy || choosingModel
+  const sendDisabled = !canSend || disabled || busy || (showTextInput && choosingModel)
   const localInput = useRef<HTMLTextAreaElement>(null)
   const input = textareaRef ?? localInput
-  const files = useRef<HTMLInputElement>(null)
+  const defaultFiles = useRef<HTMLInputElement>(null)
+  const files = filePicker?.ref ?? defaultFiles
   const catalog = useGenerationMethods()
   const startConversation = useStartConversation()
   const commandListId = useId()
@@ -53,7 +58,7 @@ export function ConversationComposer({
   const skills = catalog.data ?? []
   const skill = skills.find((item) => item.id === selectedSkill)
   const selectedPlugin = plugin ? workspacePlugins[plugin] : undefined
-  const matches = !plugin && !dismissed && !disabled && !busy && cursor !== null
+  const matches = showTextInput && !plugin && !dismissed && !disabled && !busy && cursor !== null
     ? matchingSkills(value, skills, cursor)
     : []
   const updateCursor = ({ selectionStart, selectionEnd }: HTMLTextAreaElement) => {
@@ -112,7 +117,7 @@ export function ConversationComposer({
             onClick={() => { onSkillChange?.(undefined); input.current?.focus() }}
             className="grid size-5 shrink-0 place-items-center rounded hover:bg-line disabled:opacity-40"><X className="size-3" /></button>
         </span>}
-        <textarea ref={input} value={value} rows={3} maxLength={maxLength} disabled={disabled || busy}
+        {showTextInput && <textarea ref={input} value={value} rows={3} maxLength={maxLength} disabled={disabled || busy}
           aria-label={ariaLabel} placeholder={placeholder ?? '描述你想做的 PPT…'}
           aria-controls={matches.length ? commandListId : undefined}
           aria-activedescendant={matches.length ? `${commandListId}-${Math.min(highlight, matches.length - 1)}` : undefined}
@@ -137,9 +142,10 @@ export function ConversationComposer({
               if (!sendDisabled) onSend()
             }
           }}
-          className="block w-full resize-none bg-transparent text-[15px] leading-7 placeholder:text-ink-muted focus:outline-none" />
+          className="block w-full resize-none bg-transparent text-[15px] leading-7 placeholder:text-ink-muted focus:outline-none" />}
         <div className="composer-toolbar mt-2 flex items-center gap-2">
-          <input ref={files} type="file" multiple hidden accept={onPluginChange ? WORKSPACE_UPLOAD : ACCEPTED_UPLOAD} onChange={upload} />
+          <input ref={files} type="file" multiple={filePicker?.multiple ?? true} hidden
+            accept={filePicker?.accept ?? (onPluginChange ? WORKSPACE_UPLOAD : ACCEPTED_UPLOAD)} onChange={upload} />
           <MenuPopover label="添加" side="top" align="left" className="max-h-[52vh] w-[min(23rem,calc(100vw-3rem))] overflow-y-auto p-1.5"
             trigger={({ open, toggle }) => <button type="button" aria-label="添加" title="添加" aria-haspopup="menu"
               aria-expanded={open} disabled={disabled || busy} onClick={() => { setDismissed(true); toggle() }}
@@ -150,6 +156,7 @@ export function ConversationComposer({
                 <MenuItem icon={Paperclip} onSelect={() => { close(); files.current?.click() }}>
                   {onFiles ? '上传文件' : '为新对话上传参考文档'}
                 </MenuItem>
+                {onPandoc && <MenuItem icon={Repeat2} onSelect={() => { close(); onPandoc() }}>Pandoc 格式转换</MenuItem>}
                 {onTemplates && <MenuItem icon={FileText} onSelect={() => { close(); onTemplates() }}>Word 模板</MenuItem>}
                 {onBatch && <MenuItem icon={FileStack} onSelect={() => { close(); onBatch() }}>批量处理文件</MenuItem>}
                 {onPluginChange && <div role="group" aria-label="插件" className="mt-1 border-t border-line pt-1.5">
@@ -169,12 +176,12 @@ export function ConversationComposer({
             )}
           </MenuPopover>
           {toolbar}
-          <div className="ml-auto flex items-center gap-2">
+          {showTextInput && <div className="ml-auto flex items-center gap-2">
             <span className="composer-key-hint whitespace-nowrap text-[11px] text-ink-muted">Shift + Enter 换行</span>
             <ModelPicker disabled={disabled || busy} />
-          </div>
+          </div>}
           <button type="button" aria-label={sendLabel} title={sendLabel} disabled={sendDisabled} onClick={onSend}
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-ink text-white disabled:opacity-30">
+            className={cn('grid size-8 shrink-0 place-items-center rounded-full bg-ink text-white disabled:opacity-30', !showTextInput && 'ml-auto')}>
             {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
           </button>
         </div>

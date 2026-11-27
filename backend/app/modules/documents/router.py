@@ -16,6 +16,7 @@ from app.engine.documents.common import (
     file_format,
     validate_file,
 )
+from app.engine.documents.render import PANDOC_READERS
 from app.engine.documents.word import WordContent
 from app.infrastructure.storage import get_storage
 from app.modules.documents.models import DocumentBatch, DocumentFile, DocumentRun
@@ -166,7 +167,12 @@ async def _validate_inputs(session, user_id, file_ids):
 
 async def _prepare_run(session, user_id, body: RunRequest):
     request = body.model_dump(mode="json")
-    if not body.instruction and body.mode != "render":
+    if body.conversion_target:
+        if body.mode != "convert" or body.plugin not in {"auto", "documents", "pdf"}:
+            raise HTTPException(422, "Pandoc 目标格式仅用于文档转换")
+        if len(body.file_ids) != 1:
+            raise HTTPException(422, "每次请选择一个文件进行 Pandoc 转换")
+    elif not body.instruction and body.mode != "render":
         raise HTTPException(422, "请输入文档要求")
     if body.mode not in {"create", "auto"} and not body.file_ids:
         raise HTTPException(422, "请选择输入文件")
@@ -174,6 +180,8 @@ async def _prepare_run(session, user_id, body: RunRequest):
         raise HTTPException(422, "每次请选择一个文档生成预览")
     filenames = await _validate_inputs(session, user_id, body.file_ids)
     request["input_filenames"] = [filenames[key] for key in body.file_ids]
+    if body.conversion_target and file_format(filenames[body.file_ids[0]]) not in PANDOC_READERS:
+        raise HTTPException(422, "Pandoc 转换支持 Markdown、HTML 和 LaTeX 源文件")
     if body.template_id is not None:
         if body.mode not in {"create", "convert"} or body.plugin not in {
             "auto",
@@ -226,7 +234,11 @@ async def start_run(
             "template_id": None,
             "template_version": None,
         }
-        if row.request.get("batch_id") or {**defaults, **previous} != request:
+        if (
+            row.request.get("batch_id")
+            or row.request.get("conversion_target") != body.conversion_target
+            or {**defaults, **previous} != request
+        ):
             raise HTTPException(409, "该请求标识已用于其他任务")
     else:
         await _check_pending(session, current_user.id, 1)

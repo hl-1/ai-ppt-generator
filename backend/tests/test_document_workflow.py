@@ -1,3 +1,4 @@
+import shutil
 import uuid
 from types import SimpleNamespace
 
@@ -6,7 +7,9 @@ from httpx import ASGITransport, AsyncClient
 from langchain_core.messages import AIMessage, ToolMessage
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.engine.documents.common import DocumentError
+from app.engine.documents.pdf import open_pdf
 from app.engine.documents.word import Block, WordContent, create_word, word_info
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.redis.queue import close_arq_pool, get_arq_pool
@@ -87,6 +90,75 @@ async def fetch(client, headers, identifier):
     response = await client.get(f"{BASE}/runs/{identifier}", headers=headers)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.mark.parametrize(
+    ("source_name", "source_text", "target"),
+    [
+        ("sample.markdown", "# Conversion heading\n\nDocument content", "docx"),
+        ("sample.htm", "<h1>Conversion heading</h1><p>Document content</p>", "pdf"),
+        ("sample.latex", r"\section{Conversion heading} Document content", "docx"),
+    ],
+)
+async def test_pandoc_conversation_delivers_a_file_and_preview_without_models(
+    source_name, source_text, target
+):
+    settings = get_settings()
+    tools = (
+        settings.document_pandoc,
+        settings.preview_soffice or "soffice",
+        settings.preview_pdftoppm,
+    )
+    if not all(shutil.which(binary) for binary in tools):
+        pytest.skip("requires Pandoc, LibreOffice, and Poppler")
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            owner = await signup(client)
+            uploaded = await client.post(
+                f"{BASE}/files", headers=owner, files={"file": (source_name, source_text.encode())}
+            )
+            assert uploaded.status_code == 201, uploaded.text
+            source = uploaded.json()
+            request = {
+                "request_key": str(uuid.uuid4()),
+                "mode": "convert",
+                "instruction": "",
+                "file_ids": [source["id"]],
+                "conversion_target": target,
+            }
+            invalid = await client.post(
+                f"{BASE}/runs", headers=owner, json={**request, "file_ids": []}
+            )
+            assert invalid.status_code == 422
+            submitted = await client.post(f"{BASE}/runs", headers=owner, json=request)
+            assert submitted.status_code == 202, submitted.text
+            run_id = submitted.json()["id"]
+            await execute_document_run({}, run_id)
+            repeated = await client.post(f"{BASE}/runs", headers=owner, json=request)
+            assert repeated.status_code == 202 and repeated.json()["id"] == run_id
+            state = await fetch(client, owner, run_id)
+            assert state["status"] == "completed", state["result"]
+            assert state["request"]["conversion_target"] == target
+            assert not any(event["type"] == "model_started" for event in state["events"])
+            (file,) = state["result"]["files"]
+            assert file["filename"] == f"sample.{target}" and file["check"]["passed"]
+            downloaded = await client.get(f"{BASE}/files/{file['file_id']}/download", headers=owner)
+            assert downloaded.status_code == 200
+            if target == "docx":
+                assert "Document content" in [
+                    block["text"] for block in word_info(downloaded.content)["blocks"]
+                ]
+            else:
+                assert "Document content" in open_pdf(downloaded.content).pages[0].extract_text()
+            (preview,) = state["result"]["previews"]
+            assert preview["pages"] == [1] and preview["visual_status"] == "unavailable"
+            image = await client.get(
+                f"{BASE}/runs/{run_id}/previews/{file['file_id']}/1", headers=owner
+            )
+            assert image.status_code == 200 and image.content.startswith(b"\x89PNG")
+    finally:
+        await close_arq_pool()
 
 
 async def test_document_task_tool_scope_versions_and_result(monkeypatch):

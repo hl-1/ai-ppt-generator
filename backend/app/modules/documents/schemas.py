@@ -43,6 +43,9 @@ class RunRequest(BaseModel):
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=12)
     template_id: uuid.UUID | None = None
     template_version: int | None = Field(default=None, ge=1)
+    conversion_target: Literal["docx", "pdf"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator("instruction")
     @classmethod

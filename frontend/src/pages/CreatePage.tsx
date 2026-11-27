@@ -1,4 +1,4 @@
-import { FileText, X } from 'lucide-react'
+import { FileText, Paperclip, Repeat2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router'
@@ -10,7 +10,7 @@ import { parseSkillCommand } from '@/features/agents/skillCommands'
 import { clearConversationSeed, useConversationSeed } from '@/features/agents/newConversationSeed'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
-import { activeDocumentRun, documentApi, type DocumentTemplate, type LocalPermission } from '@/features/documents/api'
+import { activeDocumentRun, documentApi, type DocumentTemplate, type LocalPermission, type PandocTarget } from '@/features/documents/api'
 import { LocalRecoveries } from '@/features/documents/LocalRecoveries'
 import { LocalPermissionPicker } from '@/features/documents/LocalPermissionPicker'
 import { TaskStopControl } from '@/features/agents/ForceStopButton'
@@ -21,6 +21,8 @@ import { workspaceArtifacts, type WorkspaceArtifact } from '@/features/documents
 import { useWorkspaceConversation } from '@/features/documents/useWorkspaceConversation'
 import { workspaceAgents, workspacePlugins, type WorkspacePlugin } from '@/features/documents/plugins'
 
+const pandocExtensions = ['.md', '.markdown', '.html', '.htm', '.tex', '.latex']
+const isPandocSource = (file: File) => pandocExtensions.some((suffix) => file.name.toLowerCase().endsWith(suffix))
 
 export default function CreatePage() {
   const navigate = useNavigate()
@@ -41,11 +43,13 @@ export default function CreatePage() {
   const [template, setTemplate] = useState<DocumentTemplate>()
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [batchMode, setBatchMode] = useState(false)
+  const [pandoc, setPandoc] = useState<{ target: PandocTarget; file?: File; error?: string }>()
   const [picks, setPicks] = useState<{ id: string; name: string }[]>([])
   const [downloadError, setDownloadError] = useState('')
   const [previewSelection, setPreviewSelection] = useState<{ scope: string; artifactKey: string }>()
   const [paneRequest, setPaneRequest] = useState<{ pane: 'preview'; key: number }>()
   const draftInput = useRef<HTMLTextAreaElement>(null)
+  const pandocInput = useRef<HTMLInputElement>(null)
   const transcriptEnd = useRef<HTMLDivElement>(null)
   const [chooseSkill, setChooseSkill] = useState(false)
   const pending = useRef<{ key: string; command: string; submittedAt: string } | null>(null)
@@ -112,7 +116,7 @@ export default function CreatePage() {
       ? artifacts.find((item) => item.key === previewSelection.artifactKey)
       : undefined
   ) ?? artifacts.find((item) => item.preview?.pages.length) ?? artifacts[0]
-  const previewAvailable = !!(batchId || plugin || template || files.length || picks.length || artifacts.length ||
+  const previewAvailable = !!(batchId || plugin || pandoc || template || files.length || picks.length || artifacts.length ||
     turns.some((run) => run.request.file_ids.length || run.request.template_id ||
       (run.result.agent && run.result.agent !== 'text-assistant') ||
       (run.request.plugin && run.request.plugin !== 'auto') ||
@@ -128,6 +132,17 @@ export default function CreatePage() {
 
   const send = () => {
     if (busy || running || awaitingApproval) return
+    if (pandoc) {
+      if (!pandoc.file) return
+      const label = pandoc.target === 'docx' ? 'Word' : 'PDF'
+      workspace.send.mutate({
+        instruction: `将《${pandoc.file.name}》转换为 ${label}`,
+        conversionTarget: pandoc.target, files: [pandoc.file], picks: [], template,
+      }, {
+        onSuccess: () => { setPandoc(undefined); setTemplatesOpen(false); setTemplate(undefined) },
+      })
+      return
+    }
     if (batchMode) {
       workspace.sendBatch.mutate({ instruction: draft.trim(), files, picks, plugin, template }, {
         onSuccess: () => {
@@ -162,6 +177,7 @@ export default function CreatePage() {
     void documentApi.download(id, name).catch((error: Error) => setDownloadError(errorMessage(error, '下载失败。')))
   }
   const onUseFile = (id: string, name: string) => {
+    setPandoc(undefined)
     setPicks((current) => current.some((item) => item.id === id) || current.length + files.length >= (batchMode ? 8 : 12)
       ? current : [...current, { id, name }])
     requestAnimationFrame(() => draftInput.current?.focus())
@@ -181,7 +197,7 @@ export default function CreatePage() {
       <div className="mx-auto w-full max-w-3xl">
         {showWelcome && <div className="create-conversation-welcome">
           <h2>今天想处理什么？</h2>
-          <p>直接输入问题，或点「添加」选择插件</p>
+          <p>直接输入问题，或点「添加」选择工具</p>
         </div>}
         {((thread && workspace.turns.isPending) || (batchId && workspace.batch.isPending)) && <p role="status" className="py-5 text-sm text-ink-muted">正在加载对话…</p>}
         {turns.length > 0 && <div className="space-y-6 py-6">
@@ -226,19 +242,28 @@ export default function CreatePage() {
       </div>
     </div>
     <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy} disabled={running || awaitingApproval}
+      showTextInput={!pandoc}
+      filePicker={pandoc ? { ref: pandocInput, accept: pandocExtensions.join(','), multiple: false } : undefined}
       localFilesEnabled={!!localRoot && !batchMode}
-      toolbar={localRoot && !batchMode && <><LocalPermissionPicker value={permission} onChange={setPermission} root={localRoot} disabled={busy || running || awaitingApproval} />
+      toolbar={localRoot && !batchMode && !pandoc && <><LocalPermissionPicker value={permission} onChange={setPermission} root={localRoot} disabled={busy || running || awaitingApproval} />
         <LocalRecoveries onOpenRun={(id) => navigate(`/create?thread=${id}`)} /></>}
       textareaRef={draftInput} maxLength={selectedSkill ? 20100 : 12000}
       placeholder={plugin ? `${workspacePlugins[plugin].label} · 说说你想做什么…` : '输入消息，或添加文件…'}
       plugin={plugin} onPluginChange={(id) => {
+        setPandoc(undefined)
         setPlugin(id)
         if (id === 'local-files') setBatchMode(false)
         if (id) { setSelectedSkill(undefined); setChooseSkill(false) }
         if (id !== 'documents' && id !== 'pdf') setTemplate(undefined)
       }}
+      onPandoc={() => {
+        if (pandoc) return
+        setPandoc({ target: 'docx', file: files.length === 1 && !picks.length && isPandocSource(files[0]) ? files[0] : undefined })
+        setBatchMode(false); setPlugin(undefined); setSelectedSkill(undefined); setChooseSkill(false)
+      }}
       onTemplates={() => setTemplatesOpen((open) => !open)}
       onBatch={() => {
+        setPandoc(undefined)
         setBatchMode((open) => !open)
         if (plugin === 'local-files') setPlugin(undefined)
         setSelectedSkill(undefined); setChooseSkill(false)
@@ -247,8 +272,44 @@ export default function CreatePage() {
         setSelectedSkill(id)
         if (id) { setChooseSkill(false); setTemplate(undefined); setBatchMode(false) }
       }}
-      onFiles={(incoming) => setFiles((current) => [...current, ...incoming].slice(0, Math.max(current.length, (batchMode ? 8 : 12) - picks.length)))}
+      onFiles={(incoming) => {
+        if (pandoc) {
+          const [file] = incoming
+          setPandoc(isPandocSource(file)
+            ? { target: pandoc.target, file }
+            : { ...pandoc, file: undefined, error: '请选择 Markdown、HTML 或 LaTeX 文件。' })
+        } else {
+          setFiles((current) => [...current, ...incoming].slice(0, Math.max(current.length, (batchMode ? 8 : 12) - picks.length)))
+        }
+      }}
       beforeInput={<>
+        {pandoc && <section aria-label="Pandoc 格式转换" className="mb-2 space-y-2 rounded-xl border border-line px-3 py-2">
+          <div className="flex items-center gap-2">
+            <Repeat2 className="size-4 shrink-0 text-ink-muted" />
+            <p className="flex-1 text-sm font-medium">Pandoc 格式转换</p>
+            <button type="button" aria-label="关闭 Pandoc 格式转换" disabled={busy || running || awaitingApproval}
+              onClick={() => { setPandoc(undefined); requestAnimationFrame(() => draftInput.current?.focus()) }}
+              className="rounded p-1 hover:bg-surface-soft disabled:opacity-40"><X className="size-4" /></button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={busy || running || awaitingApproval} onClick={() => pandocInput.current?.click()}
+              aria-label={pandoc.file ? `更换源文件 ${pandoc.file.name}` : '选择源文件'}
+              className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-line px-2 py-1.5 text-xs hover:bg-surface-soft disabled:opacity-40">
+              <Paperclip className="size-3.5 shrink-0" /><span className="truncate">{pandoc.file?.name ?? '选择源文件'}</span>
+            </button>
+            <label className="flex shrink-0 items-center gap-1.5 text-xs text-ink-muted">
+              转换为
+              <select value={pandoc.target} disabled={busy || running || awaitingApproval}
+                onChange={(event) => setPandoc({ ...pandoc, target: event.currentTarget.value as PandocTarget })}
+                className="rounded-lg border border-line bg-surface px-2 py-1.5 text-ink disabled:opacity-40">
+                <option value="docx">Word (.docx)</option>
+                <option value="pdf">PDF (.pdf)</option>
+              </select>
+            </label>
+          </div>
+          {!pandoc.file && <p className="text-xs text-ink-muted">支持 Markdown、HTML 和 LaTeX。每次转换一个文件。</p>}
+          {pandoc.error && <p role="alert" className="text-xs text-negative">{pandoc.error}</p>}
+        </section>}
         {batchMode && <section aria-label="批量处理文件" className="mb-3 rounded-xl border border-line bg-surface px-3 py-2">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm">添加 2–8 个文件。每个文件使用同一条指令，分别处理。</p>
@@ -265,14 +326,15 @@ export default function CreatePage() {
         </section>}
         {templatesOpen && <TemplatePicker onClose={() => { setTemplatesOpen(false); draftInput.current?.focus() }}
           onPick={(item) => {
-            setTemplate(item); setTemplatesOpen(false); setPlugin('documents'); setSelectedSkill(undefined)
+            setTemplate(item); setTemplatesOpen(false); setSelectedSkill(undefined)
+            if (!pandoc) setPlugin('documents')
             setChooseSkill(false); draftInput.current?.focus()
           }} />}
         {template && <span className="mb-2 inline-flex max-w-full items-center gap-2 rounded-lg bg-surface-soft px-3 py-1.5 text-xs">
           <FileText className="size-3.5 shrink-0" /><span className="truncate">{template.name} · v{template.version}</span>
           <button type="button" aria-label={`移除模板 ${template.name}`} disabled={busy || running} onClick={() => setTemplate(undefined)}><X className="size-3" /></button>
         </span>}
-        {files.length + picks.length > 0 && <div className="mb-2 flex flex-wrap gap-2">
+        {!pandoc && files.length + picks.length > 0 && <div className="mb-2 flex flex-wrap gap-2">
         {[...files.map((file, index) => ({ key: `local-${index}`, name: file.name, remove: () => setFiles((items) => items.filter((_, i) => i !== index)) })),
           ...picks.map((file) => ({ key: file.id, name: file.name, remove: () => setPicks((items) => items.filter(({ id }) => id !== file.id)) }))].map((file) => (
           <span key={file.key} className="flex max-w-full items-center gap-2 rounded-lg bg-surface-soft px-3 py-1.5 text-xs">
@@ -282,10 +344,12 @@ export default function CreatePage() {
         ))}
       </div>}
       </>}
-      canSend={batchMode
+      canSend={pandoc
+        ? (!thread || !!workspace.latest) && !!pandoc.file
+        : batchMode
         ? !!draft.trim() && files.length + picks.length >= 2 && files.length + picks.length <= 8
         : (!thread || !!workspace.latest) && (!!selectedSkill || !!draft.trim() || (!template && (files.length > 0 || picks.length > 0)))}
-      sendLabel="发送" />
+      sendLabel={pandoc ? '开始转换' : '发送'} />
   </>}>
     {previewAvailable && <WorkspaceFilePreview artifacts={artifacts} selected={selectedArtifact}
       running={running || busy} downloadError={downloadError} onSelect={onOpenArtifact}

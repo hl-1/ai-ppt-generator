@@ -12,6 +12,7 @@ export type WorkspacePlugin = keyof typeof workspacePlugins
 export const WORKSPACE_UPLOAD = '.docx,.pdf,.md,.markdown,.png,.jpg,.jpeg,.xlsx,.pptx,.txt,.html,.htm,.tex,.latex'
 
 export const workspaceAgents: Record<string, string> = {
+  pandoc: 'Pandoc',
   'local-file-agent': '本地文件 Agent',
   'text-assistant': '文字助手',
   'document-editor': '文档 Agent',

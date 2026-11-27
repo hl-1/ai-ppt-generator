@@ -116,6 +116,7 @@ async def _execute(worker, identifier, user_id, request):
         raise DocumentError("一个或多个输入文件已不存在", "missing_input")
 
     settings = get_settings()
+    conversion_target = request.get("conversion_target")
     model = worker.get("chat_model")
     cfg = worker.get("chat_model_config") or {}
     api_key = chat_api_key(config=cfg) if cfg else ""
@@ -124,7 +125,8 @@ async def _execute(worker, identifier, user_id, request):
         return
     reviewer = None
     if (
-        model
+        not conversion_target
+        and model
         and api_key
         and settings.document_visual_review
         and cfg["model"].startswith(("gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "o3", "o4"))
@@ -138,6 +140,39 @@ async def _execute(worker, identifier, user_id, request):
         fonts_dir=FONTS_DIR,
         workspace=Path(worker["job_workspace"]) if "job_workspace" in worker else None,
     )
+    if conversion_target:
+        work = Workspace(user_id, identifier, "convert", inputs, renderer)
+        work.template_file = template_file
+        await _event(identifier, {"type": "agent_selected", "agent": "pandoc", "mode": "convert"})
+        await _event(identifier, {"type": "tool_started", "tool": "convert_document"})
+        try:
+            await work.convert_document(file_ids[0], conversion_target)
+        except DocumentError as error:
+            await _event(
+                identifier,
+                {
+                    "type": "tool_completed",
+                    "tool": "convert_document",
+                    "ok": False,
+                    "message": str(error),
+                },
+            )
+            raise
+        await _event(identifier, {"type": "tool_completed", "tool": "convert_document", "ok": True})
+        label = "Word" if conversion_target == "docx" else "PDF"
+        await _deliver(
+            identifier,
+            work,
+            f"已转换为 {label}。",
+            "completed",
+            {},
+            None,
+            "pandoc",
+            None,
+            request["instruction"],
+            require_visual_review=False,
+        )
+        return
     if operation := request.get("operation"):
         work = Workspace(user_id, identifier, request["mode"], inputs, renderer, reviewer)
         work.template_file = template_file
@@ -297,7 +332,19 @@ async def _event(identifier, event):
         await session.commit()
 
 
-async def _deliver(identifier, work, answer, reason, failures, skill, role, model, requirements):
+async def _deliver(
+    identifier,
+    work,
+    answer,
+    reason,
+    failures,
+    skill,
+    role,
+    model,
+    requirements,
+    *,
+    require_visual_review=True,
+):
     async def record(kind, **data):
         await _event(identifier, {"type": kind, **data})
 
@@ -353,7 +400,7 @@ async def _deliver(identifier, work, answer, reason, failures, skill, role, mode
                 f"{candidate.file.filename} 第 {problem['page']} 页：{problem['message']}"
                 for problem in visual["issues"]
             )
-        elif not visual or visual["visual_status"] != "passed":
+        elif require_visual_review and (not visual or visual["visual_status"] != "passed"):
             issues.append(f"{candidate.file.filename} 的视觉检查未完成或覆盖不完整")
         summaries.append(
             {
@@ -365,15 +412,15 @@ async def _deliver(identifier, work, answer, reason, failures, skill, role, mode
         )
     result = {
         "message": answer[:12000],
-        "skill": "document-workflow",
         "agent": role,
-        "skill_version": skill.version,
         "repairs": repairs,
         "files": summaries,
         "previews": [work.visuals[key] for key in preview_ids if key in work.visuals],
         "issues": list(dict.fromkeys(issues)),
         "retryable": bool(issues),
     }
+    if skill is not None:
+        result.update(skill="document-workflow", skill_version=skill.version)
     await _publish(identifier, work, output_ids, preview_ids, result)
 
 
