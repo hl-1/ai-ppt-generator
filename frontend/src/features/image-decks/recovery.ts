@@ -11,12 +11,16 @@ export function recoveryTitle(run: AgentRun, recovery?: AgentRecovery) {
 
 export function recoveryActionLabel(run: AgentRun, recovery: AgentRecovery) {
   const sample = run.input.image_action === 'sample'
+  if (recovery.code === 'visual_repair' && recovery.eligible) return '继续修复图片'
   if (recovery.action === 'resume' && recovery.eligible) return sample ? '继续生成样张' : '继续生成'
   if (recovery.action === 'restart') return sample ? '重试生成样张' : '重试生成'
   return recovery.code === 'needs_changes' ? '查看原因并调整' : '查看中断原因'
 }
 
 export function recoveryError(run: AgentRun) {
+  if (run.failure?.code === 'page_review_failed' && run.failure.page_ids?.length) {
+    return `${run.failure.page_ids.length} 页审核未通过，请查看具体审核意见。`
+  }
   const completed = run.usage?.image_completed
   const limit = run.limits?.images
   if (run.failure?.code === 'images' && completed !== undefined && limit && completed < limit) {

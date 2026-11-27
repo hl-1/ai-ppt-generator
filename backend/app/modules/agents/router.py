@@ -150,6 +150,7 @@ async def cancel_run(run_id: uuid.UUID, project: OwnedProject, session: SessionD
 
 class RetryRequest(BaseModel):
     request_key: str = Field(min_length=1, max_length=100)
+    page_id: uuid.UUID | None = None
 
 
 @router.get("/agent-runs/{run_id}/recovery", response_model=RunRecovery)
@@ -177,11 +178,19 @@ async def retry_run(
         from app.modules.agents.orchestrator import advance
         from app.modules.agents.outbox import flush
 
-        await retry_workflow(session, project, row, body.request_key)
+        await retry_workflow(
+            session,
+            project,
+            row,
+            body.request_key,
+            page_id=str(body.page_id) if body.page_id else None,
+        )
         await advance(row.id)
         await flush(queue)
         await session.refresh(row)
         return public_run(row)
+    if body.page_id:
+        raise HTTPException(409, "当前任务不支持单页修复")
     if row.status not in TERMINAL:
         raise HTTPException(409, "任务仍在执行")
     slide_id = row.input.get("slide_id")

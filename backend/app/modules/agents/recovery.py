@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.core.skill_catalog import is_image_method
 from app.modules.agents.budgets import image_accounting, tracks_image_results, workflow_limits
+from app.modules.agents.fixed_image import VISUAL_FAILURES
 from app.modules.agents.models import AgentCall, AgentDependency, AgentRun
 
 
@@ -40,7 +41,11 @@ def page_review_failure(root, rows):
         issues = {}
         for key in ("preflight_tasks", "dependency_reviews", "reviews"):
             review = by_id.get(root.state.get(key, {}).get(sid))
-            for issue in (review.result or {}).get("issues", []) if review else []:
+            report = (review.result or {}) if review else {}
+            for issue in report.get("issues", []):
+                if key == "reviews" and isinstance(issue, str) and not report.get("acceptable"):
+                    issues.setdefault(issue, {"message": issue, "acceptance": ""})
+                    continue
                 if (
                     isinstance(issue, dict)
                     and issue.get("page_id") == sid
@@ -50,6 +55,8 @@ def page_review_failure(root, rows):
                         issue["message"],
                         {"message": issue["message"], "acceptance": issue.get("acceptance", "")},
                     )
+        visual = by_id.get(root.state.get("reviews", {}).get(sid))
+        repair_instruction = (visual.result or {}).get("repair_instruction", "") if visual else ""
         details.append(
             {
                 "page_id": sid,
@@ -57,12 +64,44 @@ def page_review_failure(root, rows):
                 "title": page.get("title", ""),
                 "reason": root.state.get("fixed_failures", {}).get(sid, "审核未通过"),
                 "issues": list(issues.values()),
+                "repair_instruction": repair_instruction,
             }
         )
     return {**failure, "page_details": details}
 
 
-async def recovery_plan(session, project, root):
+def visual_repair_pages(root, rows):
+    if (
+        not tracks_image_results(root)
+        or root.input.get("delivery_id")
+        or root.input.get("image_action") == "review"
+        or root.state.get("failure", {}).get("code") != "page_review_failed"
+    ):
+        return []
+    blocked = root.state.get("fixed_failures", {})
+    by_id = {str(row.id): row for row in rows}
+    repairable = []
+    for sid, reason in blocked.items():
+        image = by_id.get(root.state.get("image", {}).get(sid))
+        review = by_id.get(root.state.get("reviews", {}).get(sid))
+        if (
+            reason in VISUAL_FAILURES
+            and image
+            and image.status == "completed"
+            and image.result
+            and review
+            and review.status == "completed"
+            and review.result
+            and not review.result.get("acceptable")
+            and review.result.get("version_id") == image.result.get("id")
+            and review.input.get("image_run_id") == str(image.id)
+        ):
+            repairable.append(sid)
+    # A content blocker requires a revised brief. Never bypass that review gate.
+    return repairable if set(repairable) == set(blocked) else []
+
+
+async def recovery_plan(session, project, root, *, page_id=None):
     from app.modules.agents.orchestrator import ACTIVE
 
     rows = list(
@@ -169,7 +208,15 @@ async def recovery_plan(session, project, root):
         return blocked("confirmation_required", "存在结果不确定的生图请求，请先确认是否重发")
     if uncertain:
         failed.extend(r for r in rows if r.id in uncertain and r not in failed)
-    if not failed:
+    repairable = visual_repair_pages(root, rows)
+    if failed or uncertain:
+        repairable = []
+    if page_id and page_id not in repairable:
+        return blocked("not_retryable", "该页面当前不能单独修复")
+    repair_pages = [page_id] if page_id else repairable
+    if repairable:
+        result["failure"]["repairable_page_ids"] = repairable
+    if not failed and not repair_pages:
         if result["failure"].get("code") == "page_review_failed":
             if root.state.get("copy_policy_version", 0) < 2:
                 return blocked(
@@ -213,11 +260,12 @@ async def recovery_plan(session, project, root):
         default=0,
     )
     needs_image = any(r.stage in {"image", "assets"} and r.status != "completed" for r in rows)
+    count = len(repair_pages) or 1
     for key, required in {
-        "model_calls": 1,
-        "tool_calls": 1,
-        "tokens": max(4096, requested),
-        **({"images": 1} if needs_image else {}),
+        "model_calls": count,
+        "tool_calls": 2 * count if repair_pages else 1,
+        "tokens": max(4096 * count, requested),
+        **({"images": count} if needs_image or repair_pages else {}),
     }.items():
         if usage.get(key, 0) + required > limits[key]:
             label = {
@@ -226,15 +274,24 @@ async def recovery_plan(session, project, root):
                 "tokens": "Token",
                 "images": "图片",
             }[key]
+            if (
+                repairable
+                and usage.get(key, 0)
+                + (2 if key == "tool_calls" else 4096 if key == "tokens" else 1)
+                > limits[key]
+            ):
+                result["failure"]["repairable_page_ids"] = []
             return blocked(
                 "quota_exhausted", f"剩余{label}额度不足，请调整任务预算后再继续；累计用量不会清零"
             )
     result.update(
         eligible=True,
-        code="resumable",
+        code="visual_repair" if repair_pages else "resumable",
         action="resume",
         message=(
-            "恢复原任务，结果不确定的生图请求须确认重发，已有图片和调用记录均保留"
+            f"继续修复 {len(repair_pages)} 页图片，使用上一版图片与审核意见，已通过的页面保留"
+            if repair_pages
+            else "恢复原任务，结果不确定的生图请求须确认重发，已有图片和调用记录均保留"
             if uncertain
             else "接续原任务并开启新的执行时段，只补做中断阶段，保留已完成成果和累计用量"
             if root.deadline and root.deadline <= datetime.now(UTC)

@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import time
 import uuid
 
@@ -473,7 +474,7 @@ async def approved_source_review(run, root, plan):
         }
 
 
-async def generate_image(run, root, plan, worker, feedback=None):
+async def generate_image(run, root, plan, worker, feedback=None, previous_image=None):
     if root.input.get("image_action") == "review":
         raise ValueError("复核发现图片需要修改，原图已保留；请按审核意见单独修复")
     source_review = await approved_source_review(run, root, plan)
@@ -502,11 +503,28 @@ async def generate_image(run, root, plan, worker, feedback=None):
                 raise ValueError(error.detail) from error
     prompt = plan["prompt"]
     if feedback:
-        prompt += "\nFix the following observed problems without changing approved text:\n" + str(
-            feedback
+        prompt += (
+            "\nFix the following observed problems without changing approved text:\n"
+            + json.dumps(feedback, ensure_ascii=False)
         )
-    prompt = without_internal_refs(prompt)
     refs = references(root.input) if root.input["model_config"].get("references_enabled") else []
+    if repair_version := run.input.get("repair_version_id"):
+        if not previous_image or previous_image.get("id") != repair_version:
+            raise ValueError("重绘必须绑定上一版图片")
+        if root.input["model_config"].get("references_enabled"):
+            previous_data = load_image(media_key_from_url(previous_image["url"]))
+            if hashlib.sha256(previous_data).hexdigest() != previous_image["sha256"]:
+                raise ValueError("上一版图片校验失败，无法重绘")
+            prompt += (
+                "\nReference image 1 is the exact previous candidate to correct. Edit only the "
+                "reported problems; preserve all correct text, relationships and layout. "
+                "Check the repaired relationships and arrow directions before returning "
+                "the entire slide."
+            )
+            if refs:
+                prompt += " Reference image 2 is the approved style sample only."
+            refs = [previous_data, *refs]
+    prompt = without_internal_refs(prompt)
     async with httpx.AsyncClient() as client:
         provider = worker.get("skill_image_provider") or SlideImageProvider(
             root.input["model_config"], client

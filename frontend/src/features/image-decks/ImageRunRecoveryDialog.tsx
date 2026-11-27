@@ -4,11 +4,12 @@ import { Dialog } from '@/components/ui/Dialog'
 import { ImageRunRecovery } from './ImageRunRecovery'
 import { recoveryError, recoveryTitle } from './recovery'
 
-export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, continuing, continueDisabled, onEditOutline, editing, editDisabled, error }: {
+export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, onRepairPage, continuing, continueDisabled, onEditOutline, editing, editDisabled, error }: {
   run: AgentRun
   recovery?: AgentRecovery
   onClose: () => void
   onContinue: () => void
+  onRepairPage: (pageId: string) => void
   continuing: boolean
   continueDisabled: boolean
   onEditOutline: () => void
@@ -19,14 +20,15 @@ export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, con
   const needsChanges = recovery?.code === 'needs_changes'
   const canResume = recovery?.action === 'resume' && recovery.eligible
   const canRestart = recovery?.action === 'restart'
+  const repairable = recovery?.failure?.repairable_page_ids ?? []
   const pageDetails = recovery?.failure?.page_details ?? []
-  return <Dialog title={needsChanges ? '调整后继续生成' : '任务中断原因'}
+  return <Dialog title={repairable.length ? '图片审核与修复' : needsChanges ? '调整后继续生成' : '任务中断原因'}
     description={recoveryTitle(run, recovery)} onClose={onClose}
     footer={<>
       <Button variant="ghost" onClick={onClose}>关闭</Button>
       {(canResume || recovery?.code === 'quota_exhausted' || !recovery) && <Button
         disabled={continueDisabled || !canResume} onClick={onContinue}>
-        {continuing ? '正在继续…' : '继续生成'}
+        {continuing ? '正在继续…' : recovery?.code === 'visual_repair' ? '修复全部失败页面' : '继续生成'}
       </Button>}
       {needsChanges && <Button disabled={editDisabled} onClick={onEditOutline}>
         {editing ? '正在返回大纲…' : '修改大纲'}
@@ -37,7 +39,7 @@ export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, con
     </>}>
     <div className="space-y-4 text-sm leading-6">
       <ImageRunRecovery run={run} recovery={recovery} />
-      {recoveryError(run) && <section aria-label="具体阻塞原因" className="space-y-2">
+      {!pageDetails.length && recoveryError(run) && <section aria-label="具体阻塞原因" className="space-y-2">
         <h3 className="font-medium">具体原因</h3>
         <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-surface-soft p-3 text-ink-soft">{recoveryError(run)}</p>
       </section>}
@@ -49,6 +51,8 @@ export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, con
             <p>{issue.message}</p>
             {issue.acceptance && <p className="text-xs text-ink-muted">处理要求：{issue.acceptance}</p>}
           </div>)}
+          {page.repair_instruction && <p className="text-xs text-ink-muted">修改建议：{page.repair_instruction}</p>}
+          {repairable.includes(page.page_id) && <Button variant="soft" size="sm" disabled={continueDisabled} onClick={() => onRepairPage(page.page_id)}>修复本页</Button>}
         </div>)}
       </section>}
       {needsChanges && <section className="space-y-2">

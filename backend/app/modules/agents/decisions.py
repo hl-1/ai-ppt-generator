@@ -12,7 +12,7 @@ from app.modules.agents.orchestrator import ACTIVE
 from app.modules.agents.service import add_event
 
 
-async def retry_workflow(session, project, root, request_key):
+async def retry_workflow(session, project, root, request_key, *, page_id=None):
     await session.refresh(project, with_for_update=True)
     await session.refresh(root, with_for_update=True)
     old = await session.scalar(
@@ -20,14 +20,15 @@ async def retry_workflow(session, project, root, request_key):
             AgentDecision.root_run_id == root.id, AgentDecision.request_key == request_key
         )
     )
+    decision = {"kind": "retry", **({"page_id": page_id} if page_id else {})}
     if old:
-        if old.decision != {"kind": "retry"}:
+        if old.decision != decision:
             raise HTTPException(409, "请求标识已用于其他决定")
         await session.commit()
         return root
     from app.modules.agents.recovery import recovery_plan, retryable_child
 
-    assessment, rows, limits = await recovery_plan(session, project, root)
+    assessment, rows, limits = await recovery_plan(session, project, root, page_id=page_id)
     if not assessment["eligible"]:
         raise HTTPException(409, assessment["message"])
     from app.modules.agents.budgets import (
@@ -64,13 +65,22 @@ async def retry_workflow(session, project, root, request_key):
     react = root.executor_version == "multi-react-v1"
     now = datetime.now(UTC)
     state = copy.deepcopy(root.state)
+    repair_pages = set()
+    if assessment["code"] == "visual_repair":
+        repair_pages = {page_id} if page_id else set(assessment["failure"]["repairable_page_ids"])
+        by_id = {str(row.id): row for row in rows}
+        caps = state.setdefault("image_repair_caps", {})
+        for sid in repair_pages:
+            image = by_id[state["image"][sid]]
+            caps[sid] = image.input.get("local_round", 0) + 1
+            state["fixed_failures"].pop(sid, None)
     stopped_at = state.pop("finished_at", None)
     state.pop("paused_at", None)
     stopped = datetime.fromisoformat(stopped_at) if stopped_at else root.updated_at
     state["paused_seconds"] = state.get("paused_seconds", 0) + max(
         0, (now - stopped).total_seconds()
     )
-    if root.deadline and root.deadline <= now:
+    if root.deadline and (root.deadline <= now or repair_pages):
         from app.core.config import get_settings
 
         cfg = get_settings()
@@ -146,7 +156,10 @@ async def retry_workflow(session, project, root, request_key):
             "error": None,
         }
         for page in state.get("pages", []):
-            if page["id"] in root.input.get("targets", []) and page.get("status") == "failed":
+            if (
+                page["id"] in (repair_pages or root.input.get("targets", []))
+                and page.get("status") == "failed"
+            ):
                 page.update(
                     status="generating",
                     stage="reviewing" if page.get("url") else "planning",
@@ -160,7 +173,7 @@ async def retry_workflow(session, project, root, request_key):
             root_run_id=root.id,
             request_key=request_key,
             expected_hash=root.input_hash,
-            decision={"kind": "retry"},
+            decision=decision,
         )
     )
     await add_event(

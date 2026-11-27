@@ -12,6 +12,7 @@ from app.modules.agents.react_capabilities import CAPABILITIES
 
 POLICY = "fixed-image-v1"
 MECHANICAL = {"content_baseline", "approved_content", "visual_plan", "review"}
+VISUAL_FAILURES = {"图片重绘后仍未通过审核", "已达到整稿重绘预算", "已达到整稿图片预算"}
 
 
 def enabled(root):
@@ -109,7 +110,7 @@ async def advance(session, project, root, state, children, now):
             return None
         data = {**(extra or {}), "page_ids": list(ids), "feedback": feedback, "round": 0}
         if stage == "image" and ids[0] in root.input.get("saved_candidates", {}):
-            data["reuse_saved"] = not bool(feedback)
+            data["reuse_saved"] = not bool(feedback or data.get("repair_version_id"))
         if len(ids) == 1:
             data["page_id"] = ids[0]
         if stage == "review_image":
@@ -299,33 +300,64 @@ async def advance(session, project, root, state, children, now):
             redraw = done(review) and not review.result.get("acceptable")
             if redraw and review.input.get("image_run_id") != str(image.id):
                 redraw = False
-            if redraw and image.input.get("local_round", 0) >= 1:
-                state["fixed_failures"][sid] = "图片重绘后仍未通过审核"
-                continue
             if redraw:
+                if state["fixed_failures"].get(sid) in VISUAL_FAILURES:
+                    continue
+                current_round = image.input.get("local_round", 0)
+                # Delivery has a shared deadline and a two-call stage cap. Interactive
+                # tasks may use a second correction, or one explicitly requested retry.
+                repair_caps = state.get("image_repair_caps", {})
+                cap = 1 if root.input.get("delivery_id") else repair_caps.get(sid, 2)
+                if current_round >= cap:
+                    state["fixed_failures"][sid] = "图片重绘后仍未通过审核"
+                    continue
                 redraws = state.setdefault("redraw_pages", [])
                 if sid not in redraws:
-                    if len(redraws) >= MAX_REDRAW_PAGES:
+                    if len(redraws) >= MAX_REDRAW_PAGES and sid not in repair_caps:
                         state["fixed_failures"][sid] = "已达到整稿重绘预算"
                         continue
+                # Reserve enough budget for other pages that still need their first
+                # candidate. Successful calls are counted by the durable ledger.
+                planned = sum(
+                    c.stage == "image"
+                    and c.status in {"pending", "queued", "running", "waiting_user"}
+                    for c in children
+                ) + sum(p not in state["image"] for p in state["targets"])
+                usage = state.get("usage", {})
+                if (
+                    usage.get("image_completed", usage.get("images", 0)) + planned
+                    >= state["limits"]["images"]
+                ):
+                    state["fixed_failures"][sid] = "已达到整稿图片预算"
+                    continue
+                if sid not in redraws:
                     redraws.append(sid)
             if image is None or redraw:
-                round_ = int(redraw)
+                round_ = image.input.get("local_round", 0) + 1 if redraw else 0
                 parents = [plan, approval]
                 if sample_gate:
                     parents.append(sample_gate)
                 cross = by_id.get(state["dependency_reviews"].get(sid)) if len(scope) > 1 else None
                 if cross:
                     parents.append(cross)
+                extra = {"local_round": round_, "relation_scope": sorted(scope)}
+                feedback = None
                 if redraw:
-                    parents.append(review)
+                    parents.extend([image, review])
+                    feedback = [{"message": i} for i in review.result.get("issues", [])]
+                    instruction = review.result.get("repair_instruction")
+                    if instruction:
+                        feedback.append({"repair_instruction": instruction})
+                    if not feedback:
+                        feedback = [{"message": "上一版图片审核未通过，请核对定稿文字、构图和关系"}]
+                    extra["repair_version_id"] = image.result["id"]
                 image = await ensure(
                     "image",
                     f"fixed:image:{sid}:{round_}",
                     [sid],
                     parents,
-                    [{"message": i} for i in review.result.get("issues", [])] if redraw else None,
-                    extra={"local_round": round_, "relation_scope": sorted(scope)},
+                    feedback,
+                    extra=extra,
                 )
                 if image:
                     state["image"][sid] = str(image.id)
@@ -453,7 +485,12 @@ async def advance(session, project, root, state, children, now):
                 "code": "page_review_failed",
                 "page_ids": list(state["fixed_failures"]),
             }
-        await stop("；".join(state["fixed_failures"].values()) or "任务图无可执行节点")
+        reasons = list(dict.fromkeys(state["fixed_failures"].values()))
+        await stop(
+            f"{len(state['fixed_failures'])} 页审核未通过：{'；'.join(reasons)}"
+            if reasons
+            else "任务图无可执行节点"
+        )
         return
     state["role_progress"] = role_progress(children)
     if waiting and not active:

@@ -987,3 +987,108 @@ async def test_automatic_drafts_overlap_planning_review_without_sending_images_e
         release_review.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_interactive_visual_repairs_use_previous_image_and_can_resume_one_page(
+    client, monkeypatch
+):
+    import json
+    from collections import defaultdict
+
+    from langchain_core.messages import AIMessage
+    from langchain_core.runnables import RunnableLambda
+    from PIL import Image
+
+    from app.modules.agents.runtime import execution_context
+
+    headers, base, root_id = await start(client, monkeypatch)
+    async with async_session_factory() as session:
+        root = await session.get(AgentRun, uuid.UUID(root_id))
+        root.input = {k: v for k, v in root.input.items() if k != "delivery_id"}
+        root.state = {**root.state, "limits": {**root.state["limits"], "images": 12}}
+        bad_pages = {p["id"] for p in root.input["pages"][:2]}
+        await session.commit()
+
+    class Reviews(FixedModel):
+        def with_structured_output(self, schema, **kwargs):
+            if schema.__name__ != "SlideVisualReview":
+                return super().with_structured_output(schema, **kwargs)
+
+            async def invoke(inputs):
+                sid = execution_context.get().durable_run.input["page_id"]
+                bad = sid in bad_pages
+                return {
+                    "raw": AIMessage(
+                        content=json.dumps(
+                            {
+                                "acceptable": not bad,
+                                "issues": ["箭头方向错误"] if bad else [],
+                                "repair_instruction": "翻转右侧箭头，保留其他节点" if bad else "",
+                            }
+                        ),
+                        usage_metadata={
+                            "input_tokens": 100,
+                            "output_tokens": 100,
+                            "total_tokens": 200,
+                        },
+                    )
+                }
+
+            return RunnableLambda(invoke)
+
+    class RepairImages(Images):
+        def __init__(self):
+            super().__init__()
+            self.by_page = defaultdict(list)
+
+        async def generate(self, prompt, references=None):
+            sid = execution_context.get().durable_run.input["page_id"]
+            previous = self.by_page[sid]
+            if previous:
+                assert references[0] == previous[-1]
+                assert "翻转右侧箭头，保留其他节点" in prompt
+                assert "Reference image 1 is the exact previous candidate" in prompt
+            data = BytesIO()
+            Image.new("RGB", (1280, 720), (len(previous) * 50, 0, 0)).save(data, format="PNG")
+            previous.append(data.getvalue())
+            self.calls.append((sid, prompt))
+            return previous[-1]
+
+    images = RepairImages()
+    worker = {"skill_chat_model": Reviews(), "skill_image_provider": images}
+    root = await drain(root_id, worker)
+    assert root.status == "failed", (root.error, root.state)
+    assert len(root.state["fixed_failures"]) == 2
+    assert all(len(images.by_page[sid]) == 3 for sid in bad_pages)
+    assert len(images.calls) == 9
+    path = base + f"/agent-runs/{root_id}"
+    recovery = (await client.get(path + "/recovery", headers=headers)).json()
+    assert recovery["eligible"] and recovery["code"] == "visual_repair", recovery
+    assert all(
+        p["issues"][0]["message"] == "箭头方向错误" and p["repair_instruction"]
+        for p in recovery["failure"]["page_details"]
+    )
+    ready = (await client.get(base + "/image-deck", headers=headers)).json()["pages"]
+    ready_versions = {p["id"]: p["selected_version"] for p in ready if p["status"] == "ready"}
+    first, second = sorted(bad_pages)
+    bad_pages.remove(first)
+    retry = await client.post(
+        path + "/retry", headers=headers, json={"request_key": "repair-one", "page_id": first}
+    )
+    assert retry.status_code == 202, retry.text
+    root = await drain(root_id, worker)
+    assert root.status == "failed" and set(root.state["fixed_failures"]) == {second}
+    assert len(images.by_page[first]) == 4 and len(images.by_page[second]) == 3
+    assert len(images.calls) == 10
+    bad_pages.remove(second)
+    retry = await client.post(path + "/retry", headers=headers, json={"request_key": "repair-rest"})
+    assert retry.status_code == 202, retry.text
+    root = await drain(root_id, worker)
+    assert root.status == "completed", (root.error, root.state)
+    assert len(images.calls) == 11
+    pages = (await client.get(base + "/image-deck", headers=headers)).json()["pages"]
+    assert all(p["status"] == "ready" for p in pages)
+    assert all(
+        p["selected_version"] == ready_versions[p["id"]] for p in pages if p["id"] in ready_versions
+    )
+    assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 200

@@ -116,15 +116,16 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   }, [])
   const refresh = () => refreshImageDeck(cache, project.id)
   const resume = useMutation({
-    mutationFn: async () => {
-      if (!failedRun || !recovery.data?.eligible) throw new Error('请先检查任务恢复条件')
-      const requestKey = retryKeys.current[failedRun.id] ??= crypto.randomUUID()
+    mutationFn: async (pageId?: string) => {
+      if (!failedRun || (pageId ? !recovery.data?.failure?.repairable_page_ids?.includes(pageId) : !recovery.data?.eligible)) throw new Error('请先检查任务恢复条件')
+      const key = `${failedRun.id}:${pageId ?? 'all'}`
+      const requestKey = retryKeys.current[key] ??= crypto.randomUUID()
       return request(`/projects/${project.id}/agent-runs/${failedRun.id}/retry`, {
-        method: 'POST', body: JSON.stringify({ request_key: requestKey }),
+        method: 'POST', body: JSON.stringify({ request_key: requestKey, ...(pageId ? { page_id: pageId } : {}) }),
       })
     },
-    onSuccess: async () => {
-      if (failedRun) delete retryKeys.current[failedRun.id]
+    onSuccess: async (_, pageId) => {
+      if (failedRun) delete retryKeys.current[`${failedRun.id}:${pageId ?? 'all'}`]
       setShowRecoveryDetails(false)
       await refresh()
     },
@@ -228,7 +229,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     if (!failedRun || !recovery.data) return
     if (recoveryDetailsOnly) { void showDialog(setShowRecoveryDetails); return }
     if (busy) return
-    if (recovery.data.action === 'resume' && recovery.data.eligible) resume.mutate()
+    if (recovery.data.action === 'resume' && recovery.data.eligible) resume.mutate(undefined)
     else if (recovery.data.action === 'restart') {
       const mode = failedRun.input.image_action
       launch(mode === 'sample' || mode === 'slide' || mode === 'review' ? mode : 'all', false, mode === 'sample' && state?.fast_sample_available ? 'combined' : failedRun.input.sample_planning ?? 'standard', false, failedRun.input.slide_id)
@@ -588,7 +589,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       </Dialog>}
       {showRecoveryDetails && failedRun && <ImageRunRecoveryDialog run={failedRun} recovery={recovery.data}
         onClose={() => setShowRecoveryDetails(false)} onEditOutline={editOutline}
-        onContinue={continueFailed} continuing={resume.isPending} continueDisabled={busy || recovery.isLoading}
+        onContinue={continueFailed} onRepairPage={(pageId) => resume.mutate(pageId)} continuing={resume.isPending} continueDisabled={busy || recovery.isLoading}
         editing={unconfirm.isPending} editDisabled={busy || !outline.data}
         error={resume.error || unconfirm.error || recovery.error ? errorMessage(resume.error ?? unconfirm.error ?? recovery.error) : undefined} />}
       {showVersions && page && <Dialog title="历史版本" description={`第 ${page.position} 页 · ${page.title}`} onClose={() => setShowVersions(false)}>

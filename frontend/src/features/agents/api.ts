@@ -61,7 +61,9 @@ export interface AgentRun {
   limits: Record<string, number>
   failure?: {
     code: string; message?: string; used?: number; requested?: number; limit?: number; stage?: string
-    page_details?: { page_id: string; page_number: number; title: string; reason: string; issues: { message: string; acceptance: string }[] }[]
+    page_ids?: string[]
+    repairable_page_ids?: string[]
+    page_details?: { page_id: string; page_number: number; title: string; reason: string; repair_instruction?: string; issues: { message: string; acceptance: string }[] }[]
   }
 }
 

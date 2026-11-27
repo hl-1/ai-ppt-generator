@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { currentImageVersion, type ImagePage, type ImageEditSelection } from './api'
 import { imageRunProgress } from './runProgress'
 import { reviewReasons } from './reviewReasons'
+import { recoveryError } from './recovery'
 
 export function ImageDeckConversation({
   project,
@@ -98,7 +99,7 @@ export function ImageDeckConversation({
               : imageRunProgress(run, now)
             : run.status === 'cancelled'
               ? prepare ? '本次内容准备已停止，已完成内容已保留。' : review ? '本次复核已取消，已有图片已保留。' : repair || edit ? '本次修改已取消，已有版本已保留。' : '本次生成已取消，已有版本已保留。'
-              : (run.error && (run.error.length > 100 ? review ? '上次复核未完成，请重新复核。' : '本次任务未通过，可展开查看原因。' : run.error)) ||
+              : (run.error && (run.error.length > 100 ? review ? '上次复核未完成，请重新复核。' : '本次任务未通过，可展开查看原因。' : recoveryError(run))) ||
                 (run.status === 'completed'
                   ? prepare
                     ? '文案、讲稿与必要的跨页审核已完成，可以开始生成图片。'

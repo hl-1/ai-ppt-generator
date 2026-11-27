@@ -464,7 +464,12 @@ async def _perform(run, root, refs, worker):
     if run.stage == "image":
         await require_tool(run, "generate_slide_image")
         return "image", await image_workflow.generate_image(
-            run, root, payloads["visual_plan"], worker, feedback
+            run,
+            root,
+            payloads["visual_plan"],
+            worker,
+            feedback,
+            previous_image=payloads.get("image"),
         )
     if run.stage == "review_image":
         if root.input.get("image_action") == "review":
