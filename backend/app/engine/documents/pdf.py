@@ -5,7 +5,7 @@ from typing import Literal
 
 import pdfplumber
 from pydantic import BaseModel, ConfigDict, Field
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfReader, PdfWriter, Transformation
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfgen.canvas import Canvas
@@ -143,10 +143,22 @@ def process_pdf(
         writer = PdfWriter(clone_from=reader)
         for number in selected:
             page = writer.pages[number - 1]
-            page.transfer_rotation_to_content()
             box = page.cropbox
-            mark = _watermark(float(box.width), float(box.height), label, options.watermark_opacity)
-            page.merge_translated_page(mark, float(box.left), float(box.bottom), over=True)
+            width, height = float(box.width), float(box.height)
+            rotation = page.rotation % 360
+            if rotation not in {0, 90, 180, 270}:
+                raise DocumentError("页面旋转角度无效")
+            shift_x = width if rotation in {90, 180} else 0
+            shift_y = height if rotation in {180, 270} else 0
+            if rotation in {90, 270}:
+                width, height = height, width
+            mark = _watermark(width, height, label, options.watermark_opacity)
+            transform = (
+                Transformation()
+                .rotate(rotation)
+                .translate(float(box.left) + shift_x, float(box.bottom) + shift_y)
+            )
+            page.merge_transformed_page(mark, transform, over=True)
         return [
             (
                 _serialize(writer),

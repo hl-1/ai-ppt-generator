@@ -240,7 +240,7 @@ def test_pdf_watermark_targets_selected_page():
         PdfOptions(pages=[1], watermark_text="Internal Review"),
     )
     pages = open_pdf(result).pages
-    assert len(pages) == 2 and pages[0].mediabox.height == 400
+    assert len(pages) == 2 and pages[0].mediabox.height == 240 and pages[0].rotation == 90
     assert "Internal Review" in pages[0].extract_text()
     assert not pages[1].extract_text()
     assert summary["source_pages"] == [1]
