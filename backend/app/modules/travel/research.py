@@ -265,7 +265,7 @@ def travel_input_signature(project: Project) -> str:
     payload = {
         "planning_version": 5,
         "model": model
-        if settings.unified_llm_enabled
+        if model.get("profile") == "unified"
         else {
             "name": model["model"],
             "base_url": model["base_url"],

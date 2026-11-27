@@ -1,5 +1,5 @@
 import { projectTitle } from '@/features/projects/title'
-import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Loader2, Monitor } from 'lucide-react'
+import { ArrowRight, Check, ChevronDown, FileText, Loader2, Monitor } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { request } from '@/api/client'
@@ -12,6 +12,7 @@ import { errorMessage } from '@/lib/errors'
 import { sourceMessageText } from '@/features/projects/sourceMessages'
 import { OutlineExecutionActivity } from '@/features/outline/OutlineExecutionActivity'
 import { SkillTranscript } from '@/features/agents/SkillSessionConversation'
+import { SkillComposer } from '@/features/agents/SkillComposer'
 import { skillSession } from '@/features/agents/skillCommands'
 import { ProjectPlanningHistory } from '@/features/agents/ProjectPlanningHistory'
 import { ConversationLog } from '@/components/ConversationLog'
@@ -324,52 +325,26 @@ export function OutlineConversation({
           </p>
         )}
       </ConversationLog>
-      <div className="conversation-composer">
-        <p className="mb-2 text-[12px] leading-5 text-ink-muted">
-          {launching
+      <SkillComposer
+        textareaRef={composerRef}
+        ariaLabel="补充大纲要求"
+        sendLabel="发送补充要求"
+        maxLength={2000}
+        value={draft}
+        disabled={busy || launching}
+        busy={update.isPending}
+        canSend={!editorBusy && !!draft.trim()}
+        onChange={setDraft}
+        onSend={send}
+        placeholder={proposalReady ? '告诉我如何调整，例如：改为 8 页，增加架构案例…' : '补充要求，例如：增加案例，精简行业背景…'}
+        hint={launching
             ? '正在启动生成，请稍候'
             : busy
             ? '大纲生成中，完成后可继续补充要求'
             : editorBusy
               ? reviewStatus.blockedReason
               : '补充要求后会重新生成大纲，并保留输入材料'}
-        </p>
-        <div className="composer-box">
-          <textarea
-            ref={composerRef}
-            aria-label="补充大纲要求"
-            rows={3}
-            value={draft}
-            maxLength={2000}
-            disabled={busy || launching}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                send()
-              }
-            }}
-            placeholder={proposalReady ? '告诉我如何调整，例如：改为 8 页，增加架构案例…' : '补充要求，例如：增加案例，精简行业背景…'}
-            className="w-full resize-none bg-transparent text-base leading-7 placeholder:text-ink-muted focus:outline-none disabled:opacity-50"
-          />
-          <div className="mt-2 flex items-center justify-between">
-            <span className="text-[12px] text-ink-muted">重新整理大纲</span>
-            <button
-              type="button"
-              aria-label="发送补充要求"
-              disabled={busy || editorBusy || launching || !draft.trim()}
-              onClick={send}
-              className="grid size-8 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
-            >
-              {update.isPending ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <ArrowUp className="size-4" />
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
+      />
     </>
   )
 }

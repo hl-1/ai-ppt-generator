@@ -8,6 +8,7 @@ import httpx
 from langchain_openai import ChatOpenAI
 
 from app.core.config import Settings, get_settings
+from app.core.model_selection import selected_unified_model
 
 SKILL_METHODS = frozenset({"baoyu-slide-deck", "codex-ppt"})
 
@@ -44,11 +45,14 @@ def skill_api_key(config: dict | None = None) -> str:
     )
 
 
-def unified_model_config(settings: Settings) -> dict:
+def unified_model_config(settings: Settings) -> dict | None:
+    model = selected_unified_model(settings)
+    if model is None:
+        return None
     return {
         "profile": "unified",
         "base_url": settings.unified_llm_base_url.rstrip("/"),
-        "model": settings.unified_llm_model,
+        "model": model,
         "wire_api": "responses",
         "timeout_seconds": settings.unified_llm_timeout_seconds,
         "streaming": settings.skill_llm_streaming,
@@ -58,8 +62,9 @@ def unified_model_config(settings: Settings) -> dict:
 
 def skill_model_config(*, fixed_delivery: bool = False) -> dict:
     settings = get_settings()
-    if settings.unified_llm_enabled:
-        return unified_model_config(settings)
+    unified = unified_model_config(settings)
+    if unified is not None:
+        return unified
     return {
         "base_url": settings.skill_llm_base_url.rstrip("/"),
         "model": settings.skill_llm_model,

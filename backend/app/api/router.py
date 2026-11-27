@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.health import router as health_router
+from app.api.model_selection import router as model_selection_router
 from app.modules.agents.router import router as agents_router
 from app.modules.agents.skill_sessions import router as skill_sessions_router
 from app.modules.auth.router import router as auth_router
@@ -16,6 +17,7 @@ from app.modules.travel.router import router as travel_router
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health_router)
 api_router.include_router(auth_router)
+api_router.include_router(model_selection_router)
 api_router.include_router(design_router)
 api_router.include_router(projects_router)
 api_router.include_router(outlines_router)

@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     unified_llm_model: str = "gpt-6.2-sol"
     unified_llm_reasoning_effort: str = "low"
     unified_llm_timeout_seconds: float = 300
+    unified_llm_selectable_models: list[str] = Field(default_factory=list)
+    unified_llm_selection_owner: str = ""
     # 单份 PPT 同时生成的页数。调高能缩短总时长，但容易触发供应商限流，
     # 且失败会成片出现；3 是延迟与稳定性之间比较稳妥的取值。
     slide_concurrency: int = 3

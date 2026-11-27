@@ -36,6 +36,8 @@ def parent_watchdog():
 
 async def execute(payload):
     # A fresh interpreter does not inherit the parent Worker's ORM registry.
+    from app.core.config import get_settings
+    from app.core.model_selection import model_selection_scope
     from app.infrastructure.database import models  # noqa: F401
     from app.infrastructure.database.session import engine
     from app.infrastructure.redis.client import close_redis
@@ -48,10 +50,11 @@ async def execute(payload):
     try:
         if await queue.exists(stop_key(payload["scope"])):
             return {"value": None}
-        await startup(context)
-        module, name = payload["function"].split(":", 1)
-        function = getattr(importlib.import_module(module), name)
-        value = await function(context, *payload["args"], **payload["kwargs"])
+        with model_selection_scope(get_settings()):
+            await startup(context)
+            module, name = payload["function"].split(":", 1)
+            function = getattr(importlib.import_module(module), name)
+            value = await function(context, *payload["args"], **payload["kwargs"])
         return {"value": value}
     except Retry as retry:
         return {"retry_ms": retry.defer_score}

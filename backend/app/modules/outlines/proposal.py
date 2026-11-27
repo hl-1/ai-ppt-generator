@@ -17,7 +17,12 @@ from app.core.config import get_settings
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient, chat_api_key, create_chat_model
 from app.infrastructure.llm.errors import LLMNotConfiguredError
-from app.infrastructure.llm.skill import SKILL_METHODS, create_skill_chat_model, skill_api_key
+from app.infrastructure.llm.skill import (
+    SKILL_METHODS,
+    create_skill_chat_model,
+    skill_api_key,
+    skill_model_config,
+)
 from app.modules.outlines.inputs import project_input_signature
 from app.modules.outlines.router import QueueDep, SessionDep, generate_outline
 from app.modules.outlines.schemas import OutlineGenerateAccepted
@@ -263,7 +268,7 @@ async def generate_outline_proposal(worker: dict, project_id: str, job_id: str):
                 settings = get_settings()
                 if method in SKILL_METHODS:
                     model = worker.get("skill_chat_model") or create_skill_chat_model()
-                    if not settings.unified_llm_enabled:
+                    if skill_model_config().get("profile") != "unified":
                         model = model.model_copy(update={"reasoning": {"effort": "medium"}})
                     key, credential = skill_api_key(), "SKILL_LLM_API_KEY"
                 else:

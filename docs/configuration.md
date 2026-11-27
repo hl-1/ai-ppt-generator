@@ -40,6 +40,7 @@
 - 标准模式文本模型：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_TIMEOUT_SECONDS`。
 - Skill 文本规划：Baoyu 和 Codex PPT 共用 `SKILL_LLM_API_KEY`、`SKILL_LLM_BASE_URL`、`SKILL_LLM_MODEL`、`SKILL_LLM_REASONING_EFFORT`、`SKILL_LLM_TIMEOUT_SECONDS`。默认 `gpt-6.1-sol`，Responses 协议、`xhigh` 推理；大纲、整套设计、逐页提示词、讲稿及图片审稿均走此组，不回退到 `LLM_*`。
 - 统一大模型：在本机环境文件设置 `UNIFIED_LLM_ENABLED=true`，新任务的原生模式、Skill、审稿、旅行研究及配图规划共用 Responses 模型，默认 `UNIFIED_LLM_MODEL=gpt-6.2-sol` 和 `UNIFIED_LLM_REASONING_EFFORT=low`。推理档位也适用于自动整稿和方案讨论。默认 `UNIFIED_LLM_BASE_URL=https://codex.wlbclub.com`、`UNIFIED_LLM_TIMEOUT_SECONDS=300`。本地使用该 HTTPS 服务时可从 Codex 的本机授权读取凭据，也可显式配置 `UNIFIED_LLM_API_KEY`。设为 `false` 并重启 API 和 Worker 即可切回 `LLM_*` 和 `SKILL_LLM_*`。有已保存模型配置的任务继续使用其原配置。
+- 模型菜单由本地的 `UNIFIED_LLM_SELECTION_OWNER` 和 JSON 列表 `UNIFIED_LLM_SELECTABLE_MODELS` 启用。菜单选中的模型适用于项目应用后续发起的任务，跨刷新保存在 `.local/runtime/model-selection`。选择「恢复默认」使用环境文件配置，选择「DeepSeek」启用原有的两组模型配置。
 - 原生配图：`IMAGE_PROVIDER`、`IMAGE_API_KEY`、`IMAGE_BASE_URL`、`IMAGE_MODEL`、`UNSPLASH_ACCESS_KEY`。
 - Skill 整页生图：Baoyu 和 Codex PPT 共用 `SKILL_IMAGE_API_KEY`、`SKILL_IMAGE_BASE_URL`、`SKILL_IMAGE_MODEL`、`SKILL_IMAGE_SIZE`、`SKILL_IMAGE_QUALITY`；独立于原生配图和文本配置。详细流程与本地凭证读取见 [图片式 Skill](image-deck-skills.md)。
 - 旅行：`AMAP_API_KEY`、`QWEATHER_API_HOST`、`QWEATHER_API_KEY`、`FIRECRAWL_API_KEY`，以及 `TRAVEL_*` 超时和并发配置。

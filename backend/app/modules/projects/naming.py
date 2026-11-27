@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import get_settings
+from app.core.model_selection import selected_unified_model
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient, chat_api_key, create_chat_model
 from app.infrastructure.llm.errors import (
@@ -136,7 +137,7 @@ def _title_chat(ctx: dict, *, use_skill: bool) -> StructuredChatClient:
     if use_skill:
         model = ctx.get("skill_chat_model") or create_skill_chat_model()
         overrides = {"streaming": False}
-        if not get_settings().unified_llm_enabled:
+        if selected_unified_model(get_settings()) is None:
             overrides["reasoning"] = {"effort": "low"}
         model = model.model_copy(update=overrides)
         key, credential = skill_api_key(), "SKILL_LLM_API_KEY"
@@ -196,7 +197,7 @@ async def generate_project_title(ctx: dict, project_id: str, job_id: str):
                 use_skill = method in SKILL_METHODS
                 can_fallback = (
                     not use_skill
-                    and not get_settings().unified_llm_enabled
+                    and selected_unified_model(get_settings()) is None
                     and bool(skill_api_key())
                 )
                 try:

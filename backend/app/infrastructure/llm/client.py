@@ -44,8 +44,9 @@ _PROMPT = ChatPromptTemplate.from_messages(
 
 def chat_model_config(settings: Settings | None = None) -> dict:
     cfg = settings or get_settings()
-    if cfg.unified_llm_enabled:
-        return unified_model_config(cfg)
+    unified = unified_model_config(cfg)
+    if unified is not None:
+        return unified
     return {
         "model": cfg.llm_model,
         "base_url": cfg.llm_base_url,

@@ -1,10 +1,11 @@
-import { Check, ChevronDown, Image as ImageIcon, Loader2, Send, Scan, X } from 'lucide-react'
+import { Check, ChevronDown, Image as ImageIcon, Loader2, Scan, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ConversationLog } from '@/components/ConversationLog'
 import { ProjectBrief } from '@/components/ProjectConversation'
 import { Button } from '@/components/ui/Button'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
 import { AgentActivity } from '@/features/agents/AgentActivity'
+import { SkillComposer } from '@/features/agents/SkillComposer'
 import { runIsActive, type AgentRun } from '@/features/agents/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { cn } from '@/lib/utils'
@@ -166,9 +167,20 @@ export function ImageDeckConversation({
         )}
       </ConversationLog>
       {page && (
-        <div className="conversation-composer image-deck-composer">
-          <div className="composer-box">
-            {!!selections.length && <div className="mb-2 rounded-lg bg-accent/8 px-2.5 py-2 text-xs text-accent">
+        <SkillComposer
+          className="image-deck-composer"
+          ariaLabel="页面修改要求"
+          sendLabel="发送给 Agent"
+          value={instruction}
+          maxLength={2000}
+          busy={busy}
+          canSend={canRegenerate}
+          modifierToSend
+          onChange={onInstructionChange}
+          onSend={onRegenerate}
+          placeholder={selections.length ? '例如：删除全部选区；或第 4 页选区 1 改成“新的文字”…' : '告诉我这一页需要怎样调整…'}
+          beforeInput={!!selections.length && (
+            <div className="mb-2 rounded-lg bg-accent/8 px-2.5 py-2 text-xs text-accent">
               <div className="flex items-center gap-2"><Scan className="size-3.5" />已附上 {new Set(selections.map((item) => item.pageId)).size} 页 · {selections.length} 个选区
                 <button type="button" disabled={busy} className="ml-auto disabled:opacity-40" onClick={onClearSelections}>清空</button>
               </div>
@@ -194,30 +206,9 @@ export function ImageDeckConversation({
                   </div>
                 })}
               </div>
-            </div>}
-            <textarea
-              aria-label="页面修改要求"
-              rows={3}
-              maxLength={2000}
-              disabled={busy}
-              value={instruction}
-              onChange={(event) => onInstructionChange(event.target.value)}
-              placeholder={selections.length ? '例如：删除全部选区；或第 4 页选区 1 改成“新的文字”…' : '告诉我这一页需要怎样调整…'}
-              onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canRegenerate) onRegenerate()
-              }}
-              className="block h-18 w-full resize-none bg-transparent text-sm leading-6 placeholder:text-ink-muted focus:outline-none disabled:opacity-50"
-            />
-            <div className="mt-2 flex items-center justify-end gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] text-ink-muted/65" aria-hidden="true">⌘ / Ctrl ↵</span>
-                <Button size="sm" className="size-8 p-0" disabled={!canRegenerate} onClick={onRegenerate} aria-label="发送给 Agent" title="发送修改要求（⌘ / Ctrl + Enter）">
-                  <Send className="size-3.5" />
-                </Button>
-              </div>
             </div>
-          </div>
-        </div>
+          )}
+        />
       )}
     </div>
   )

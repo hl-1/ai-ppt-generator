@@ -654,7 +654,6 @@ summary.activity-entity-row:hover { background: var(--color-surface-soft); }
 }
 .image-deck-page-thumbnail { width: 120px; flex-shrink: 0; text-align: left; }
 .image-deck-editor .conversation-composer { border-top: 0; }
-.image-deck-editor .composer-box { border-radius: 18px; padding: 14px; }
 .workspace-preview:fullscreen { width: 100%; height: 100%; }
 @container (max-width: 480px) {
   .image-deck-preview-toolbar { gap: 6px; padding-inline: 10px; }
