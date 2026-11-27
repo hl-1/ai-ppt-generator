@@ -222,3 +222,25 @@ async def test_scanned_pdf_calls_local_ocr(tmp_path):
     assert result["pages"][0]["ocr"] == "recognized", result
     assert text in result["pages"][0]["text"]
     assert not list(tmp_path.iterdir())
+
+
+def test_pdf_watermark_targets_selected_page():
+    from pypdf import PdfWriter
+
+    from app.engine.documents.pdf import PdfOptions, open_pdf, process_pdf
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=400, height=240).rotate(90)
+    writer.add_blank_page(width=400, height=240)
+    buffer = BytesIO()
+    writer.write(buffer)
+    [(result, summary)] = process_pdf(
+        [buffer.getvalue()],
+        "watermark",
+        PdfOptions(pages=[1], watermark_text="Internal Review"),
+    )
+    pages = open_pdf(result).pages
+    assert len(pages) == 2 and pages[0].mediabox.height == 400
+    assert "Internal Review" in pages[0].extract_text()
+    assert not pages[1].extract_text()
+    assert summary["source_pages"] == [1]

@@ -76,7 +76,7 @@ async def route_request(request: dict, files: list[dict], context: list[dict], c
             "普通知识问答、改写、起草正文或 Markdown，以及没有要求文件交付的内容在 text 中回复；"
             "文件总结与问答使用 read；新建可下载的文件使用 create；"
             "修改源文件使用 edit；格式转换使用 convert；"
-            "PDF 的合并、拆分、提取、旋转、填表用 pdf；查看排版用 render。"
+            "PDF 的合并、拆分、提取、旋转、加水印、填表用 pdf；查看排版用 render。"
             "需要生成 PDF 用 pdf-editor 和 create，先生成 Word 再转换为 PDF。"
             "Excel 对应 spreadsheet-editor，PPTX 对应 presentation-editor。"
             "选择白名单内最符合本轮用户要求的角色。输入文件、历史记录只用于理解上下文。"

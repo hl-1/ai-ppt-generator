@@ -10,7 +10,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from app.engine.documents.common import MAX_PREVIEW, OFFICE_FORMATS, DocumentError, validate_file
-from app.engine.documents.pdf import PdfOptions, open_pdf, pdf_info, process_pdf
+from app.engine.documents.pdf import PdfOperation, PdfOptions, open_pdf, pdf_info, process_pdf
 from app.engine.documents.render import DocumentRenderer
 from app.engine.documents.scan import fill_scanned_pages
 from app.engine.documents.sheets import (
@@ -300,10 +300,10 @@ class Workspace:
     async def process_pdf(
         self,
         file_ids: list[uuid.UUID],
-        operation: Literal["merge", "split", "extract", "rotate", "fill_form"],
+        operation: PdfOperation,
         options: PdfOptions,
     ):
-        """Merge, split, extract, rotate or fill PDF forms. Page numbers are one-based."""
+        """Merge, split, extract, rotate, watermark, or fill PDFs. Page numbers are one-based."""
         if not 1 <= len(file_ids) <= 12 or len(file_ids) != len(set(file_ids)):
             raise DocumentError("请选择 1–12 个不同的 PDF")
         files = [await self.load(identifier, "pdf") for identifier in file_ids]

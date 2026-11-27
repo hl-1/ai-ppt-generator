@@ -6,6 +6,9 @@ from typing import Literal
 import pdfplumber
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader, PdfWriter
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.pdfgen.canvas import Canvas
 
 from app.engine.documents.common import MAX_PAGES, DocumentError, page_numbers, validate_file
 
@@ -16,6 +19,11 @@ class PdfOptions(BaseModel):
     pages: list[int] | None = Field(default=None, max_length=MAX_PAGES)
     degrees: Literal[90, 180, 270] | None = None
     fields: dict[str, str] | None = Field(default=None, max_length=100)
+    watermark_text: str | None = Field(default=None, min_length=1, max_length=80)
+    watermark_opacity: float = Field(default=0.25, gt=0, le=1)
+
+
+PdfOperation = Literal["merge", "split", "extract", "rotate", "fill_form", "watermark"]
 
 
 def open_pdf(data: bytes) -> PdfReader:
@@ -100,7 +108,7 @@ def pdf_info(
 
 def process_pdf(
     inputs: list[bytes],
-    operation: Literal["merge", "split", "extract", "rotate", "fill_form"],
+    operation: PdfOperation,
     options: PdfOptions,
 ) -> list[tuple[bytes, dict]]:
     readers = [open_pdf(data) for data in inputs]
@@ -118,9 +126,37 @@ def process_pdf(
         raise DocumentError("该操作只接受一个 PDF")
     reader = readers[0]
     count = len(reader.pages)
-    allowed = {"rotate": {"pages", "degrees"}, "fill_form": {"fields"}}.get(operation, {"pages"})
+    allowed = {
+        "rotate": {"pages", "degrees"},
+        "fill_form": {"fields"},
+        "watermark": {"pages", "watermark_text", "watermark_opacity"},
+    }.get(operation, {"pages"})
     if options.model_fields_set - allowed:
         raise DocumentError("该 PDF 操作不支持这些选项")
+    if operation == "watermark":
+        label = (options.watermark_text or "").strip()
+        if not label or any(not char.isprintable() or ord(char) > 0xFFFF for char in label):
+            raise DocumentError("请输入一行中文或西文水印文字")
+        selected = page_numbers(options.pages, count)
+        if len(set(selected)) != len(selected):
+            raise DocumentError("请选择不重复的水印页码")
+        writer = PdfWriter(clone_from=reader)
+        for number in selected:
+            page = writer.pages[number - 1]
+            page.transfer_rotation_to_content()
+            box = page.cropbox
+            mark = _watermark(float(box.width), float(box.height), label, options.watermark_opacity)
+            page.merge_translated_page(mark, float(box.left), float(box.bottom), over=True)
+        return [
+            (
+                _serialize(writer),
+                {
+                    "page_count": count,
+                    "source_pages": selected,
+                    "watermark": label,
+                },
+            )
+        ]
     if operation in {"extract", "split", "rotate"}:
         limit = 12 if operation == "split" else MAX_PAGES
         if operation == "split" and options.pages is None and count > limit:
@@ -157,6 +193,26 @@ def process_pdf(
     except (KeyError, ValueError, TypeError) as error:
         raise DocumentError("表单未通过回读检查，请确认复选框和选择字段的有效值") from error
     return [(data, {"page_count": count, "fields": sorted(updates)})]
+
+
+def _watermark(width: float, height: float, label: str, opacity: float):
+    font = "Helvetica" if label.isascii() else "STSong-Light"
+    if font != "Helvetica":
+        pdfmetrics.registerFont(UnicodeCIDFont(font))
+    label_width = pdfmetrics.stringWidth(label, font, 1)
+    if min(width, height) <= 0 or label_width <= 0:
+        raise DocumentError("页面尺寸或水印文字无效")
+    size = min(64, min(width, height) * 0.78 / label_width)
+    buffer = BytesIO()
+    canvas = Canvas(buffer, pagesize=(width, height))
+    canvas.setFont(font, size)
+    canvas.setFillColorRGB(0.3, 0.3, 0.3)
+    canvas.setFillAlpha(opacity)
+    canvas.translate(width / 2, height / 2)
+    canvas.rotate(30)
+    canvas.drawCentredString(0, -size / 3, label)
+    canvas.save()
+    return PdfReader(buffer).pages[0]
 
 
 def _serialize(writer: PdfWriter) -> bytes:

@@ -37,6 +37,7 @@ dependencies = [
     # faster-whisper 1.2 uses av.open(metadata_errors), removed in PyAV 19.
     "av>=11,<19",
     "openpyxl>=3.1,<4",
+    "reportlab>=5.0.0",
 ]
 
 [build-system]
@@ -52,7 +53,6 @@ dev = [
     "pytest-asyncio",
     "ruff",
     "httpx",
-    "reportlab>=5.0.0",
 ]
 
 [tool.ruff]

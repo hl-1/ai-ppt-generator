@@ -8,7 +8,7 @@ description: 读取、创建、局部编辑、转换、处理页面和预览 Wor
 - 阅读或问答只用 read_document。长文件按 next_offset 继续读取。引用文件名与段号或页码，注明缺失或截断；扫描页会尝试本地 OCR，引用时注明识别结果可能含错字。
 - 创建 Word 先读取相关材料，再使用 create_document 提交结构化内容。可用当前输入中的 DOCX 样式参考文件和 PNG/JPEG 插图。请按要求明确标记标题、表格和目录。用户要 PDF 时再转换最终版本。
 - 局部编辑先调用 read_document 获取版本、段落或表格单元格中的原文。用 edit_document 提交与版本关联的精准替换。定位不唯一时请求补充；版本过期时提示用户选择最新文件。不得重建原稿。
-- 转换支持 Markdown → Word、Markdown → PDF、Word → PDF。PDF 合并、拆分、提取、旋转、填写表单使用 process_pdf。需要表单字段名时先读取。
+- 转换支持 Markdown → Word、Markdown → PDF、Word → PDF。PDF 合并、拆分、提取、旋转、填写表单和文字水印使用 process_pdf。加水印传 watermark_text，可指定 pages 与 watermark_opacity。需要表单字段名时先读取。
 - 每个交付版本调用 check_document 核对正文、目标章节、表格或页数。按要求传入检查条件。然后调用 render_document 查看真实页图的视觉检查结论。只要求排版预览时直接调用 render_document。
 - 可修正的问题优先处理，再检查和渲染新版本。仅修正用户授权的内容，最多两次。视觉能力不可用、页图覆盖不足、存在未修正问题或工具失败时，如实说明。交付时描述成果，下载入口、实际版本和检查状态由应用生成。需要补充信息时说明具体缺项。
 
