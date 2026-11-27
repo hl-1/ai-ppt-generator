@@ -46,7 +46,7 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
         <p className="font-medium">{action.rollback ? '回滚 · ' : ''}{actionLabel}</p>
         <p className="break-all rounded-lg bg-surface-soft p-2 font-mono text-xs">{action.path}</p>
         {waiting && <>
-          {action.operation === 'delete' && <p className="text-xs text-ink-muted">{action.directory ? '整个目录及其中的文件将移入恢复区，可从本对话回滚。' : '目标将移入恢复区，可从本对话回滚。'}</p>}
+          {action.operation === 'delete' && <p className="text-xs text-ink-muted">{action.directory ? '确认后先独立备份整个目录，再移入恢复区，可从本对话回滚。' : '确认后先独立备份，再移入恢复区，可从本对话回滚。'}</p>}
           {action.operation === 'save' && <p className="text-xs text-ink-muted">创建新文件，保留已有同名文件。</p>}
           <div className="flex gap-2">
             <Button type="button" size="sm" disabled={actionBusy || cancelling} onClick={() => onDecision(true)}>允许执行</Button>
@@ -56,6 +56,7 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
         {action.state === 'rolled_back' && <p className="text-xs text-ink-muted">已回滚</p>}
         {canRollback && <div className="space-y-1">
           <p className="text-xs text-ink-muted">{action.state === 'executing' ? '操作可能在中途停止，可检查并回滚。' : '如操作有误，可回滚。'}</p>
+          {action.backup_digest && action.backup_path && <p className="break-all text-xs text-ink-muted">独立备份已校验 · {action.backup_path}</p>}
           {action.recovery_path && <p className="break-all text-xs text-ink-muted">恢复记录目录 · {action.recovery_path}</p>}
           <Button type="button" size="sm" variant="ghost" disabled={actionBusy || activeDocumentRun(rollbackRun)}
             onClick={onRollback}>{activeDocumentRun(rollbackRun) ? '回滚处理中…' : rollbackRun?.status === 'failed' || rollbackRun?.status === 'cancelled' ? '重试回滚' : '回滚操作'}</Button>

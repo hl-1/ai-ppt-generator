@@ -50,6 +50,8 @@ export interface LocalAction {
   rollback_id?: string
   execution_id?: string
   recovery_path?: string
+  backup_path?: string
+  backup_digest?: string
 }
 
 export interface LocalRecovery {

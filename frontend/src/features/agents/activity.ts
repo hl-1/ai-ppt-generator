@@ -60,6 +60,7 @@ export const toolLabels: Record<string, string> = {
   search_web: '搜索网页', read_source: '读取参考资料', generate_image: '生成图片',
   generate_slide_image: '生成页面图片', review_image: '检查页面图片',
   repair_slide_citations: '清理内部编号', validate_slide: '检查页面', review_deck: '检查整稿',
+  backup_local_file: '创建独立恢复备份',
   list_local_files: '列出本地目录', read_local_file: '读取本地文件', save_local_file: '保存本地文件',
   create_local_directory: '创建本地目录', delete_local_file: '移入恢复区', rollback_local_file: '回滚本地操作',
   read_document: '读取文件', create_document: '创建文件', edit_document: '编辑文件',

@@ -1,5 +1,4 @@
 import asyncio
-import os
 import uuid
 from types import SimpleNamespace
 
@@ -8,6 +7,21 @@ import pytest
 from app.engine.documents.common import DocumentError
 from app.modules.documents.local_agent import LocalPlan, is_local_request, prepare_action
 from app.modules.documents.local_files import LocalFiles
+
+
+@pytest.fixture(autouse=True)
+def independent_backup_root(tmp_path_factory, monkeypatch):
+    from app.core.config import get_settings
+
+    root = tmp_path_factory.mktemp("local-file-backups")
+    root.chmod(0o700)
+    monkeypatch.setattr(get_settings(), "local_files_backup_root", str(root))
+    monkeypatch.setenv("LOCAL_FILES_BACKUP_ROOT", str(root))
+
+
+def apply_with_backup(service, receipt, data=None):
+    receipt["backup_digest"] = service.backup(receipt, data)
+    service.apply(receipt, data)
 
 
 def action(service, operation, path, *, data=None, permission="ask", instruction=None):
@@ -21,10 +35,10 @@ def test_reversible_save_and_conflict(tmp_path):
     service = LocalFiles(tmp_path)
     target = tmp_path / "new.txt"
     receipt = action(service, "save", target, data=b"initial")
-    service.apply(receipt, b"initial")
+    apply_with_backup(service, receipt, b"initial")
     assert target.read_bytes() == b"initial"
     with pytest.raises(DocumentError):
-        service.apply(receipt, b"other")
+        apply_with_backup(service, receipt, b"other")
     target.write_bytes(b"changed externally")
     with pytest.raises(DocumentError, match="已被修改"):
         service.rollback(receipt, b"initial")
@@ -40,7 +54,7 @@ def test_delete_is_recoverable_and_never_overwrites(tmp_path):
     target = tmp_path / "original.txt"
     target.write_text("original")
     receipt = action(service, "delete", target)
-    service.apply(receipt)
+    apply_with_backup(service, receipt)
     assert not target.exists()
     target.write_text("replacement")
     with pytest.raises(DocumentError, match="已占用"):
@@ -56,7 +70,7 @@ def test_mkdir_rollback_preserves_new_content(tmp_path):
     service = LocalFiles(tmp_path)
     target = tmp_path / "new"
     receipt = action(service, "mkdir", target)
-    service.apply(receipt)
+    apply_with_backup(service, receipt)
     (target / "user.txt").write_text("important")
     with pytest.raises(DocumentError, match="已有文件"):
         service.rollback(receipt)
@@ -75,14 +89,14 @@ def test_refuse_changed_target_and_parent(tmp_path):
     receipt = action(service, "delete", target)
     target.write_text("changed")
     with pytest.raises(DocumentError, match="目标已变化"):
-        service.apply(receipt)
+        apply_with_backup(service, receipt)
     assert target.read_text() == "changed"
     receipt = action(service, "delete", target)
     parent.rename(tmp_path / "moved")
     parent.mkdir()
     target.write_text("replacement")
     with pytest.raises(DocumentError, match="父目录已变化"):
-        service.apply(receipt)
+        apply_with_backup(service, receipt)
     assert target.read_text() == "replacement"
     assert (tmp_path / "moved" / target.name).read_text() == "changed"
 
@@ -109,7 +123,7 @@ def test_scope_and_permission_modes(tmp_path):
         )
     assert (
         action(service, "delete", target, permission="full", instruction=f"删除 {target}")["state"]
-        == "ready"
+        == "pending"
     )
     assert (
         action(service, "delete", target, permission="full", instruction=f"不要删除 {target}")[
@@ -140,11 +154,7 @@ def test_recovery_before_mutation_and_after_interruption(tmp_path):
     original = tmp_path / "remove.txt"
     original.write_text("original")
     receipt = action(service, "delete", original)
-    with (
-        service.parent(receipt["relative"]) as (parent, name),
-        service.journal(receipt["token"]) as history,
-    ):
-        os.rename(name, "removed", src_dir_fd=parent, dst_dir_fd=history)
+    apply_with_backup(service, receipt)
     service.rollback(receipt)
     assert original.read_text() == "original"
 
@@ -405,6 +415,7 @@ async def test_approval_force_stop_and_recovery_flow(tmp_path, monkeypatch):
             async with async_session_factory() as session:
                 run = await session.get(DocumentRun, uuid.UUID(child))
                 receipt = {**run.request["local_action"], "state": "executing"}
+                receipt["backup_digest"] = LocalFiles(tmp_path).backup(receipt)
                 run.status = "running"
                 run.result = {"local_action": receipt}
                 await session.commit()
@@ -448,6 +459,43 @@ async def test_approval_force_stop_and_recovery_flow(tmp_path, monkeypatch):
             records = (await client.get(f"{local}/recoveries", headers=owner)).json()
             assert records[0]["id"] == child
             assert records[0]["action"]["state"] == "rolled_back"
+            # Execute via the real document worker, including approval verification, backup
+            # receipt persistence and the write-enabled sandbox.
+            third = await submit()
+            async with async_session_factory() as session:
+                waiting = await session.get(DocumentRun, uuid.UUID(third))
+                unapproved = DocumentRun(
+                    id=uuid.uuid4(),
+                    user_id=waiting.user_id,
+                    request_key=uuid.uuid4(),
+                    request={
+                        "mode": "auto",
+                        "plugin": "local-files",
+                        "file_ids": [],
+                        "instruction": "unapproved",
+                        "local_action": waiting.result["local_action"],
+                    },
+                )
+                session.add(unapproved)
+                await session.commit()
+                unapproved_id = str(unapproved.id)
+            await execute_document_run({}, unapproved_id)
+            denied = (await client.get(f"{base}/runs/{unapproved_id}", headers=owner)).json()
+            assert denied["result"]["code"] == "local_approval_required"
+            assert target.read_text() == "keep this content"
+            approved = await client.post(
+                f"{local}/runs/{third}/decision", headers=owner, json={"approve": True}
+            )
+            actual = approved.json()["id"]
+            await execute_document_run({}, actual)
+            completed = (await client.get(f"{base}/runs/{actual}", headers=owner)).json()
+            assert completed["status"] == "completed", completed["result"]
+            assert completed["result"]["local_action"]["backup_digest"]
+            assert not target.exists()
+            restored = await client.post(f"{local}/runs/{actual}/rollback", headers=owner)
+            await execute_document_run({}, restored.json()["id"])
+            assert target.read_text() == "keep this content"
+
             assert (await client.get(f"{local}/recoveries", headers=other)).json() == []
             assert (await client.get(f"{base}/runs/{recovery}", headers=owner)).json()[
                 "status"
@@ -457,3 +505,136 @@ async def test_approval_force_stop_and_recovery_flow(tmp_path, monkeypatch):
             ] == recovery
     finally:
         await close_arq_pool()
+
+
+def test_independent_backup_recovery_and_incomplete_backup(tmp_path):
+    import shutil
+    from pathlib import Path
+
+    service = LocalFiles(tmp_path)
+    target = tmp_path / "folder"
+    target.mkdir()
+    (target / "important.txt").write_text("original")
+    (target / "inner").mkdir()
+    (target / "inner" / "notes.txt").write_text("other")
+    receipt = action(service, "delete", target)
+    with pytest.raises(DocumentError, match="未完成独立备份"):
+        service.apply(receipt)
+    assert (target / "important.txt").read_text() == "original"
+    apply_with_backup(service, receipt)
+    assert not target.exists()
+    backup = Path(receipt["backup_path"])
+    assert (backup / "payload" / "important.txt").read_text() == "original"
+    # Simulate loss of the original journal only inside the test temporary directory.
+    shutil.rmtree(Path(receipt["recovery_path"]))
+    service.rollback(receipt)
+    assert (target / "important.txt").read_text() == "original"
+    assert (target / "inner" / "notes.txt").read_text() == "other"
+    assert (backup / "payload" / "important.txt").read_text() == "original"
+    service.rollback(receipt)  # Retry after interruption must remain idempotent.
+
+
+def test_directory_child_changed_after_approval(tmp_path):
+    service = LocalFiles(tmp_path)
+    target = tmp_path / "folder"
+    target.mkdir()
+    child = target / "child.txt"
+    child.write_text("original")
+    receipt = action(service, "delete", target)
+    child.write_text("modified")
+    with pytest.raises(DocumentError, match="审批后文件内容已变化"):
+        service.backup(receipt)
+    assert child.read_text() == "modified"
+
+
+def test_backup_corruption_prevents_mutation(tmp_path):
+    from pathlib import Path
+
+    service = LocalFiles(tmp_path)
+    target = tmp_path / "important.txt"
+    target.write_text("original")
+    receipt = action(service, "delete", target)
+    receipt["backup_digest"] = service.backup(receipt)
+    (Path(receipt["backup_path"]) / "payload").write_text("corrupted")
+    with pytest.raises(DocumentError, match="独立备份"):
+        service.apply(receipt)
+    assert target.read_text() == "original"
+
+
+def test_native_sandbox_restricts_actual_filesystem_modes(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    from app.modules.documents.local_files import HELPER
+
+    root = tmp_path / "authorized"
+    backup = tmp_path / "vault"
+    outside = tmp_path / "outside.txt"
+    root.mkdir()
+    backup.mkdir(mode=0o700)
+    outside.write_text("outside")
+    target = root / "target.txt"
+    other = root / "unrelated.txt"
+    target.write_text("target")
+    other.write_text("unrelated")
+    token = str(uuid.uuid4())
+    snapshot = backup / token
+    snapshot.mkdir()
+    (snapshot / "payload").write_text("backup")
+    # Use disposable files, exercising the real OS policy directly without relying
+    # on application path validation to deny these operations.
+    probe = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from local_file_helper import install_sandbox
+root, backup, outside, token, mode = sys.argv[2:]
+install_sandbox(root, backup, mode, {"token": token, "relative": "target.txt"})
+target = Path(root) / "target.txt"
+other = Path(root) / "unrelated.txt"
+payload = Path(backup) / token / "payload"
+outside = Path(outside)
+def permitted(action):
+    try:
+        action()
+        return True
+    except PermissionError:
+        return False
+print(json.dumps([
+    permitted(lambda: target.read_bytes()),
+    permitted(lambda: target.write_text("changed")),
+    permitted(lambda: other.write_text("changed")),
+    permitted(lambda: outside.read_bytes()),
+    permitted(lambda: outside.write_text("changed")),
+    permitted(lambda: payload.read_bytes()),
+    permitted(lambda: payload.write_text("changed")),
+]))
+"""
+    for mode, expected in [
+        ("inspect", [True, False, False, False, False, False, False]),
+        ("backup", [True, False, False, False, False, True, True]),
+        ("apply", [True, True, False, False, False, True, False]),
+    ]:
+        process = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-B",
+                "-c",
+                probe,
+                str(HELPER.parent),
+                str(root),
+                str(backup),
+                str(outside),
+                token,
+                mode,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert json.loads(process.stdout) == expected
+    assert outside.read_text() == "outside"
+    assert other.read_text() == "unrelated"

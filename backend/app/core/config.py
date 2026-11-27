@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     # Local-only access is enabled explicitly for one authenticated owner and directory.
     local_files_root: str = ""
     local_files_owner: str = ""
+    local_files_backup_root: str = ""
     export_require_preview: bool = False
     jwt_secret: str = "dev-only-insecure-secret-change-me"
     jwt_algorithm: str = "HS256"

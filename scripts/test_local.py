@@ -43,6 +43,7 @@ async def main():
             "MULTI_AGENT_ENABLED": "false",
             "LOCAL_FILES_ROOT": "",
             "LOCAL_FILES_OWNER": "",
+            "LOCAL_FILES_BACKUP_ROOT": "",
         }
         python = str(
             ROOT / "backend/.venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

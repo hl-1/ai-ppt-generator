@@ -244,16 +244,6 @@ def prepare_action(service, plan, inputs, permission, instruction):
             instruction,
         )
     )
-    # Deletion only runs automatically for a standalone, unambiguous instruction.
-    explicit_delete = bool(
-        re.fullmatch(
-            r"""\s*(?:请\s*)?(?:删除|移除|delete|trash)\s*["'「]?"""
-            + re.escape(plan.path)
-            + r"""["'」]?\s*""",
-            instruction,
-            re.IGNORECASE,
-        )
-    )
     op_words = {
         "list": ("列出", "查看", "list"),
         "read": ("读取", "导入", "read", "import"),
@@ -269,24 +259,28 @@ def prepare_action(service, plan, inputs, permission, instruction):
             word in instruction.lower()
             for word in ("不要", "不允许", "禁止", "别", "do not", "don't", "never")
         )
-        or (not explicit_path and not explicit_delete)
-        or (
-            plan.operation == "delete"
-            and (permission != "full" or not explicit_delete or stat.S_ISDIR(info.st_mode))
-        )
+        or not explicit_path
+        or plan.operation == "delete"
     )
     token = str(uuid.uuid4())
+    scope = service.scope_identity(relative)
+    expected = fingerprint(info) if info is not None else None
+    deletion_digest = (
+        service.deletion_snapshot(relative, expected, scope) if plan.operation == "delete" else None
+    )
     return {
         "token": token,
         "operation": plan.operation,
         "relative": relative,
         "path": str(service.root / relative),
         "root": str(service.root),
-        "scope_identity": service.scope_identity(relative),
+        "scope_identity": scope,
+        "deletion_digest": deletion_digest,
         "file_id": str(file_id) if file_id else None,
-        "fingerprint": fingerprint(info) if info is not None else None,
+        "fingerprint": expected,
         "directory": bool(info and stat.S_ISDIR(info.st_mode)),
         "state": "pending" if needs_approval else "ready",
+        "backup_path": service.backup_path(token) if plan.operation in MUTATIONS else None,
         "recovery_path": str(service.root / HISTORY / token)
         if plan.operation in MUTATIONS
         else None,
@@ -431,6 +425,12 @@ async def execute_action(identifier, service, action, inputs, *, rollback=False)
     if str(service.root) != action["root"]:
         raise DocumentError("授权目录已变化，请重新提交", "local_access_denied")
     operation = action["operation"]
+    if (
+        rollback
+        and action.get("backup_digest")
+        and action.get("backup_path") != service.backup_path(action["token"])
+    ):
+        raise DocumentError("独立备份目录已变化，请恢复原备份配置", "local_backup_unavailable")
     tool = TOOLS["rollback" if rollback else operation]
     action = {**action, "state": "executing", "rollback": rollback}
     # Persist a receipt BEFORE touching user files. Cancellation and recovery keep it.
@@ -438,6 +438,29 @@ async def execute_action(identifier, service, action, inputs, *, rollback=False)
         run = await session.get(DocumentRun, identifier, with_for_update=True)
         if run is None or run.status != "running":
             raise RunCancelled
+        if operation == "delete" and not rollback:
+            # Approval is a durable server-side decision bound to this exact child and token.
+            origin_id = run.request.get("local_origin_id")
+            origin = await session.get(DocumentRun, uuid.UUID(origin_id)) if origin_id else None
+            approved = origin.result.get("local_action", {}) if origin else {}
+            if (
+                origin is None
+                or origin.user_id != run.user_id
+                or origin.status != "completed"
+                or approved.get("state") != "submitted"
+                or approved.get("execution_id") != str(run.id)
+                or approved.get("token") != action["token"]
+                or approved.get("operation") != "delete"
+                or approved.get("relative") != action["relative"]
+                or approved.get("fingerprint") != action["fingerprint"]
+                or not action.get("deletion_digest")
+                or approved.get("deletion_digest") != action["deletion_digest"]
+                or approved.get("scope_identity") != action["scope_identity"]
+                or approved.get("root") != action["root"]
+            ):
+                raise DocumentError("删除必须逐次由用户确认，已停止操作", "local_approval_required")
+        if operation in MUTATIONS and not rollback:
+            action = {**action, "backup_path": service.backup_path(action["token"])}
         run.result = result_for(action, message="正在执行本地文件操作")
         if not any(event["type"] == "agent_selected" for event in run.events):
             add_event(run, "agent_selected", agent=ROLE)
@@ -451,7 +474,7 @@ async def execute_action(identifier, service, action, inputs, *, rollback=False)
     content = None
     result = {}
     try:
-        if operation == "save":
+        if operation == "save" and (not rollback or not action.get("backup_digest")):
             file = inputs.get(uuid.UUID(action["file_id"]))
             if file is None:
                 raise DocumentError("原文件已不可用", "missing_input")
@@ -460,6 +483,28 @@ async def execute_action(identifier, service, action, inputs, *, rollback=False)
             service.rollback(action, content)
             message = "回滚完成，已保留文件或恢复副本。"
         elif operation in MUTATIONS:
+            # Record the snapshot before the second, write-enabled sandbox starts.
+            async with async_session_factory() as session:
+                run = await session.get(DocumentRun, identifier, with_for_update=True)
+                if run is None or run.status != "running":
+                    raise RunCancelled
+                add_event(run, "tool_started", tool="backup_local_file", message=action["path"])
+                await session.commit()
+            digest = service.backup(action, content)
+            action = {**action, "backup_digest": digest}
+            async with async_session_factory() as session:
+                run = await session.get(DocumentRun, identifier, with_for_update=True)
+                if run is None or run.status != "running":
+                    raise RunCancelled
+                run.result = result_for(action, message="独立备份已完成，正在执行文件操作")
+                add_event(
+                    run,
+                    "tool_completed",
+                    tool="backup_local_file",
+                    ok=True,
+                    message="独立备份已完成并校验",
+                )
+                await session.commit()
             service.apply(action, content)
             message = {
                 "save": "文件已保存到本地。",

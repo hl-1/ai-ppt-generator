@@ -5,7 +5,7 @@ import type { LocalPermission } from './api'
 const modes = {
   ask: { label: '请求审批', description: '每次操作前确认目标和操作', icon: Shield },
   auto: { label: '自动审批', description: '明确的读取、保存和建目录自动执行，删除需确认', icon: ShieldCheck },
-  full: { label: '完整访问', description: '授权目录内明确的操作可直接执行，包括可恢复删除', icon: ShieldAlert },
+  full: { label: '完整访问', description: '授权目录内明确的读取、保存和建目录可直接执行，删除仍需确认', icon: ShieldAlert },
 } as const
 
 export function LocalPermissionPicker({ value, onChange, root, disabled }: {
