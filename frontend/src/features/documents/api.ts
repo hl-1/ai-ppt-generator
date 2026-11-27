@@ -68,7 +68,7 @@ export interface DocumentRun {
   status: DocumentStatus
   request: {
     mode: DocumentMode; instruction: string; file_ids: string[];
-    plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string;
+    plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string; reply_to?: string;
     template_id?: string; template_version?: number;
     input_filenames?: string[]; local_permission?: LocalPermission;
     conversion_target?: PandocTarget;
@@ -83,6 +83,8 @@ export interface DocumentRun {
     files?: Output[]
     previews?: VisualReport[]
     issues?: string[]
+    pending_input?: { kind: 'local_delete_path' }
+    local_clarification?: 'delete_path'
     local_action?: LocalAction
     local_entries?: { name: string; directory: boolean; size: number }[]
     local_preview?: string

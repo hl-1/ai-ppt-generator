@@ -68,13 +68,13 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     onSuccess: (result) => cache.setQueryData(['workspace-batch', result.id], result),
   })
   const send = useMutation({
-    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget }: {
+    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget, replyTo }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate; permission?: LocalPermission;
-      conversionTarget?: PandocTarget;
+      conversionTarget?: PandocTarget; replyTo?: string;
     }) => {
       if (files.length + picks.length > 12) throw new Error('每条消息最多添加 12 个文件。')
       const file_ids = await collectFiles(files, picks)
-      if (!conversionTarget && !file_ids.length && latest) {
+      if (!replyTo && !conversionTarget && !file_ids.length && latest) {
         const lastFiles = latest.result.files?.map((file) => file.file_id)
         file_ids.push(...(lastFiles?.length ? lastFiles : latest.request.file_ids).slice(0, 12))
       }
@@ -84,6 +84,7 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
         file_ids, local_permission: permission ?? 'ask', ...(latest ? { parent_run_id: latest.id } : {}),
         ...(template ? { template_id: template.template_id, template_version: template.version } : {}),
         ...(conversionTarget ? { conversion_target: conversionTarget } : {}),
+        ...(replyTo ? { reply_to: replyTo } : {}),
       }
       const signature = JSON.stringify(body)
       if (request.current?.signature !== signature) request.current = { signature, key: crypto.randomUUID() }

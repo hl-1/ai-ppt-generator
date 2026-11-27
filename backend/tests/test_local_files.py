@@ -249,7 +249,7 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
 
             formatted_path = f"· {target}"
             copying_two_paths = await submit(f"{formatted_path}\n· {target}", outside["id"])
-            assert copying_two_paths["result"]["local_clarification"] == "delete_path"
+            assert copying_two_paths["result"]["pending_input"] == {"kind": "local_delete_path"}
             assert "local_action" not in copying_two_paths["result"]
 
             # Reproduce a stored failure from the worker that sent the pasted path to text chat.
@@ -263,7 +263,7 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
             missing = await submit(f"本地路径是 {tmp_path / '不存在 (1).docx'}", legacy["id"])
             assert missing["result"]["agent"] == "local-file-agent"
             assert missing["result"]["code"] == "missing_local_file"
-            assert missing["result"]["local_clarification"] == "delete_path"
+            assert missing["result"]["pending_input"] == {"kind": "local_delete_path"}
 
             pending = await submit(formatted_path, missing["id"])
             assert pending["status"] == "waiting_user", pending["result"]
@@ -313,12 +313,42 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
                 await session.commit()
 
             unrelated_reference = await submit("把这个文件删掉", revised["id"], file_id=unrelated)
-            assert unrelated_reference["result"]["local_clarification"] == "delete_path"
+            assert unrelated_reference["result"]["pending_input"] == {"kind": "local_delete_path"}
             assert "local_action" not in unrelated_reference["result"]
             remembered = await submit("把这个文件删掉", revised["id"], file_id=revision)
             assert remembered["status"] == "waiting_user", remembered["result"]
             assert remembered["result"]["local_action"]["path"] == str(target)
             assert target.read_text() == "local copy"
+
+            # A reply tied to a question accepts a literal filename that looks like ordinary text.
+            literal = tmp_path / "客户回访 归档"
+            literal.write_text("another local copy")
+            reply = {
+                "request_key": str(uuid.uuid4()),
+                "mode": "auto",
+                "instruction": literal.name,
+                "parent_run_id": unrelated_reference["id"],
+                "reply_to": unrelated_reference["id"],
+                "local_permission": "full",
+            }
+            mismatched = await client.post(
+                f"{base}/runs", headers=headers, json={**reply, "reply_to": clarification["id"]}
+            )
+            assert mismatched.status_code == 409
+            accepted = await client.post(f"{base}/runs", headers=headers, json=reply)
+            assert accepted.status_code == 202, accepted.text
+            reply_id = accepted.json()["id"]
+            await execute_document_run({}, reply_id)
+            state = (await client.get(f"{base}/runs/{reply_id}", headers=headers)).json()
+            assert state["status"] == "waiting_user", state["result"]
+            assert state["result"]["local_action"]["path"] == str(literal)
+            assert literal.read_text() == "another local copy"
+            duplicate = await client.post(f"{base}/runs", headers=headers, json=reply)
+            assert duplicate.status_code == 202 and duplicate.json()["id"] == reply_id
+            stale = await client.post(
+                f"{base}/runs", headers=headers, json={**reply, "request_key": str(uuid.uuid4())}
+            )
+            assert stale.status_code == 409
     finally:
         await close_arq_pool()
 

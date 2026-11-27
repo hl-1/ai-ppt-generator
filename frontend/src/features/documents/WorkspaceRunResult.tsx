@@ -1,4 +1,5 @@
 import { FileText, PanelRightOpen } from 'lucide-react'
+import { useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { TaskStopControl } from '@/features/agents/ForceStopButton'
@@ -8,12 +9,15 @@ import { DocumentRunActivity } from './DocumentRunActivity'
 import { cn } from '@/lib/utils'
 import type { WorkspaceArtifact } from './workspaceArtifacts'
 
-export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, findArtifact, onDecision, onRollback, actionBusy, rollbackRun }: {
+export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, findArtifact, onDecision, onReply, onRollback, actionBusy, rollbackRun }: {
   run: DocumentRun; cancelling: boolean; onCancel: () => void;
   onDecision: (approve: boolean) => void; onRollback: () => void; actionBusy: boolean; rollbackRun?: DocumentRun;
+  onReply?: (value: string) => void;
   artifacts: WorkspaceArtifact[]; selectedArtifact?: string; onOpenArtifact: (artifact: WorkspaceArtifact) => void;
   findArtifact: (fileId: string) => WorkspaceArtifact | undefined;
 }) {
+  const [reply, setReply] = useState('')
+  const needsPath = run.result.pending_input?.kind === 'local_delete_path' || run.result.local_clarification === 'delete_path'
   const linkedArtifact = (href: unknown) => {
     const id = typeof href === 'string' && href.match(/^\/(?:api\/v1\/)?documents\/files\/([\da-f-]+)\/download$/i)
     return id ? artifacts.find(({ fileId }) => fileId === id[1]) ?? findArtifact(id[1]) : undefined
@@ -42,6 +46,17 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
             : <a href={href}>{children}</a>
         },
       }}>{run.result.message}</Markdown></div>}
+      {needsPath && onReply && <form className="space-y-2 rounded-xl border border-line px-3 py-3 text-sm" onSubmit={(event) => {
+        event.preventDefault()
+        if (!actionBusy && reply.trim()) onReply(reply.trim())
+      }}>
+        <label className="block space-y-2">
+          <span className="font-medium">本地文件路径</span>
+          <input type="text" maxLength={4000} value={reply} onChange={(event) => setReply(event.currentTarget.value)}
+            disabled={actionBusy} className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5" />
+        </label>
+        <Button type="submit" size="sm" disabled={actionBusy || !reply.trim()}>提交路径</Button>
+      </form>}
       {action && <section className="space-y-2 rounded-xl border border-line px-3 py-3 text-sm" aria-label="本地文件操作">
         <p className="font-medium">{action.rollback ? '回滚 · ' : ''}{actionLabel}</p>
         <p className="break-all rounded-lg bg-surface-soft p-2 font-mono text-xs">{action.path}</p>

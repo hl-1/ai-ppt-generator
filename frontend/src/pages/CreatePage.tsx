@@ -220,6 +220,9 @@ export default function CreatePage() {
                 findArtifact={(fileId) => artifacts.find((item) => item.fileId === fileId)}
                 actionBusy={busy || running} rollbackRun={turns.find((item) => item.id === run.result.local_action?.rollback_id)}
                 onDecision={(approve) => workspace.decision.mutate({ id: run.id, approve })}
+                onReply={run.id === workspace.latest?.id && !batchId
+                  ? (instruction) => workspace.send.mutate({ instruction, files: [], picks: [], replyTo: run.id })
+                  : undefined}
                 onRollback={() => workspace.rollback.mutate(run.id)} />
             </AssistantMessage>
           </section>)}

@@ -31,6 +31,7 @@ from app.modules.documents.schemas import (
     OperationRequest,
     RunInfo,
     RunRequest,
+    awaiting_delete_path,
 )
 from app.modules.documents.storage import file_key, preview_key, safe_filename
 from app.modules.documents.templates import find_template
@@ -202,6 +203,31 @@ async def _prepare_run(session, user_id, body: RunRequest):
             raise HTTPException(422, "该任务不属于对话")
         if parent.status in (*ACTIVE, "waiting_user"):
             raise HTTPException(409, "请等上一条任务完成后再继续")
+    if body.reply_to is not None:
+        if (
+            body.mode != "auto"
+            or body.plugin not in {"auto", "local-files"}
+            or body.file_ids
+            or body.template_id
+        ):
+            raise HTTPException(422, "补充路径时只需提供本地文件路径")
+        if (
+            parent is None
+            or parent.id != body.reply_to
+            or parent.status not in {"completed", "failed"}
+            or not awaiting_delete_path(parent.result)
+        ):
+            raise HTTPException(409, "这条问题已失效，请刷新对话后再继续")
+        child = await session.scalar(
+            select(DocumentRun.id)
+            .where(
+                DocumentRun.user_id == user_id,
+                DocumentRun.request["parent_run_id"].astext == str(parent.id),
+            )
+            .limit(1)
+        )
+        if child is not None:
+            raise HTTPException(409, "这条问题已有后续消息，请刷新对话后再继续")
     request["conversation_id"] = (
         str(identifier)
         if parent is None
@@ -237,6 +263,7 @@ async def start_run(
         if (
             row.request.get("batch_id")
             or row.request.get("conversion_target") != body.conversion_target
+            or row.request.get("reply_to") != request.get("reply_to")
             or {**defaults, **previous} != request
         ):
             raise HTTPException(409, "该请求标识已用于其他任务")

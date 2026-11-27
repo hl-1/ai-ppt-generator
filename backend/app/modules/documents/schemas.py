@@ -8,6 +8,7 @@ Mode = Literal["read", "create", "edit", "convert", "pdf", "render"]
 Plugin = Literal["auto", "documents", "pdf", "spreadsheets", "presentations", "local-files"]
 Status = Literal["queued", "running", "completed", "partial", "failed", "cancelled", "waiting_user"]
 ACTIVE = ("queued", "running")
+LOCAL_DELETE_PATH = "local_delete_path"
 TOOLS = {
     "read": {"read_document"},
     "create": {
@@ -39,6 +40,7 @@ class RunRequest(BaseModel):
     plugin: Plugin = "auto"
     local_permission: Literal["ask", "auto", "full"] = "ask"
     parent_run_id: uuid.UUID | None = None
+    reply_to: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     instruction: str = Field(max_length=12000)
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=12)
     template_id: uuid.UUID | None = None
@@ -53,6 +55,13 @@ class RunRequest(BaseModel):
         if "\x00" in value:
             raise ValueError("要求包含无效字符")
         return value
+
+
+def awaiting_delete_path(result: dict) -> bool:
+    return (
+        result.get("pending_input", {}).get("kind") == LOCAL_DELETE_PATH
+        or result.get("local_clarification") == "delete_path"
+    )
 
 
 class FileInfo(BaseModel):

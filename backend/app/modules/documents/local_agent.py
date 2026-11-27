@@ -27,6 +27,7 @@ from app.modules.documents.local_files import (
     require_root,
 )
 from app.modules.documents.models import DocumentFile, DocumentRun
+from app.modules.documents.schemas import LOCAL_DELETE_PATH, awaiting_delete_path
 from app.modules.documents.storage import file_key, safe_filename
 
 ROLE = "local-file-agent"
@@ -74,7 +75,7 @@ def _literal_path(value):
     return None
 
 
-def _path_reply(instruction):
+def _path_reply(instruction, *, explicit=False):
     lines = [line.strip() for line in instruction.splitlines() if line.strip()]
     for line in lines:
         candidate = PATH_LABEL.sub("", PATH_LIST_MARKER.sub("", line, count=1), count=1)
@@ -82,7 +83,7 @@ def _path_reply(instruction):
         if not path:
             if len(candidate) >= 2 and PATH_QUOTES.get(candidate[0]) == candidate[-1]:
                 candidate = candidate[1:-1]
-            if candidate.startswith(("/", "~/", "./", "../")):
+            if explicit or candidate.startswith(("/", "~/", "./", "../")):
                 path = candidate
         if path:
             # Multiple paths or an oversized path need clarification in the same flow.
@@ -98,6 +99,8 @@ def requested_delete(request, previous=None):
     }:
         return None
     instruction = request["instruction"].strip()
+    if request.get("reply_to"):
+        return _path_reply(instruction, explicit=True) or ""
     if match := DELETE_COMMAND.fullmatch(instruction):
         target = match["after"] or match["before"]
         if FILE_REFERENCE.fullmatch(target):
@@ -105,7 +108,7 @@ def requested_delete(request, previous=None):
         target = LOCAL_FILE_PREFIX.sub("", target, count=1)
         if path := _literal_path(target):
             return path
-    if previous and previous.get("local_clarification") == "delete_path":
+    if previous and awaiting_delete_path(previous):
         return _path_reply(instruction)
     return None
 
@@ -114,7 +117,7 @@ def local_followup_result(history):
     if not history:
         return None
     parent = history[0]
-    if parent.status == "completed" or parent.result.get("local_clarification") == "delete_path":
+    if parent.status == "completed" or awaiting_delete_path(parent.result):
         return parent.result
     # Older workers sometimes routed the path reply to the text assistant and lost the prompt.
     if parent.status != "failed" or parent.result.get("local_action") or len(history) < 2:
@@ -122,7 +125,7 @@ def local_followup_result(history):
     grandparent = history[1]
     if (
         grandparent.status == "completed"
-        and grandparent.result.get("local_clarification") == "delete_path"
+        and awaiting_delete_path(grandparent.result)
         and requested_delete(parent.request, grandparent.result) is not None
     ):
         return grandparent.result
@@ -309,7 +312,7 @@ async def _request_delete_path(identifier, error=None):
         run.status = "failed" if error else "completed"
         run.result = result_for(
             message=f"{error}。{DELETE_PATH_PROMPT}" if error else DELETE_PATH_PROMPT,
-            local_clarification="delete_path",
+            pending_input={"kind": LOCAL_DELETE_PATH},
             **({"code": error.code, "retryable": True} if error else {}),
         )
         await session.commit()
@@ -346,7 +349,7 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key, 
         plan = await _plan_with_model(role, skill, service, request, inputs, model, api_key, record)
     else:
         path = delete_target
-        if not path and (previous or {}).get("local_clarification") != "delete_path":
+        if not path and not awaiting_delete_path(previous or {}):
             path = await _recent_local_path(history, inputs, user_id, service.root)
         if not path:
             await _request_delete_path(identifier)
@@ -369,7 +372,7 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key, 
             service,
             plan,
             inputs,
-            request.get("local_permission") or "ask",
+            "ask" if request.get("reply_to") else request.get("local_permission") or "ask",
             request["instruction"],
         )
     except (OSError, DocumentError) as error:
