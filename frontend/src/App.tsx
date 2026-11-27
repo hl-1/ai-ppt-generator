@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'rea
 import { AppShell } from '@/components/AppShell'
 import { useAuthStore } from '@/features/auth/store'
 import AuthPage from '@/pages/AuthPage'
+import DocumentsPage from '@/pages/DocumentsPage'
 import CreatePage from '@/pages/CreatePage'
 import ProjectDetailPage from '@/pages/ProjectDetailPage'
 import ProjectsPage from '@/pages/ProjectsPage'
@@ -31,6 +32,7 @@ export default function App() {
             </RequireAuth>
           }
         >
+          <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/create" element={<CreateRoute />} />
           <Route path="/projects/:projectId" element={<ProjectDetailPage />} />

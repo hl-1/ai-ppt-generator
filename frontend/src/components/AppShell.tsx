@@ -1,6 +1,7 @@
 import { projectTitle } from '@/features/projects/title'
 import {
   AlertCircle,
+  FileText,
   FolderOpen,
   LogOut,
   MessageSquare,
@@ -279,6 +280,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
           </nav>
           <div className="shrink-0 px-3 pb-3">
+            <Link
+              to="/documents"
+              aria-current={location.pathname === '/documents' ? 'page' : undefined}
+              className="flex h-11 items-center gap-2.5 border-t border-line px-2 text-[15px] text-ink-soft hover:text-ink"
+            >
+              <FileText className="size-4" />
+              文档工具
+            </Link>
             <Link
               to="/projects"
               aria-current={location.pathname === '/projects' ? 'page' : undefined}
