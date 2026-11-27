@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.core.skill_catalog import is_image_method
 from app.infrastructure.database.session import async_session_factory
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.runtime import RunCancelled
@@ -173,7 +174,7 @@ async def prepare_outline_content(worker, project_id, revision):
             not project
             or not project.outline
             or project.outline.revision != revision
-            or project.generation_method not in {"codex-ppt", "baoyu-slide-deck"}
+            or not is_image_method(project.generation_method)
             or project.outline.status not in {"draft", "confirmed"}
         ):
             return

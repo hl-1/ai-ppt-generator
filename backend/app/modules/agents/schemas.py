@@ -4,20 +4,22 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.skill_catalog import PresentationSkill
 from app.modules.image_decks.schemas import ImageEditScope, ImageSelection
 
-SkillName = Literal[
-    "outline-planning",
-    "slide-writing",
-    "slide-editing",
-    "flowchart-generation",
-    "deck-review",
-    "material-research",
-    "visual-assets",
-    "travel-planning",
-    "baoyu-slide-deck",
-    "codex-ppt",
-]
+SkillName = (
+    PresentationSkill
+    | Literal[
+        "outline-planning",
+        "slide-writing",
+        "slide-editing",
+        "flowchart-generation",
+        "deck-review",
+        "material-research",
+        "visual-assets",
+        "travel-planning",
+    ]
+)
 
 
 class RunCreate(ImageEditScope):

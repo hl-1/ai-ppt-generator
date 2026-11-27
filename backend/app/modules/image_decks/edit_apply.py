@@ -9,6 +9,7 @@ from io import BytesIO
 from fastapi import HTTPException
 from PIL import Image, ImageChops, ImageDraw
 
+from app.core.skill_catalog import requires_sample
 from app.infrastructure.ocr import recognize_slide
 from app.infrastructure.storage.media import load_image, media_key_from_url
 from app.modules.agents.models import AgentRun
@@ -85,7 +86,7 @@ async def apply_edit(project, session, page_id, body):
         )
     ready = all(p["status"] == "ready" for p in state["pages"])
     ready = ready and state.get("workflow_review", {}).get("status") in {None, "completed"}
-    if project.generation_method == "codex-ppt" and not state.get("sample_approved"):
+    if requires_sample(project.generation_method) and not state.get("sample_approved"):
         sample = next((p for p in state["pages"] if p["id"] == state.get("sample_id")), None)
         state["phase"] = "sample_ready" if sample and sample["status"] == "ready" else "partial"
         ready = False

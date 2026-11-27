@@ -4,11 +4,11 @@ import { useRef, useState, type ChangeEvent, type ReactNode, type RefObject } fr
 import { ACCEPTED_UPLOAD } from '@/features/projects/types'
 import { cn } from '@/lib/utils'
 import { ModelPicker } from './ModelPicker'
-import { matchingSkills, parseSkillCommand, PRESENTATION_SKILLS, type PresentationSkill } from './skillCommands'
+import { matchingSkills, parseSkillCommand, type PresentationSkill } from './skillCommands'
 
 /** Shared composer for starting and continuing a presentation conversation. */
 export function SkillComposer({
-  value, onChange, onSend, disabled, busy, placeholder, onFiles, commands = false,
+  value, onChange, onSend, disabled, busy, placeholder, onFiles, commands,
   sendLabel = '发送', canSend = !!value.trim(), ariaLabel = '对话输入',
   maxLength = 20100, beforeInput, className, modifierToSend = false, textareaRef, hint,
 }: {
@@ -19,7 +19,7 @@ export function SkillComposer({
   busy?: boolean
   placeholder?: string
   onFiles?: (files: File[]) => void
-  commands?: boolean
+  commands?: readonly PresentationSkill[]
   sendLabel?: string
   canSend?: boolean
   ariaLabel?: string
@@ -38,9 +38,9 @@ export function SkillComposer({
   const [highlight, setHighlight] = useState(0)
   const [dismissed, setDismissed] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  const matches = commands ? menuOpen ? PRESENTATION_SKILLS : !dismissed ? matchingSkills(value) : [] : []
-  const pick = (name: PresentationSkill) => {
-    const parsed = parseSkillCommand(value)
+  const matches = commands ? menuOpen ? commands : !dismissed ? matchingSkills(value, commands) : [] : []
+  const pick = (name: string) => {
+    const parsed = parseSkillCommand(value, commands ?? [])
     const instruction = parsed?.instruction ?? (value.trimStart().startsWith('/') ? '' : value.trim())
     onChange(`/${name} ${instruction}`)
     setDismissed(true)
@@ -57,16 +57,15 @@ export function SkillComposer({
       {matches.length > 0 && <div className="absolute inset-x-0 bottom-full z-20 pb-2"><div id="skill-commands" role="listbox" aria-label="选择 Skill"
         className="rounded-2xl border border-line bg-surface p-1.5 shadow-card">
         <p className="px-3 pt-2 pb-1.5 text-xs text-ink-muted">技能</p>
-        {matches.map((skill, index) => <button type="button" key={skill.name} role="option"
-          title={`/${skill.name} · ${skill.description}`}
+        {matches.map((skill, index) => <button type="button" key={skill.id} role="option"
+          title={`/${skill.id} · ${skill.description}`}
           id={`skill-option-${index}`} aria-selected={Math.min(highlight, matches.length - 1) === index}
-          onMouseDown={(event) => event.preventDefault()} onClick={() => pick(skill.name)}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => pick(skill.id)}
           onMouseEnter={() => setHighlight(index)}
           className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left ${Math.min(highlight, matches.length - 1) === index ? 'bg-surface-soft' : 'hover:bg-surface-soft'}`}>
           <Package className="activity-entity-icon-skill size-4 shrink-0" />
-          <span className="shrink-0 text-[13px] text-ink-soft">{skill.label}</span>
+          <span className="shrink-0 text-[13px] text-ink-soft">{skill.name}</span>
           <span className="min-w-0 truncate text-[13px] text-ink-muted">{skill.description}</span>
-          <span className="ml-auto shrink-0 pl-2 text-xs text-ink-muted">{skill.source}</span>
         </button>)}
       </div></div>}
       <div className="composer-box">
@@ -83,7 +82,7 @@ export function SkillComposer({
               setHighlight((current) => (current + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
             } else if (matches.length && (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))) {
               event.preventDefault()
-              pick(matches[Math.min(highlight, matches.length - 1)].name)
+              pick(matches[Math.min(highlight, matches.length - 1)].id)
             } else if (event.key === 'Escape') { setDismissed(true); setMenuOpen(false) }
             else if (event.key === 'Enter' && !event.shiftKey && (!modifierToSend || event.metaKey || event.ctrlKey)) {
               event.preventDefault()

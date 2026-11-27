@@ -14,9 +14,10 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import select, text
 
 from app.core.config import get_settings
+from app.core.skill_catalog import is_image_method
 from app.infrastructure.database.session import async_session_factory, engine
 from app.infrastructure.llm.client import create_chat_model
-from app.infrastructure.llm.skill import SKILL_METHODS, create_skill_chat_model
+from app.infrastructure.llm.skill import create_skill_chat_model
 from app.modules.agents.adapters import build_tools, edit_proposal
 from app.modules.agents.budgets import root_limits
 from app.modules.agents.models import AgentArtifact, AgentMessage, AgentRun, AgentStep
@@ -111,7 +112,7 @@ async def _execute(worker, run, connection):
     if "presentation_rules" in run.input:
         state["presentation_rules"] = run.input["presentation_rules"]
     state.setdefault("sources", run.input["sources"])
-    image_deck = run.skill_name in {"baoyu-slide-deck", "codex-ppt"}
+    image_deck = is_image_method(run.skill_name)
     outline_planning = run.skill_name == "outline-planning"
     local_repair = image_deck and run.input.get("image_action") == "repair"
     pages = (
@@ -135,7 +136,7 @@ async def _execute(worker, run, connection):
         timeout_seconds=(
             get_settings().skill_deck_timeout_seconds
             if image_deck
-            or (outline_planning and run.input.get("generation_method") in SKILL_METHODS)
+            or (outline_planning and is_image_method(run.input.get("generation_method")))
             else get_settings().agent_timeout_seconds
         ),
     )
@@ -206,7 +207,7 @@ async def _execute(worker, run, connection):
         async with asyncio.timeout(max(1, context.timeout_seconds - context.elapsed)):
             if local_repair:
                 model = None  # Local pixel repair never constructs a model client.
-            elif image_deck or run.input.get("generation_method") in SKILL_METHODS:
+            elif image_deck or is_image_method(run.input.get("generation_method")):
                 text_config = run.input.get("text_model_config")
                 model = worker.get("skill_chat_model")
                 if model is None or (
@@ -352,7 +353,7 @@ async def _finish(run_id, context, status, result=None, error=None):
             return
         if row.cancel_requested:
             status, result, error = "cancelled", None, None
-        if project and row.skill_name in {"baoyu-slide-deck", "codex-ppt"}:
+        if project and is_image_method(row.skill_name):
             from app.modules.image_decks.service import finish_image_run
 
             await finish_image_run(session, project, row, status, error)

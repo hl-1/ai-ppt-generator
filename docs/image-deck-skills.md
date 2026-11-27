@@ -1,4 +1,4 @@
-# Baoyu 与 Codex PPT 集成
+# 图片 Skill 集成
 
 新建多 Agent 图片任务默认采用 `fixed-image-v1`。当前调度、并发、期限、自动整稿入口及验收状态见
 [图片 Skill 固定工作流](fixed-image-delivery.md)。本文下述 ReAct、快速样张及旧并发配置用于历史执行策略。
@@ -159,3 +159,22 @@ image_deck 保存资源快照、模型参数、逐页结果、审批、版本与
 ```bash
 backend/.venv/bin/python scripts/test_local.py tests/test_image_decks.py -q
 ```
+
+## 接入图片 Skill
+
+1. 在 `shared/skills/<id>/SKILL.md` 写制作规范。文件头的 `name` 与目录名一致。ID 最长 32 字符，使用小写字母、数字和连字符，以字母开头。
+2. 在 `shared/skills/catalog.json` 登记 `description`、`version`、`tools`、`output: "ImageDeckResult"` 和下方的 `presentation`。可参考现有条目的工具清单。
+3. 将风格 Markdown 放在该 Skill 的 `references/` 下，文件名对应风格 ID。参考资料可通过 `outline_resources` 和 `design_resources` 按阶段声明。每项使用 `file` 指向 Skill 目录内的文件，按需用 `from_marker` 和 `before_marker` 截取。引用外部快照的条目可用 `resource_root: "vendored"`。
+4. 部署同一份目录和资源到 API、Worker。加载后新 Skill 自动出现在 `/` 菜单中，继续使用现有项目时应保留对应 ID 的登记。
+
+```json
+{
+  "workflow": "image-deck",
+  "name": "培训演示",
+  "sample_required": true,
+  "max_pages": 20,
+  "default_style": "training"
+}
+```
+
+`sample_required` 控制手动制作是否先确认样张。自动整稿从首个通过审核的实际页面提供预览，并行完成其余页面。各 Skill 共享容量准入、Agent 调度、阶段预算、接续及 PPTX 发布。适用的产物类型是整页图片与可编辑讲稿。新增产物类型需要实现对应执行器。

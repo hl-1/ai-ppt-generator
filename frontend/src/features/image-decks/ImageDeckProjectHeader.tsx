@@ -7,7 +7,6 @@ import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
 import { runIsActive, type AgentRun } from '@/features/agents/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { cn } from '@/lib/utils'
-import { METHOD_NAMES } from './api'
 import type { ImageDeckAction } from './ImageDeckHeaderActions'
 
 export function ImageDeckProjectHeader({
@@ -43,7 +42,7 @@ export function ImageDeckProjectHeader({
             <div role="presentation" className="border-b border-line px-4 py-4">
               <p className="mb-3 text-xs text-ink-muted">文稿信息</p>
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs leading-5">
-                <dt className="text-ink-muted">生成方式</dt><dd>{METHOD_NAMES[project.generation_method]}</dd>
+                <dt className="text-ink-muted">生成方式</dt><dd>{project.presentation?.name ?? project.generation_method}</dd>
                 <dt className="text-ink-muted">页面风格</dt><dd className="break-words">{project.skill_style}</dd>
                 <dt className="text-ink-muted">页面规格</dt><dd>16:9 · {project.page_count} 页</dd>
               </dl>

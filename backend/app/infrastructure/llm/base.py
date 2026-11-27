@@ -2,6 +2,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from app.core.skill_catalog import page_limit
 from app.engine.content.content import Block
 from app.engine.content.content_density import DEFAULT_CONTENT_DENSITY, DEFAULT_PAGE_ROLE
 from app.engine.content.outline import (
@@ -58,7 +59,7 @@ class OutlineGenerationInput(BaseModel):
 
     @property
     def page_count_limit(self) -> int:
-        return 30 if self.generation_method == "baoyu-slide-deck" else MAX_DECK_PAGE_COUNT
+        return page_limit(self.generation_method, MAX_DECK_PAGE_COUNT)
 
     @property
     def page_count_rule(self) -> str:

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.skill_catalog import is_image_method
 from app.infrastructure.database.session import async_session_factory
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.models import AgentConversation, AgentEvent, AgentMessage, AgentRun
@@ -154,19 +155,14 @@ def source_snapshot(project: Project) -> list[dict]:
 async def create_run(
     session: AsyncSession, project: Project, body: RunCreate, *, retry_of: AgentRun | None = None
 ) -> AgentRun:
-    if project.skill_session and body.skill in {"baoyu-slide-deck", "codex-ppt"}:
+    image_skill = is_image_method(body.skill)
+    if project.skill_session and image_skill:
         body = body.model_copy(update={"execution_mode": "multi"})
     if not get_settings().agent_runs_enabled:
         raise HTTPException(503, "任务服务尚未启用")
-    if body.edit_targets and (
-        body.image_action != "edit" or body.skill not in {"codex-ppt", "baoyu-slide-deck"}
-    ):
+    if body.edit_targets and (body.image_action != "edit" or not image_skill):
         raise HTTPException(422, "批量选区仅用于图片页面的局部编辑")
-    if body.execution_mode == "multi" and body.skill not in {
-        "slide-writing",
-        "baoyu-slide-deck",
-        "codex-ppt",
-    }:
+    if body.execution_mode == "multi" and body.skill != "slide-writing" and not image_skill:
         raise HTTPException(422, "此任务使用独立技能执行；多角色协作适用于原生或图片式生成")
     await session.refresh(project, with_for_update=True)
     old = await session.scalar(
@@ -199,15 +195,15 @@ async def create_run(
         return old
     from app.modules.agents.orchestrator import assert_admission, enabled
 
-    if body.skill in {"baoyu-slide-deck", "codex-ppt"}:
+    if image_skill:
         from app.modules.image_decks.preparation_jobs import stop_react_preparation
 
         await stop_react_preparation(session, project, "已转入用户发起的图片任务，沿用已准备内容")
-    if enabled(body) and body.skill in {"slide-writing", "baoyu-slide-deck", "codex-ppt"}:
+    if enabled(body) and (body.skill == "slide-writing" or image_skill):
         await assert_admission(session, project)
     else:
         await assert_admission(session, project, multi_only=True)
-    if body.skill in {"baoyu-slide-deck", "codex-ppt"}:
+    if image_skill:
         from app.modules.image_decks.service import create_image_run
 
         return await create_image_run(session, project, body, retry_of=retry_of)
@@ -314,7 +310,7 @@ async def create_run(
         body.skill == "slide-writing"
         or (
             body.skill == "outline-planning"
-            and project.generation_method in {"codex-ppt", "baoyu-slide-deck"}
+            and is_image_method(project.generation_method)
             and get_settings().agent_react_enabled
         )
     ):
@@ -430,7 +426,7 @@ async def track_domain_run(session, project, skill_name, prepared, request_key):
         skill_name == "slide-writing"
         or (
             skill_name == "outline-planning"
-            and project.generation_method in {"codex-ppt", "baoyu-slide-deck"}
+            and is_image_method(project.generation_method)
             and get_settings().agent_react_enabled
         )
     ):

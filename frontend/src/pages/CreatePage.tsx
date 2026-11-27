@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router'
 import { request } from '@/api/client'
 import { AssistantMessage, ConversationHeader, WorkspaceLayout } from '@/components/WorkspaceLayout'
 import { SkillComposer } from '@/features/agents/SkillComposer'
+import { useGenerationMethods } from '@/features/image-decks/api'
 import { parseSkillCommand } from '@/features/agents/skillCommands'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
@@ -12,6 +13,8 @@ import { errorMessage } from '@/lib/errors'
 export default function CreatePage() {
   const navigate = useNavigate()
   const cache = useQueryClient()
+  const catalog = useGenerationMethods()
+  const skills = catalog.data ?? []
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [chooseSkill, setChooseSkill] = useState(false)
@@ -20,8 +23,8 @@ export default function CreatePage() {
   const uploaded = useRef(new Set<File>())
   const start = useMutation({
     mutationFn: async (command: string) => {
-      const parsed = parseSkillCommand(command)
-      if (!parsed) throw new Error('请选择 /baoyu-slide-deck 或 /codex-ppt')
+      const parsed = parseSkillCommand(command, skills)
+      if (!parsed) throw new Error('请从 / 菜单选择制作 Skill')
       if (pending.current?.command !== command) {
         pending.current = { key: crypto.randomUUID(), command, submittedAt: new Date().toISOString() }
         created.current = null
@@ -65,7 +68,7 @@ export default function CreatePage() {
   const busy = start.isPending
   const send = () => {
     if (busy) return
-    if (!parseSkillCommand(draft)) { setChooseSkill(true); return }
+    if (!parseSkillCommand(draft, skills)) { setChooseSkill(true); return }
     start.mutate(draft)
   }
   return <WorkspaceLayout previewAvailable={false} chat={<>
@@ -87,7 +90,11 @@ export default function CreatePage() {
           <button type="button" aria-label={`移除 ${file.name}`} disabled={busy} onClick={() => setFiles((items) => items.filter((item) => item !== file))}><X className="size-3" /></button></span>)}</div>}
       </div>
     </div>
-    <SkillComposer value={draft} onChange={setDraft} onSend={send} busy={busy} commands
-      onFiles={(incoming) => setFiles((current) => [...current, ...incoming])} canSend={!!draft.trim() || files.length > 0} sendLabel="启动 Skill" />
+    {catalog.isError && !catalog.data && <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-4 pb-2 text-sm">
+      <p role="alert" className="text-negative">Skill 列表加载失败。</p>
+      <button type="button" className="text-accent" onClick={() => void catalog.refetch()}>重试</button>
+    </div>}
+    <SkillComposer value={draft} onChange={setDraft} onSend={send} busy={busy} commands={catalog.data}
+      onFiles={(incoming) => setFiles((current) => [...current, ...incoming])} canSend={skills.length > 0 && (!!draft.trim() || files.length > 0)} sendLabel="启动 Skill" />
   </>}><></></WorkspaceLayout>
 }

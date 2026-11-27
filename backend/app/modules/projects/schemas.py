@@ -4,8 +4,9 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from app.core.skill_catalog import PresentationCapabilities, PresentationSkill, presentation_catalog
 from app.engine.content.outline import ReportBrief
 from app.engine.content.source import SourceSection
 from app.engine.layout.theme import ThemeOverrides
@@ -28,7 +29,7 @@ MAX_DECK_PAGE_COUNT = 80
 
 
 LayoutMode = Literal["fixed", "flex"]
-GenerationMethod = Literal["native", "baoyu-slide-deck", "codex-ppt"]
+GenerationMethod = Literal["native"] | PresentationSkill
 
 
 class ProjectCreate(BaseModel):
@@ -89,7 +90,7 @@ class ProjectPublic(BaseModel):
     title_status: str = "idle"
     needs_title_generation: bool = False
     title_generation_key: str = ""
-    generation_method: GenerationMethod = "native"
+    generation_method: str = "native"
     skill_style: str | None = None
     report_brief: ReportBrief = Field(default_factory=ReportBrief)
     model_config = ConfigDict(from_attributes=True)
@@ -107,6 +108,16 @@ class ProjectPublic(BaseModel):
     status: ProjectStatus
     created_at: datetime
     updated_at: datetime
+
+    @computed_field
+    @property
+    def presentation(self) -> PresentationCapabilities | None:
+        profile = presentation_catalog().get(self.generation_method)
+        if profile is None:
+            return None
+        return PresentationCapabilities(
+            name=profile.name, sample_required=profile.sample_required, max_pages=profile.max_pages
+        )
 
 
 class ProjectDetail(ProjectPublic):

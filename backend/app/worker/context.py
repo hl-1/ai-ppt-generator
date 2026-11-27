@@ -1,7 +1,11 @@
 from typing import Any
 
 from app.infrastructure.llm.client import chat_model_config, create_chat_model
-from app.infrastructure.llm.factory import create_outline_generator, create_slide_generator
+from app.infrastructure.llm.factory import (
+    create_image_outline_generator,
+    create_outline_generator,
+    create_slide_generator,
+)
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_model_config
 
 
@@ -15,9 +19,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     skill_model = create_skill_chat_model()
     ctx["skill_chat_model"] = skill_model
     ctx["skill_model_config"] = skill_model_config()
-    ctx["skill_outline_generator"] = create_outline_generator(
-        skill_model, generation_method="codex-ppt"
-    )
+    ctx["skill_outline_generator"] = create_image_outline_generator(skill_model)
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.skill_catalog import is_image_method
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import (
     StructuredChatClient,
@@ -29,7 +30,6 @@ from app.modules.agents.leases import claim, fenced, renew
 from app.modules.agents.models import AgentCall, AgentRun
 from app.modules.agents.native import draft_content, draft_design, review_candidates, with_evidence
 from app.modules.agents.orchestrator import (
-    IMAGE_METHODS,
     REACT_VERSION,
     VERSION,
     advance,
@@ -65,7 +65,7 @@ class EvidenceAssessment(BaseModel):
 def chat_for(root, worker):
     cfg = get_settings()
     frozen = root.input["text_model_config"]
-    if root.skill_name in IMAGE_METHODS or root.input.get("generation_method") in IMAGE_METHODS:
+    if is_image_method(root.skill_name) or is_image_method(root.input.get("generation_method")):
         model = worker.get("skill_chat_model")
         current_config = skill_model_config(
             fixed_delivery=root.input.get("execution_policy") == "fixed-image-v1"
@@ -110,7 +110,7 @@ async def _perform(run, root, refs, worker):
     chat = chat_for(root, worker)
     payloads = {r["kind"]: r["payload"] for r in refs}
     sid = run.input.get("page_id")
-    image = root.skill_name in IMAGE_METHODS
+    image = is_image_method(root.skill_name)
     feedback = run.input.get("feedback")
     if run.stage == "content_research":
         from app.modules.image_decks.content_center import research_sources
@@ -622,7 +622,7 @@ async def projection(session, project, root, run, kind, result):
     if (
         kind == "react_decision"
         or root.input.get("workflow_phase")
-        or root.skill_name not in IMAGE_METHODS
+        or not is_image_method(root.skill_name)
     ):
         return
     from app.modules.image_decks.service import signature

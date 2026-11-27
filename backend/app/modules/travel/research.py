@@ -16,6 +16,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.skill_catalog import page_limit
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import (
     StructuredChatClient,
@@ -425,7 +426,7 @@ async def execute_research(research_id: uuid.UUID, *, model=None, progress=None)
         conditions = TravelConditions.model_validate(research.conditions)
         # 自动模式由行程与已核实材料拆页，不受尚未规划的占位页数限制。
         page_budget = (
-            (30 if project.generation_method == "baoyu-slide-deck" else MAX_PAGE_COUNT)
+            page_limit(project.generation_method, MAX_PAGE_COUNT)
             if project.page_count_mode == "auto"
             else project.page_count
         )

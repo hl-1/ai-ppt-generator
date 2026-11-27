@@ -80,7 +80,7 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
         {session.phase === 'pages' && <div className="flex flex-wrap gap-2" role="group" aria-label="选择页数">
           <Button variant="ghost" size="sm" disabled={reply.isPending} onClick={() => send('auto')}>先建议页数</Button>
           {[5, 10, 15, 20, 30].map((count) => <Button key={count} variant="ghost" size="sm" disabled={reply.isPending} onClick={() => send(String(count))}>{count} 页</Button>)}
-          <p className="w-full pt-1 text-xs text-ink-muted">也可以在下面输入 5–{session.skill === 'baoyu-slide-deck' ? 30 : 80} 页，含封面与总结。</p>
+          <p className="w-full pt-1 text-xs text-ink-muted">也可以在下面输入 5–{project.presentation?.max_pages ?? 80} 页，含封面与总结。</p>
         </div>}
         {session.phase === 'ready' && <AssistantMessage>
           <p className="font-medium text-ink">制作方案</p>
@@ -92,7 +92,7 @@ export function SkillSessionConversation({ project }: { project: ProjectDetail }
             <dt className="text-ink-muted">画幅</dt><dd>16:9</dd>
             <dt className="text-ink-muted">交付</dt><dd>PPTX、PDF</dd>
           </dl>
-          <p className="mt-3 text-sm text-ink-muted">{session.skill === 'codex-ppt' ? '确认大纲 → 生成代表样张 → 确认样张 → 生成其余页面' : '确认大纲 → 规划整套视觉 → 逐页生成与审核'}</p>
+          <p className="mt-3 text-sm text-ink-muted">{project.presentation?.sample_required ? '确认大纲 → 生成代表样张 → 确认样张 → 生成其余页面' : '确认大纲 → 规划整套视觉 → 逐页生成与审核'}</p>
           <Button className="mt-4" size="sm" disabled={reply.isPending} onClick={() => send('confirm')}>确认方案，继续</Button>
           <div className="mt-2 flex gap-3 text-xs text-ink-muted">
             <button type="button" disabled={reply.isPending} onClick={() => send('edit_style')}>调整风格</button>

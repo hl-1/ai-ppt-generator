@@ -575,12 +575,78 @@ async def test_duplicate_parallel_upload_is_idempotent(client):
     assert len((await client.get(base, headers=headers)).json()["sources"]) == 1
 
 
-@pytest.mark.parametrize("skill", ["codex-ppt", "baoyu-slide-deck"])
-async def test_submission_to_download_keeps_one_delivery_clock(client, monkeypatch, skill):
+@pytest.fixture
+def registered_image_skill(monkeypatch, tmp_path):
+    import json
+
+    from app.core import skill_catalog
+    from app.modules.agents import skills
+    from app.modules.image_decks import resources
+
+    name = "training-image-deck"
+    catalog = copy.deepcopy(skill_catalog.skill_catalog())
+    catalog[name] = {
+        "description": "按培训材料制作图片式幻灯片。",
+        "version": "1.0.0",
+        "tools": catalog["codex-ppt"]["tools"],
+        "output": "ImageDeckResult",
+        "presentation": {
+            "workflow": "image-deck",
+            "name": "培训演示",
+            "sample_required": True,
+            "max_pages": 20,
+            "default_style": "training",
+            "design_resources": [{"file": "design.md", "before_marker": "## Appendix"}],
+        },
+    }
+    skill_root = tmp_path / "skills"
+    skill_root.mkdir()
+    for existing in catalog.keys() - {name}:
+        (skill_root / existing).symlink_to(skills.SHARED_DIR / "skills" / existing)
+    (skill_root / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+    directory = skill_root / name
+    (directory / "references").mkdir(parents=True)
+    (directory / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: Training test\n---\n按已确认材料制作培训演示。\n",
+        encoding="utf-8",
+    )
+    (directory / "references" / "training.md").write_text("使用简洁的培训风格。", encoding="utf-8")
+    (directory / "design.md").write_text("培训版式\n## Appendix\n附录", encoding="utf-8")
+
+    caches = (
+        skill_catalog.skill_catalog,
+        skill_catalog.presentation_catalog,
+        skills.load_skill,
+        resources.styles,
+        resources.bundle,
+    )
+    with monkeypatch.context() as patch:
+        for module in (skill_catalog, skills, resources):
+            patch.setattr(module, "SHARED_DIR", tmp_path)
+        for function in caches:
+            function.cache_clear()
+        try:
+            yield name
+        finally:
+            for function in caches:
+                function.cache_clear()
+
+
+@pytest.mark.parametrize("skill", ["codex-ppt", "baoyu-slide-deck", "training-image-deck"])
+async def test_submission_to_download_keeps_one_delivery_clock(client, monkeypatch, request, skill):
     from datetime import UTC, datetime
 
     from app.engine.content.outline import OutlineDraft, OutlinePageDraft
     from tests.test_outlines_api import _pages
+
+    if skill == "training-image-deck":
+        assert request.getfixturevalue("registered_image_skill") == skill
+        options = (await client.get("/api/v1/design/generation-methods")).json()
+        option = next(item for item in options if item["id"] == skill)
+        assert option["name"] == "培训演示"
+        assert option["sample_required"] and option["max_pages"] == 20
+        assert option["default_style"] == "training"
+        assert option["styles"] == [{"id": "training", "name": "training"}]
 
     class OutlineProvider:
         async def generate(self, payload):
@@ -618,6 +684,13 @@ async def test_submission_to_download_keeps_one_delivery_clock(client, monkeypat
         body["instruction"] = "自动生成整稿，20 页，清爽专业风。" + body["instruction"]
     created = await client.post("/api/v1/skill-sessions", headers=headers, json=body)
     assert created.status_code == 201, created.text
+    if skill == "training-image-deck":
+        assert created.json()["skill_style"] == "training"
+        assert created.json()["presentation"] == {
+            "name": "培训演示",
+            "sample_required": True,
+            "max_pages": 20,
+        }
     replay = await client.post("/api/v1/skill-sessions", headers=headers, json=body)
     assert replay.status_code == 201
     assert replay.json()["skill_session"] == created.json()["skill_session"]
@@ -653,6 +726,12 @@ async def test_submission_to_download_keeps_one_delivery_clock(client, monkeypat
         assert images.deadline == outline.deadline
         assert images.input["delivery_id"] == outline.input["delivery_id"]
         image_id = str(images.id)
+        assert images.skill_name == skill
+        assert images.input["execution_policy"] == "fixed-image-v1"
+        if skill == "training-image-deck":
+            from app.modules.image_decks.resources import planning_resources
+
+            assert planning_resources(images.input["bundle"]) == {"design.md": "培训版式\n"}
     done = await drain(image_id, worker)
     assert done.status == "completed", (done.error, done.state)
     async with async_session_factory() as session:
@@ -672,6 +751,37 @@ async def test_submission_to_download_keeps_one_delivery_clock(client, monkeypat
     assert download.status_code == 200
     assert len(Presentation(BytesIO(download.content)).slides) == 20
     assert (await client.get(base + "/image-deck/export")).status_code == 401
+
+
+async def test_presentation_registry_controls_limits_and_manual_samples(
+    client, registered_image_skill
+):
+    headers = await _sign_up(client)
+    for fields in [
+        {"generation_method": registered_image_skill, "page_count": 21},
+        {"generation_method": registered_image_skill, "skill_style": "other-style"},
+        {"generation_method": "unregistered"},
+    ]:
+        rejected = await client.post(
+            "/api/v1/projects", headers=headers, json={"title": "培训", **fields}
+        )
+        assert rejected.status_code == 422, rejected.text
+    invalid = await client.post(
+        "/api/v1/skill-sessions",
+        headers=headers,
+        json={"skill": "slide-content", "request_key": "internal-only"},
+    )
+    assert invalid.status_code == 422, invalid.text
+    base = await project(client, headers, method=registered_image_skill)
+    state = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert state["sample_required"]
+    rejected = await client.post(
+        base + "/image-deck/generate",
+        headers=headers,
+        json={"action": "all", "request_key": "needs-sample", "revision": state["revision"]},
+    )
+    assert rejected.status_code == 409
+    assert "请先生成并确认" in rejected.json()["detail"]
 
 
 async def test_capacity_rejection_keeps_sources_and_never_enqueues_a_run(client, monkeypatch):

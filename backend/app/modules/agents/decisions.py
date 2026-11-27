@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.core.skill_catalog import is_image_method
 from app.modules.agents.models import AgentCall, AgentDecision, AgentRun
 from app.modules.agents.orchestrator import ACTIVE
 from app.modules.agents.service import add_event
@@ -58,7 +59,7 @@ async def retry_workflow(session, project, root, request_key):
         cfg = get_settings()
         timeout = (
             cfg.skill_deck_timeout_seconds
-            if root.skill_name in {"baoyu-slide-deck", "codex-ppt"}
+            if is_image_method(root.skill_name)
             else cfg.agent_timeout_seconds
         )
         root.deadline = now + timedelta(seconds=timeout)
@@ -107,7 +108,7 @@ async def retry_workflow(session, project, root, request_key):
         }
     elif not root.input.get("workflow_phase"):
         project.status = "generating"
-    if root.skill_name in {"baoyu-slide-deck", "codex-ppt"} and not (
+    if is_image_method(root.skill_name) and not (
         root.input.get("preparation_only") or root.input.get("workflow_phase")
     ):
         state = copy.deepcopy(project.image_deck)

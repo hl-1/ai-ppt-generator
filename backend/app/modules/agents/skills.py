@@ -10,6 +10,7 @@ from functools import lru_cache
 from pydantic import BaseModel, Field
 
 from app.core.paths import SHARED_DIR
+from app.core.skill_catalog import SKILL_ID_PATTERN, skill_catalog
 
 
 class Skill(BaseModel):
@@ -32,13 +33,14 @@ def _load_skill(name: str, ancestors: tuple[str, ...]) -> Skill:
     if name in ancestors:
         raise ValueError(f"技能依赖循环：{name}")
     root = SHARED_DIR / "skills"
-    catalog = json.loads((root / "catalog.json").read_text())
+    catalog = skill_catalog()
     if name not in catalog:
         raise ValueError(f"未知技能：{name}")
     info = dict(catalog[name])
     required = info.pop("requires", [])
+    presentation = info.pop("presentation", None)
     dependencies = {dep: _load_skill(dep, (*ancestors, name)) for dep in required}
-    if not re.fullmatch(r"[a-z]+(?:-[a-z]+)*", name) or not re.fullmatch(
+    if not re.fullmatch(SKILL_ID_PATTERN, name) or not re.fullmatch(
         r"\d+\.\d+\.\d+", info["version"]
     ):
         raise ValueError(f"技能名称或版本不合法：{name}")
@@ -56,6 +58,7 @@ def _load_skill(name: str, ancestors: tuple[str, ...]) -> Skill:
             json.dumps(
                 {
                     **info,
+                    **({"presentation": presentation} if presentation else {}),
                     "dependencies": {key: dep.content_hash for key, dep in dependencies.items()},
                 },
                 sort_keys=True,

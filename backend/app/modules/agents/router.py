@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.core.skill_catalog import is_image_method
 from app.engine.layout.flex_layout import FlexContainer
 from app.engine.layout.theme import resolve_project_theme
 from app.infrastructure.database.session import async_session_factory
@@ -118,7 +119,7 @@ async def cancel_run(run_id: uuid.UUID, project: OwnedProject, session: SessionD
                     details={"status": "cancelled"},
                 )
             )
-            if row.skill_name in {"baoyu-slide-deck", "codex-ppt"}:
+            if is_image_method(row.skill_name):
                 from app.modules.image_decks.service import finish_image_run
 
                 await finish_image_run(session, project, row, "cancelled", None)
@@ -185,7 +186,7 @@ async def retry_run(
         raise HTTPException(409, "任务仍在执行")
     slide_id = row.input.get("slide_id")
     revision = row.input.get("revision")
-    image_run = row.skill_name in {"baoyu-slide-deck", "codex-ppt"}
+    image_run = is_image_method(row.skill_name)
     regenerate_all = row.input.get("regenerate_all", False)
     if image_run:
         existing = await session.scalar(
@@ -199,7 +200,7 @@ async def retry_run(
             else (project.image_deck or {}).get("revision", 0)
         )
         regenerate_all = False
-    if slide_id and row.skill_name not in {"baoyu-slide-deck", "codex-ppt"}:
+    if slide_id and not is_image_method(row.skill_name):
         slide = await session.get(Slide, uuid.UUID(slide_id))
         revision = slide.revision if slide else revision
     new = await create_run(

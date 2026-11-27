@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.skill_catalog import is_image_method, requires_sample
 from app.infrastructure.database.session import async_session_factory
 from app.modules.agents import outbox
 from app.modules.agents.budgets import root_limits, workflow_limits
@@ -28,7 +29,6 @@ from app.modules.projects.models import Project
 VERSION = "multi-v1"
 REACT_VERSION = "multi-react-v1"
 ACTIVE = {"queued", "running", "pending", "waiting_dependencies", "waiting_user"}
-IMAGE_METHODS = {"baoyu-slide-deck", "codex-ppt"}
 
 
 def role_progress(children):
@@ -76,7 +76,7 @@ def configure(run, project):
         cfg.agent_react_enabled
         and run.input.get("image_action") != "review"
         and (
-            run.skill_name not in IMAGE_METHODS
+            not is_image_method(run.skill_name)
             or run.input.get("workflow_phase")
             or cfg.image_content_pipeline_enabled
         )
@@ -98,14 +98,14 @@ def configure(run, project):
         "text_model_config": run.input.get("text_model_config")
         or (
             skill_model_config()
-            if project.generation_method in IMAGE_METHODS
+            if is_image_method(project.generation_method)
             else chat_model_config(cfg)
         ),
         "role_specs": {
             r: load_agent(r).model_dump(mode="json")
             for r in ["coordinator", "content", "design", "reviewer", "researcher"]
         },
-        **({"image_pipeline_version": 4} if run.skill_name in IMAGE_METHODS else {}),
+        **({"image_pipeline_version": 4} if is_image_method(run.skill_name) else {}),
     }
     from app.modules.agents.fixed_image import POLICY
 
@@ -113,7 +113,7 @@ def configure(run, project):
     fixed = delivery.get("execution_policy") == POLICY or (
         cfg.skill_fixed_image_enabled
         and use_react
-        and run.skill_name in IMAGE_METHODS
+        and is_image_method(run.skill_name)
         and (
             run.input.get("image_action") in {"sample", "all", "slide"}
             or run.input.get("workflow_phase") == "outline_draft"
@@ -130,7 +130,7 @@ def configure(run, project):
         if delivery.get("capacity"):
             run.input["delivery_capacity"] = copy.deepcopy(delivery["capacity"])
     if (
-        run.skill_name in IMAGE_METHODS
+        is_image_method(run.skill_name)
         and (cfg.image_content_pipeline_enabled or delivery.get("execution_policy") == POLICY)
         and run.input.get("image_action") in {"sample", "all", "slide", "prepare"}
     ):
@@ -147,7 +147,7 @@ def configure(run, project):
             run.input["content_context"]["instructions"].append(run.instruction.strip())
     timeout = (
         cfg.skill_deck_timeout_seconds
-        if run.skill_name in IMAGE_METHODS
+        if is_image_method(run.skill_name)
         else cfg.agent_timeout_seconds
     )
     run.deadline = datetime.now(UTC) + timedelta(seconds=timeout)
@@ -374,7 +374,7 @@ async def initialize(run):
                 session, root, "evidence", "researcher", "evidence", {}, [admission.id]
             )
         global_design = None
-        if root.skill_name in IMAGE_METHODS:
+        if is_image_method(root.skill_name):
             global_design = await node(
                 session,
                 root,
@@ -546,7 +546,7 @@ async def finish_root(session, project, root, status, error=None):
         elif status != "completed" and project.outline and project.outline.status == "generating":
             project.outline.status = "cancelled" if status == "cancelled" else "failed"
             project.outline.error = error
-    elif root.skill_name in IMAGE_METHODS:
+    elif is_image_method(root.skill_name):
         from app.modules.image_decks.service import finish_image_run
 
         await finish_image_run(session, project, root, status, error)
@@ -951,7 +951,7 @@ async def advance(root_id):
                 "text": max(1, min(cfg.slide_concurrency, cfg.skill_llm_concurrency)),
                 "image": max(1, cfg.skill_image_concurrency),
             }
-            if root.skill_name in IMAGE_METHODS
+            if is_image_method(root.skill_name)
             else {"text": max(1, cfg.slide_concurrency)}
         )
 
@@ -1166,7 +1166,7 @@ async def repair(session, root, state, children, issues):
             content_id = content.id
             state["content"][sid] = str(content.id)
             created.append(content)
-        if root.skill_name in IMAGE_METHODS:
+        if is_image_method(root.skill_name):
             global_row = next(c for c in children if c.stage == "visual_system")
             design = await node(
                 session,
@@ -1200,7 +1200,7 @@ async def repair(session, root, state, children, issues):
                 session, root, f"design:{sid}:{rnd}", "design", "design", data, [content_id]
             )
         created.append(design)
-        if root.skill_name not in IMAGE_METHODS:
+        if not is_image_method(root.skill_name):
             design = await node(
                 session, root, f"assets:{sid}:{rnd}", "design", "assets", data, [design.id]
             )
@@ -1219,7 +1219,7 @@ async def repair(session, root, state, children, issues):
 async def commit_results(session, project, root, state, by_id, report):
     from app.modules.outlines.inputs import project_input_signature
 
-    if root.skill_name in IMAGE_METHODS:
+    if is_image_method(root.skill_name):
         from app.modules.image_decks.service import signature
 
         valid = signature(project) == root.input["signature"]
@@ -1298,7 +1298,7 @@ async def commit_results(session, project, root, state, by_id, report):
             root.input.get("image_pipeline_version", 1) >= 5
             and all(p["status"] == "ready" for p in project.image_deck.get("pages", []))
             and (
-                project.generation_method != "codex-ppt"
+                not requires_sample(project.generation_method)
                 or project.image_deck.get("sample_approved")
                 or root.input.get("execution_policy") == "fixed-image-v1"
             )

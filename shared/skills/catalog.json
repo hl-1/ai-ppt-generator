@@ -146,7 +146,64 @@
       "read_task_artifact",
       "submit_result"
     ],
-    "output": "ImageDeckResult"
+    "output": "ImageDeckResult",
+    "presentation": {
+      "workflow": "image-deck",
+      "name": "Baoyu 幻灯片",
+      "sample_required": false,
+      "max_pages": 30,
+      "default_style": "blueprint",
+      "resource_root": "vendored",
+      "style_directory": "references/styles",
+      "style_names": {
+        "blueprint": "技术蓝图",
+        "chalkboard": "黑板教学",
+        "corporate": "商务专业",
+        "minimal": "极简",
+        "sketch-notes": "手绘笔记",
+        "hand-drawn-edu": "手绘教学",
+        "watercolor": "水彩",
+        "dark-atmospheric": "深色氛围",
+        "notion": "Notion 清爽",
+        "bold-editorial": "大胆杂志",
+        "editorial-infographic": "信息图杂志",
+        "fantasy-animation": "奇幻动画",
+        "intuition-machine": "技术信息图",
+        "pixel-art": "像素艺术",
+        "scientific": "科学研究",
+        "vector-illustration": "矢量插画",
+        "vintage": "复古"
+      },
+      "outline_resources": [
+        {
+          "file": "references/analysis-framework.md"
+        },
+        {
+          "file": "references/content-rules.md"
+        }
+      ],
+      "design_resources": [
+        {
+          "file": "references/analysis-framework.md"
+        },
+        {
+          "file": "references/outline-template.md"
+        },
+        {
+          "file": "references/layouts.md"
+        },
+        {
+          "file": "references/content-rules.md"
+        },
+        {
+          "file": "references/design-guidelines.md"
+        },
+        {
+          "file": "references/base-prompt.md",
+          "before_marker": "## STYLE_INSTRUCTIONS"
+        }
+      ]
+    }
   },
   "codex-ppt": {
     "description": "确认代表样张后生成风格统一的图片式 PPT。",
@@ -161,7 +218,37 @@
       "read_task_artifact",
       "submit_result"
     ],
-    "output": "ImageDeckResult"
+    "output": "ImageDeckResult",
+    "presentation": {
+      "workflow": "image-deck",
+      "name": "Codex 图片 PPT",
+      "sample_required": true,
+      "max_pages": 80,
+      "default_style": "清爽专业风",
+      "resource_root": "vendored",
+      "outline_resources": [
+        {
+          "file": "docs/outline-style-and-sample.md",
+          "before_marker": "## Generate One Sample Slide For Approval"
+        }
+      ],
+      "design_resources": [
+        {
+          "file": "docs/outline-style-and-sample.md",
+          "before_marker": "## Generate One Sample Slide For Approval"
+        },
+        {
+          "file": "docs/slide-generation-and-subagents.md",
+          "from_marker": "Use a structured visual brief",
+          "before_marker": "## Parallel Slide Generation"
+        },
+        {
+          "file": "docs/project-assembly-and-reporting.md",
+          "from_marker": "## Quality Check And Repair",
+          "before_marker": "## Assembly"
+        }
+      ]
+    }
   },
   "slide-content": {
     "description": "根据大纲和证据生成不含几何布局的内容草稿。",

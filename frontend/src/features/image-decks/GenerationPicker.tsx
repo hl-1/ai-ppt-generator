@@ -4,29 +4,14 @@ import { getTheme, themeList } from '@/render/design'
 import { cn } from '@/lib/utils'
 import { type GenerationMethod, useGenerationMethods } from './api'
 
-const METHODS = [
-  {
-    id: 'native',
-    label: '可编辑',
-    hint: '内容可自由编辑',
-    icon: Layers,
-    color: 'text-accent',
-  },
-  {
-    id: 'baoyu-slide-deck',
-    label: 'Baoyu',
-    hint: '丰富的视觉风格',
-    icon: Image,
-    color: 'text-ink-muted',
-  },
-  {
-    id: 'codex-ppt',
-    label: 'Codex PPT',
-    hint: '先确认样张，再生成',
-    icon: Sparkles,
-    color: 'text-violet-500/80',
-  },
-] as const
+const NATIVE_METHOD = {
+  id: 'native',
+  label: '可编辑',
+  hint: '内容可自由编辑',
+  icon: Layers,
+  color: 'text-accent',
+  defaultStyle: null,
+}
 
 function ThemeSwatch({ themeId }: { themeId: string }) {
   const { palette } = getTheme(themeId)
@@ -61,7 +46,20 @@ export function GenerationPicker({
   const styleLabel = unavailable
     ? options.isPending ? '正在加载风格…' : '风格暂不可用'
     : selectedStyle?.name ?? '选择风格'
-  const selectedMethod = METHODS.find((item) => item.id === method)!
+  const methods = [
+    NATIVE_METHOD,
+    ...(options.data ?? []).map((item) => ({
+      id: item.id,
+      label: item.name,
+      hint: item.description,
+      icon: item.sample_required ? Sparkles : Image,
+      color: item.sample_required ? 'text-violet-500/80' : 'text-ink-muted',
+      defaultStyle: item.default_style,
+    })),
+  ]
+  const selectedMethod = methods.find((item) => item.id === method) ?? {
+    label: method, icon: Image, color: 'text-ink-muted',
+  }
   const MethodIcon = selectedMethod.icon
 
   return <div className="create-composer-pickers" aria-label="生成方式与风格">
@@ -76,11 +74,11 @@ export function GenerationPicker({
         </button>
       )}>
       {({ close }) => <div className="p-1.5">
-        {METHODS.map(({ id, label, hint, icon: Icon, color }) => (
+        {methods.map(({ id, label, hint, icon: Icon, color, defaultStyle }) => (
           <button key={id} type="button" role="menuitemradio" aria-checked={method === id}
             disabled={disabled} className="create-picker-option"
             onClick={() => {
-              if (id !== method) onChange(id, id === 'native' ? null : id === 'baoyu-slide-deck' ? 'blueprint' : '清爽专业风')
+              if (id !== method) onChange(id, defaultStyle)
               close()
             }}>
             <Icon aria-hidden="true" className={cn('size-4.5 shrink-0', color)} />

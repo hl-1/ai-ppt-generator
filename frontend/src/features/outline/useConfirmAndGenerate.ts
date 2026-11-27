@@ -64,7 +64,7 @@ export function useConfirmAndGenerate(
         await generateImageDeck(projectId, {
           request_key: crypto.randomUUID(),
           action:
-            generationMethod === 'codex-ppt' && (!state.sample_approved || state.stale)
+            state.sample_required && !state.auto_complete && (!state.sample_approved || state.stale)
               ? 'sample'
               : 'all',
           revision: state.revision,

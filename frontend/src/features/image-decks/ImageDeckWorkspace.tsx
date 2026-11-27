@@ -189,7 +189,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   })
   const busy = active || starting || action.isPending || unconfirm.isPending || resume.isPending || generate.isPending
   const sampleNeeded =
-    project.generation_method === 'codex-ppt' && !state?.auto_complete && (!state?.sample_approved || state.stale)
+    project.presentation?.sample_required && !state?.auto_complete && (!state?.sample_approved || state.stale)
   const reviewPassed = !state?.workflow_review || state.workflow_review.status === 'completed'
   const ready =
     !!state?.pages.length &&
@@ -340,7 +340,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     moreActions.unshift({ label: '重新生成本页', disabled: busy || !state?.configured || state?.stale,
       hint: '调用生图接口生成新图片', onSelect: () => launch('slide') })
   }
-  if (project.generation_method === 'codex-ppt' && state?.sample_id) {
+  if (project.presentation?.sample_required && state?.sample_id) {
     moreActions.push({
       label: '重新发起样张任务',
       disabled: busy || !state.configured,
@@ -350,7 +350,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   }
   if (!sampleNeeded && hasStarted) {
     moreActions.push({
-      label: project.generation_method === 'codex-ppt' ? '重新生成其余页面' : '整份重新生成',
+      label: project.presentation?.sample_required && state?.sample_id ? '重新生成其余页面' : '整份重新生成',
       disabled: busy || !state?.configured,
       hint: '重新生成页面，已有图片保留为历史版本',
       onSelect: () => launch('all', true),

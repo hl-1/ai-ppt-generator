@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.skill_catalog import is_image_method
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.errors import InvalidModelOutputError, ReviewScopeError
 from app.modules.agents.contracts import EvidenceBundle, PageContentDraft, ReviewReport, fingerprint
@@ -376,9 +377,14 @@ class RoleTools:
             if enabled(self.root):
                 # The outline planner already assigned page responsibilities. Project
                 # that version into shared facts instead of asking a second planner.
+                style = self.root.input["bundle"]["style_text"].strip()
+                if len(style) < 30:
+                    style += (
+                        "\n整套沿用同一字体与配色，每页保留一个视觉重点，确保正文和图表标注清晰。"
+                    )
                 value = center.ContentBaseline(
                     core_message=self.root.input["title"],
-                    visual_system=self.root.input["bundle"]["style_text"],
+                    visual_system=style[:6000],
                     speaking_style=self.root.input.get("tone") or "按材料解释结论与依据",
                     facts=[
                         fact for p in self.root.input["pages"] for fact in p.get("evidence", [])
@@ -1067,7 +1073,7 @@ async def perform_react(run, root, refs, worker):
         )
     cache_key = None
     lookup_started = time.monotonic()
-    if root.skill_name in {"codex-ppt", "baoyu-slide-deck"} and run.stage in {
+    if is_image_method(root.skill_name) and run.stage in {
         "content_baseline",
         "content_plan_review",
         "content_batch",

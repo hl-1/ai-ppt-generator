@@ -85,7 +85,7 @@ function OutlineEditor({
   const [themeId, setThemeId] = useState(project.theme_id)
   const target = project.page_count
   const skillMode = project.generation_method !== 'native'
-  const pageLimit = project.generation_method === 'baoyu-slide-deck' ? 30 : PAGE_COUNT_RANGE.max
+  const pageLimit = project.presentation?.max_pages ?? PAGE_COUNT_RANGE.max
 
   const save = useUpdateOutline(project.id)
   const updateProject = useUpdateProject(project.id)
@@ -248,7 +248,7 @@ function OutlineEditor({
             )}
             {starting
               ? '启动中…'
-              : project.generation_method === 'codex-ppt'
+              : project.presentation?.sample_required
                 ? project.page_count_mode === 'auto'
                   ? '确认方案并生成样张'
                   : '生成代表样张'
@@ -406,7 +406,7 @@ function OutlineEditor({
               <h3 className="font-semibold">图片式页面风格</h3>
               <p>{project.skill_style}</p>
               <p className="leading-6 text-ink-muted">
-                {project.generation_method === 'codex-ppt'
+                {project.presentation?.sample_required
                   ? '确认大纲后，先生成并确认一页代表样张，再生成整份。'
                   : '确认大纲后，按所选风格生成完整页面图片。'}
               </p>

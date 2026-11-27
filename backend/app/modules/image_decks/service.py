@@ -8,6 +8,7 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.core.skill_catalog import presentation_catalog, requires_sample
 from app.engine.content.image_outline import IMAGE_OUTLINE_CONTRACT, image_outline_page
 from app.infrastructure.llm.skill import skill_api_key, skill_model_config
 from app.modules.agents.models import AgentMessage, AgentRun
@@ -18,7 +19,7 @@ from app.modules.image_decks.citations import (
     invalidate_internal_ref_images,
 )
 from app.modules.image_decks.provider import api_key, model_config
-from app.modules.image_decks.resources import METHODS, bundle
+from app.modules.image_decks.resources import bundle
 from app.modules.outlines.inputs import project_input_signature
 
 
@@ -100,6 +101,7 @@ def public_deck(project) -> dict:
     )
     state["text_model"] = (project.image_deck or {}).get("text_model_config", {}).get("model")
     state["model"] = (project.image_deck or {}).get("model_config", model_config())["model"]
+    state["sample_required"] = requires_sample(project.generation_method)
     state["stale"] = bool(state.get("signature") and state["signature"] != signature(project))
     candidate = sample_candidate(state)
     state["sample_candidate_version_id"] = (
@@ -120,6 +122,11 @@ async def create_image_run(session, project, body, *, commit=True, retry_of=None
     if auto and project.skill_session.get("phase") == "receiving":
         raise HTTPException(409, "请先提交材料并完成自动整稿容量检查")
 
+    profile = presentation_catalog().get(body.skill)
+    if project.generation_method != body.skill or profile is None:
+        raise HTTPException(422, "任务与项目生成方式不一致")
+    sample_required = profile.sample_required
+
     if body.image_action == "review" and (not enabled(body) or body.regenerate_all):
         raise HTTPException(422, "复核需要多智能体模式，且不能同时要求重新生成")
     if body.review_all and body.image_action != "review":
@@ -127,11 +134,9 @@ async def create_image_run(session, project, body, *, commit=True, retry_of=None
     if body.sample_planning == "combined" and (body.image_action != "sample" or not enabled(body)):
         raise HTTPException(422, "快速规划仅适用于多智能体模式的代表样张")
     if body.sample_version_id and (
-        body.skill != "codex-ppt" or body.image_action not in {"all", "review"} or not enabled(body)
+        not sample_required or body.image_action not in {"all", "review"} or not enabled(body)
     ):
-        raise HTTPException(422, "沿用样张仅适用于 Codex 多智能体模式的剩余页生成")
-    if project.generation_method != body.skill or body.skill not in METHODS:
-        raise HTTPException(422, "任务与项目生成方式不一致")
+        raise HTTPException(422, "沿用样张需要启用样张确认和多智能体模式")
     if not project.outline or project.outline.status != "confirmed" or not project.outline.pages:
         raise HTTPException(409, "请先确认大纲")
     if body.image_action == "repair":
@@ -142,8 +147,8 @@ async def create_image_run(session, project, body, *, commit=True, retry_of=None
         from app.modules.image_decks.edit_jobs import create_edit_run
 
         return await create_edit_run(session, project, body)
-    if body.skill == "baoyu-slide-deck" and len(project.outline.pages) > 30:
-        raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
+    if len(project.outline.pages) > profile.max_pages:
+        raise HTTPException(422, f"当前生成方式最多支持 {profile.max_pages} 页")
     previous = retry_of.input if retry_of else {}
     image_config = previous.get("model_config") or model_config()
     text_config = previous.get("text_model_config") or skill_model_config()
@@ -214,7 +219,7 @@ async def create_image_run(session, project, body, *, commit=True, retry_of=None
             else:
                 continuation = candidate
     if (
-        body.skill == "codex-ppt"
+        sample_required
         and body.image_action not in {"sample", "review"}
         and not state.get("sample_approved")
         and not continuation
@@ -247,7 +252,7 @@ async def create_image_run(session, project, body, *, commit=True, retry_of=None
             targets = [p["id"] for p in state["pages"]]
         if (
             body.image_action != "review"
-            and body.skill == "codex-ppt"
+            and sample_required
             and (state.get("sample_approved") or continuation)
         ):
             targets = [t for t in targets if t != state.get("sample_id")]

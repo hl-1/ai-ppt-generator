@@ -10,6 +10,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.core.skill_catalog import is_image_method
 from app.engine.content.outline import OutlinePage
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.base import (
@@ -24,7 +25,7 @@ from app.infrastructure.llm.errors import (
     LLMUnavailableError,
 )
 from app.infrastructure.llm.factory import create_outline_generator
-from app.infrastructure.llm.skill import SKILL_METHODS, skill_model_config
+from app.infrastructure.llm.skill import skill_model_config
 from app.modules.agents.runtime import BudgetExhausted, execution_context
 from app.modules.outlines.errors import outline_failure, travel_service_issue
 from app.modules.outlines.inputs import project_input_signature
@@ -141,7 +142,7 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
         react = bool(
             execution_context.get() and execution_context.get().state.get("react_executor")
         )
-        if payload.generation_method in SKILL_METHODS:
+        if is_image_method(payload.generation_method):
             generator = ctx.get("skill_outline_generator") or create_outline_generator(
                 ctx.get("skill_chat_model"), generation_method=payload.generation_method
             )
@@ -151,7 +152,7 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
         from app.core.config import get_settings
 
         if (
-            payload.generation_method in SKILL_METHODS
+            is_image_method(payload.generation_method)
             and get_settings().image_content_pipeline_enabled
         ):
             from app.modules.agents.contracts import fingerprint
@@ -210,7 +211,7 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
                 },
             )
         if (
-            payload.generation_method in SKILL_METHODS
+            is_image_method(payload.generation_method)
             and get_settings().image_content_pipeline_enabled
             and not react
         ):

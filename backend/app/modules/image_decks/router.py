@@ -9,8 +9,16 @@ from fastapi.responses import StreamingResponse
 from PIL import Image
 from pptx import Presentation
 from pptx.util import Pt
+from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.core.skill_catalog import (
+    PresentationCapabilities,
+    is_image_method,
+    presentation_catalog,
+    requires_sample,
+    skill_catalog,
+)
 from app.infrastructure.llm.skill import skill_api_key
 from app.infrastructure.storage.media import load_image, media_key_from_url
 from app.modules.agents.schemas import RunCreate
@@ -22,7 +30,7 @@ from app.modules.image_decks.citations import (
     without_internal_refs,
 )
 from app.modules.image_decks.provider import api_key, validate_image
-from app.modules.image_decks.resources import INPUT_MODES, METHODS, styles
+from app.modules.image_decks.resources import styles
 from app.modules.image_decks.schemas import (
     ApplyImageEditRequest,
     ApproveRequest,
@@ -36,23 +44,41 @@ from app.modules.projects.router import OwnedProject
 router = APIRouter(tags=["image-decks"])
 
 
-@router.get("/design/generation-methods")
+class StyleOption(BaseModel):
+    id: str
+    name: str
+
+
+class GenerationOption(PresentationCapabilities):
+    id: str
+    description: str
+    default_style: str
+    styles: list[StyleOption]
+    input_modes: list[Literal["text", "document"]]
+    configured: bool
+
+
+@router.get("/design/generation-methods", response_model=list[GenerationOption])
 def generation_methods():
+    configured = bool(api_key()) and bool(skill_api_key())
     return [
         {
             "id": method,
-            "name": "Baoyu 幻灯片" if method == METHODS[0] else "Codex 图片 PPT",
+            "name": profile.name,
+            "description": skill_catalog()[method]["description"],
             "styles": styles(method),
-            "input_modes": INPUT_MODES[method],
-            "sample_required": method == "codex-ppt",
-            "configured": bool(api_key()) and bool(skill_api_key()),
+            "default_style": profile.default_style,
+            "input_modes": ["text", "document"],
+            "sample_required": profile.sample_required,
+            "max_pages": profile.max_pages,
+            "configured": configured,
         }
-        for method in METHODS
+        for method, profile in presentation_catalog().items()
     ]
 
 
 def ensure_image_project(project):
-    if project.generation_method not in METHODS:
+    if not is_image_method(project.generation_method):
         raise HTTPException(409, "当前项目使用原生可编辑页面")
 
 
@@ -115,7 +141,7 @@ async def get_image_deck(project: OwnedProject, session: SessionDep):
         targets = [p["id"] for p in state["pages"] if p["status"] != "ready"]
         if not targets and review_pending:
             targets = [p["id"] for p in state["pages"]]
-        if project.generation_method == "codex-ppt":
+        if requires_sample(project.generation_method):
             targets = [sid for sid in targets if sid != state.get("sample_id")]
         saved = await saved_candidates(
             session,
@@ -200,7 +226,7 @@ async def apply_image_edits(
 
 @router.post("/projects/{project_id}/image-deck/approve-sample")
 async def approve_sample(body: ApproveRequest, project: OwnedProject, session: SessionDep):
-    if project.generation_method != "codex-ppt":
+    if not requires_sample(project.generation_method):
         raise HTTPException(409, "当前生成方式无需确认样张")
     state = await editable_state(project, session, body.revision)
     if state.get("workflow_review") and state["workflow_review"].get("status") != "completed":
@@ -287,7 +313,7 @@ def export_images(project, format):
     from app.modules.agents.delivery_policy import automatic
 
     if (
-        project.generation_method == "codex-ppt"
+        requires_sample(project.generation_method)
         and not state.get("sample_approved")
         and not automatic(project)
     ):

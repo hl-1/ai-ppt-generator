@@ -10,7 +10,6 @@ from langchain_openai import ChatOpenAI
 from app.core.config import Settings, get_settings
 from app.core.model_selection import selected_unified_model
 
-SKILL_METHODS = frozenset({"baoyu-slide-deck", "codex-ppt"})
 DEEPSEEK_URL = "https://api.deepseek.com"
 DEEPSEEK_MODEL = "deepseek-flash"
 

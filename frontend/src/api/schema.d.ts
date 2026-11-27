@@ -2908,6 +2908,27 @@ export interface components {
             sample_version_id?: string | null;
             selection?: components["schemas"]["ImageSelection"] | null;
         };
+        /** GenerationOption */
+        GenerationOption: {
+            /** Name */
+            name: string;
+            /** Sample Required */
+            sample_required: boolean;
+            /** Max Pages */
+            max_pages: number;
+            /** Id */
+            id: string;
+            /** Description */
+            description: string;
+            /** Default Style */
+            default_style: string;
+            /** Styles */
+            styles: components["schemas"]["StyleOption"][];
+            /** Input Modes */
+            input_modes: ("text" | "document")[];
+            /** Configured */
+            configured: boolean;
+        };
         /**
          * Glow
          * @description 光晕：同心椭圆逐层加深，越靠中心越浓，用实色台阶逼近径向渐变。
@@ -3744,6 +3765,15 @@ export interface components {
             /** Input Hash */
             input_hash: string;
         };
+        /** PresentationCapabilities */
+        PresentationCapabilities: {
+            /** Name */
+            name: string;
+            /** Sample Required */
+            sample_required: boolean;
+            /** Max Pages */
+            max_pages: number;
+        };
         /** ProjectCreate */
         ProjectCreate: {
             /**
@@ -3759,9 +3789,8 @@ export interface components {
             /**
              * Generation Method
              * @default native
-             * @enum {string}
              */
-            generation_method: "native" | "baoyu-slide-deck" | "codex-ppt";
+            generation_method: "native" | string;
             /** Skill Style */
             skill_style?: string | null;
             travel_conditions?: components["schemas"]["TravelConditions-Input"] | null;
@@ -3830,9 +3859,8 @@ export interface components {
             /**
              * Generation Method
              * @default native
-             * @enum {string}
              */
-            generation_method: "native" | "baoyu-slide-deck" | "codex-ppt";
+            generation_method: string;
             /** Skill Style */
             skill_style?: string | null;
             report_brief?: components["schemas"]["ReportBrief"];
@@ -3898,6 +3926,7 @@ export interface components {
             skill_session?: {
                 [key: string]: unknown;
             };
+            readonly presentation: components["schemas"]["PresentationCapabilities"] | null;
         };
         /** ProjectPublic */
         ProjectPublic: {
@@ -3924,9 +3953,8 @@ export interface components {
             /**
              * Generation Method
              * @default native
-             * @enum {string}
              */
-            generation_method: "native" | "baoyu-slide-deck" | "codex-ppt";
+            generation_method: string;
             /** Skill Style */
             skill_style?: string | null;
             report_brief?: components["schemas"]["ReportBrief"];
@@ -3985,6 +4013,7 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            readonly presentation: components["schemas"]["PresentationCapabilities"] | null;
         };
         /**
          * ProjectThemeUpdate
@@ -3998,7 +4027,7 @@ export interface components {
         /** ProjectUpdate */
         ProjectUpdate: {
             /** Generation Method */
-            generation_method?: ("native" | "baoyu-slide-deck" | "codex-ppt") | null;
+            generation_method?: "native" | string | null;
             /** Skill Style */
             skill_style?: string | null;
             travel_conditions?: components["schemas"]["TravelConditions-Input"] | null;
@@ -4230,11 +4259,8 @@ export interface components {
         RunCreate: {
             /** Edit Targets */
             edit_targets?: components["schemas"]["ImageEditTarget"][];
-            /**
-             * Skill
-             * @enum {string}
-             */
-            skill: "outline-planning" | "slide-writing" | "slide-editing" | "flowchart-generation" | "deck-review" | "material-research" | "visual-assets" | "travel-planning" | "baoyu-slide-deck" | "codex-ppt";
+            /** Skill */
+            skill: string | ("outline-planning" | "slide-writing" | "slide-editing" | "flowchart-generation" | "deck-review" | "material-research" | "visual-assets" | "travel-planning");
             /** Execution Mode */
             execution_mode?: ("single" | "multi") | null;
             /**
@@ -4470,11 +4496,8 @@ export interface components {
         };
         /** SkillStart */
         SkillStart: {
-            /**
-             * Skill
-             * @enum {string}
-             */
-            skill: "baoyu-slide-deck" | "codex-ppt";
+            /** Skill */
+            skill: string;
             /** Request Key */
             request_key: string;
             /**
@@ -4736,6 +4759,13 @@ export interface components {
             message: string;
             /** Code */
             code?: string | null;
+        };
+        /** StyleOption */
+        StyleOption: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** TableBlock */
         TableBlock: {
@@ -8974,7 +9004,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["GenerationOption"][];
                 };
             };
         };

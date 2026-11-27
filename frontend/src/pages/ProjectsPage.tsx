@@ -11,7 +11,6 @@ import { relativeTime } from '@/lib/datetime'
 import { errorMessage } from '@/lib/errors'
 import { ThemeCover } from '@/render/ThemeCover'
 import { resolveTheme, type ThemeOverrides } from '@/render/themeOverrides'
-import { METHOD_NAMES } from '@/features/image-decks/api'
 
 export default function ProjectsPage() {
   const navigate = useNavigate()
@@ -96,7 +95,7 @@ function ProjectCard({
             <ThemeCover theme={theme} title={projectTitle(project)} />
           ) : (
             <div className="flex aspect-video flex-col justify-center bg-surface-soft px-6 text-center">
-              <p className="text-xs text-accent">{METHOD_NAMES[project.generation_method]}</p>
+              <p className="text-xs text-accent">{project.presentation?.name ?? project.generation_method}</p>
               <p className="mt-3 line-clamp-2 text-lg font-semibold">{projectTitle(project)}</p>
               <p className="mt-2 text-xs text-ink-muted">{project.skill_style} · 图片式页面</p>
             </div>
@@ -106,7 +105,7 @@ function ProjectCard({
           <p className="truncate pr-8 text-[15px] font-semibold tracking-tight">{projectTitle(project)}</p>
           {project.generation_method !== 'native' && (
             <p className="text-xs text-ink-muted">
-              {METHOD_NAMES[project.generation_method]} · {project.skill_style}
+              {project.presentation?.name ?? project.generation_method} · {project.skill_style}
             </p>
           )}
           <div className="flex items-center gap-2 text-xs text-ink-muted">

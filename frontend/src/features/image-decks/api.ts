@@ -6,22 +6,12 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { request } from '@/api/client'
+import type { components } from '@/api/schema'
 import { agentRunsKey, type AgentRun } from '@/features/agents/api'
 
-export type GenerationMethod = 'native' | 'baoyu-slide-deck' | 'codex-ppt'
-export const METHOD_NAMES: Record<GenerationMethod, string> = {
-  native: '标准可编辑',
-  'baoyu-slide-deck': 'Baoyu 幻灯片',
-  'codex-ppt': 'Codex 图片 PPT',
-}
-export interface GenerationOption {
-  id: Exclude<GenerationMethod, 'native'>
-  name: string
-  styles: { id: string; name: string }[]
-  input_modes: ('topic' | 'text' | 'document')[]
-  sample_required: boolean
-  configured: boolean
-}
+export type GenerationMethod = string
+export type GenerationOption = components['schemas']['GenerationOption']
+
 export function useGenerationMethods() {
   return useQuery({
     queryKey: ['generation-methods'],
@@ -90,6 +80,7 @@ export interface ImageDeck {
   text_model: string | null
   stale: boolean
   model: string
+  sample_required: boolean
   sample_id?: string
   auto_complete?: boolean
   sample_approved?: boolean

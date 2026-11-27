@@ -12,13 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_queue
 from app.api.sse import event_stream_response
+from app.core.skill_catalog import is_image_method, page_limit
 from app.engine.content.evidence import evidence_problem, prepare_page_plan
 from app.engine.content.image_outline import image_outline_page
 from app.engine.content.outline import OutlinePage
 from app.engine.layout.layout import load_layouts
 from app.engine.quality.topic_uniqueness import find_duplicate_topic_pages
 from app.infrastructure.database.session import get_session
-from app.infrastructure.llm.skill import SKILL_METHODS
 from app.modules.decks.service import invalidate_outline_slides
 from app.modules.outlines.errors import outline_failure
 from app.modules.outlines.inputs import migrate_outline_signature, outline_input_matches
@@ -39,6 +39,7 @@ from app.modules.outlines.schemas import (
 )
 from app.modules.projects.models import Project
 from app.modules.projects.router import OwnedProject
+from app.modules.projects.schemas import MAX_PAGE_COUNT
 from app.modules.projects.sources import prepare_outline_sources
 from app.modules.travel.planning import travel_context, travel_sections
 from app.modules.travel.research import current_research, is_travel
@@ -72,13 +73,10 @@ def _ensure_draft(outline: ProjectOutline) -> None:
 
 
 async def _validate_pages(project: Project, pages: list, session: AsyncSession) -> None:
-    from app.modules.projects.schemas import MAX_PAGE_COUNT
-
-    skill_mode = project.generation_method in SKILL_METHODS
-    limit = (
-        30
-        if project.generation_method == "baoyu-slide-deck"
-        else max(MAX_PAGE_COUNT, project.page_count if is_travel(project) else 0)
+    skill_mode = is_image_method(project.generation_method)
+    limit = page_limit(
+        project.generation_method,
+        max(MAX_PAGE_COUNT, project.page_count if is_travel(project) else 0),
     )
     if len(pages) > limit:
         raise HTTPException(422, f"大纲页数不能超过 {limit} 页")
@@ -355,7 +353,7 @@ async def update_outline(
     outline = _outline_or_404(project)
     _ensure_draft(outline)
     _ensure_revision(outline, body.revision)
-    if project.generation_method in SKILL_METHODS:
+    if is_image_method(project.generation_method):
         old_pages = {str(page["id"]): page for page in outline.pages}
         positions = {str(page.id): i for i, page in enumerate(body.pages, 1)}
         for page in body.pages:
@@ -379,7 +377,7 @@ async def update_outline(
             OutlinePage(**image_outline_page(page.model_dump()), layout_id="bullets")
             for page in body.pages
         ]
-        if project.generation_method in SKILL_METHODS
+        if is_image_method(project.generation_method)
         else [prepare_page_plan(page, sources, topic_mode=topic_mode) for page in body.pages]
     )
     await invalidate_outline_slides(
@@ -395,7 +393,7 @@ async def update_outline(
     from app.core.config import get_settings
 
     prepare = (
-        project.generation_method in SKILL_METHODS and get_settings().image_content_pipeline_enabled
+        is_image_method(project.generation_method) and get_settings().image_content_pipeline_enabled
     )
     if prepare:
         outline.content_preparation = {"status": "preparing", "prepared_pages": 0}
@@ -430,8 +428,9 @@ async def confirm_outline(
     queue: QueueDep,
 ) -> ProjectOutline:
     outline = _outline_or_404(project)
-    if project.generation_method == "baoyu-slide-deck" and len(outline.pages) > 30:
-        raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
+    limit = page_limit(project.generation_method, MAX_PAGE_COUNT)
+    if is_image_method(project.generation_method) and len(outline.pages) > limit:
+        raise HTTPException(422, f"当前生成方式最多支持 {limit} 页")
     _ensure_draft(outline)
     _ensure_revision(outline, body.revision)
     if not outline_input_matches(project, outline.input_signature):
@@ -445,7 +444,7 @@ async def confirm_outline(
         outline.input_signature = migrated
     pages = [*map(_page_from_dict, outline.pages)]
     await _validate_pages(project, pages, session)
-    if project.generation_method not in SKILL_METHODS and any(
+    if not is_image_method(project.generation_method) and any(
         source.kind == "topic" for source in project.sources
     ):
         duplicates = find_duplicate_topic_pages(pages, travel_mode=is_travel(project))
@@ -463,7 +462,7 @@ async def confirm_outline(
     project.status = "outline_ready"
     from app.modules.image_decks.preparation_jobs import react_preparation_enabled
 
-    if project.generation_method in SKILL_METHODS and react_preparation_enabled():
+    if is_image_method(project.generation_method) and react_preparation_enabled():
         from app.modules.image_decks.preparation_jobs import start_react_preparation
 
         await start_react_preparation(session, project)

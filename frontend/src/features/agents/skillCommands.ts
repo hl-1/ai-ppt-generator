@@ -1,11 +1,10 @@
 import type { ProjectDetail } from '@/features/projects/types'
 
-export const PRESENTATION_SKILLS = [
-  { name: 'baoyu-slide-deck', label: 'Baoyu Slide Deck', description: '选择视觉风格，逐页生成 PPT', source: '内置' },
-  { name: 'codex-ppt', label: 'Codex PPT', description: '确认代表样张，统一生成整套 PPT', source: '内置' },
-] as const
-
-export type PresentationSkill = typeof PRESENTATION_SKILLS[number]['name']
+export interface PresentationSkill {
+  id: string
+  name: string
+  description: string
+}
 
 export interface SkillSession {
   id: string
@@ -22,12 +21,16 @@ export function skillSession(project: ProjectDetail): SkillSession | null {
   return project.skill_session?.id ? project.skill_session as unknown as SkillSession : null
 }
 
-export function parseSkillCommand(value: string): { skill: PresentationSkill; instruction: string } | null {
-  const match = value.trimStart().match(/^\/(baoyu-slide-deck|codex-ppt)(?:\s+([\s\S]*))?$/)
-  return match ? { skill: match[1] as PresentationSkill, instruction: (match[2] ?? '').trim() } : null
+export function parseSkillCommand(
+  value: string,
+  skills: readonly PresentationSkill[],
+): { skill: string; instruction: string } | null {
+  const match = value.trimStart().match(/^\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?:\s+([\s\S]*))?$/)
+  if (!match || !skills.some(({ id }) => id === match[1])) return null
+  return { skill: match[1], instruction: (match[2] ?? '').trim() }
 }
 
-export function matchingSkills(value: string) {
+export function matchingSkills(value: string, skills: readonly PresentationSkill[]) {
   const match = value.trimStart().match(/^\/([^\s]*)$/)
-  return match ? PRESENTATION_SKILLS.filter((skill) => skill.name.startsWith(match[1])) : []
+  return match ? skills.filter(({ id }) => id.startsWith(match[1])) : []
 }

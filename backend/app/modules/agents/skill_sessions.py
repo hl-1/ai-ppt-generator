@@ -4,12 +4,12 @@ import copy
 import re
 import uuid
 from datetime import datetime
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.core.skill_catalog import PresentationSkill, page_limit
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.orchestrator import assert_admission
 from app.modules.image_decks.resources import selected_style, styles
@@ -19,7 +19,6 @@ from app.modules.projects.schemas import ProjectCreate, ProjectDetail, TextSourc
 from app.modules.projects.sources import add_text_source
 
 router = APIRouter(tags=["skills"])
-PresentationSkill = Literal["baoyu-slide-deck", "codex-ppt"]
 
 
 class SkillStart(BaseModel):
@@ -75,8 +74,11 @@ def start_options(body: SkillStart):
     page_count = body.page_count
     if command_auto and (count := re.search(r"(?<!\d)(\d{1,3})\s*页", command)):
         page_count = int(count[1])
-        if not 5 <= page_count <= 20:
-            raise HTTPException(422, "自动整稿支持 5–20 页")
+    limit = min(20, page_limit(body.skill, 20))
+    if auto_generate and not 5 <= page_count <= limit:
+        raise HTTPException(422, f"自动整稿支持 5–{limit} 页")
+    if not auto_generate:
+        page_count = min(page_count, page_limit(body.skill, 80))
     try:
         named_style = next(
             (
@@ -255,7 +257,7 @@ async def reply_skill(body: SkillReply, project: OwnedProject, session: SessionD
         message(state, "user", match["name"])
         ask(state, "pages")
     else:
-        limit = 30 if state["skill"] == "baoyu-slide-deck" else 80
+        limit = page_limit(state["skill"], 80)
         if value in {"auto", "自动", "自动规划", "AI 自动规划"}:
             project.page_count_mode = "auto"
             project.outline_proposal = {"required": True}

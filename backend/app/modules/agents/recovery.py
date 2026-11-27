@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from app.core.skill_catalog import is_image_method
 from app.modules.agents.budgets import workflow_limits
 from app.modules.agents.models import AgentCall, AgentDependency, AgentRun
 
@@ -101,11 +102,7 @@ async def recovery_plan(session, project, root):
         return blocked("inputs_changed", "大纲、资料或风格已更新，请按当前输入重新发起", "restart")
     if not root.input.get("preparation_only") and not root.input.get("workflow_phase"):
         latest = (project.image_deck or {}).get("workflow_review", {}).get("run_id")
-        if (
-            root.skill_name in {"codex-ppt", "baoyu-slide-deck"}
-            and latest
-            and latest != str(root.id)
-        ):
+        if is_image_method(root.skill_name) and latest and latest != str(root.id):
             return blocked("superseded", "已有后续图片任务，请使用最新任务的结果")
     active = await session.scalar(
         select(AgentRun.id).where(

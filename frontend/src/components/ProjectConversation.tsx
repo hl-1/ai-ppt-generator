@@ -303,7 +303,7 @@ export function OutlineConversation({
                 <div className="space-y-2 p-4">
                   <Button className="w-full" disabled={!!confirmBlockedReason || launching} onClick={() => void confirm()}>
                     {launching ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
-                    {launching ? '正在启动…' : project.generation_method === 'codex-ppt' ? '确认方案并生成样张' : '确认方案并生成 PPT'}
+                    {launching ? '正在启动…' : project.presentation?.sample_required ? '确认方案并生成样张' : '确认方案并生成 PPT'}
                   </Button>
                   <Button variant="ghost" className="w-full" disabled={reviewStatus.busy || launching} onClick={() => composerRef.current?.focus()}>
                     调整方案

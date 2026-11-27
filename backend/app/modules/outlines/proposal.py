@@ -14,11 +14,11 @@ from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
 from app.core.config import get_settings
+from app.core.skill_catalog import is_image_method, page_limit
 from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient, chat_api_key, create_chat_model
 from app.infrastructure.llm.errors import LLMNotConfiguredError
 from app.infrastructure.llm.skill import (
-    SKILL_METHODS,
     create_skill_chat_model,
     skill_api_key,
 )
@@ -236,7 +236,7 @@ def proposal_payload(project: Project) -> dict:
         "style": project.skill_style or project.theme_id,
         "page_count_mode": project.page_count_mode,
         "previous_proposal": project.outline_proposal.get("previous_proposal"),
-        "page_count_limit": 30 if project.generation_method == "baoyu-slide-deck" else 80,
+        "page_count_limit": page_limit(project.generation_method, 80),
         "instructions": [item["content"] for item in project.instructions],
         "travel_conditions": project.travel_conditions,
         "sections": [{**section, "text": section["text"][:budget]} for section in sections],
@@ -265,7 +265,7 @@ async def generate_outline_proposal(worker: dict, project_id: str, job_id: str):
             chat = worker.get("proposal_chat")
             if chat is None:
                 settings = get_settings()
-                if method in SKILL_METHODS:
+                if is_image_method(method):
                     model = worker.get("skill_chat_model") or create_skill_chat_model()
                     key = skill_api_key()
                 else:

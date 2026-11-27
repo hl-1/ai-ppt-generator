@@ -1,95 +1,95 @@
-"""Read pinned third-party resources; executable tools remain application-owned."""
+"""Load and freeze a picture Skill's design resources for the shared workflow."""
 
 import hashlib
 import json
-from functools import lru_cache
+from functools import cache
+from pathlib import Path
 
 from app.core.paths import SHARED_DIR
+from app.core.skill_catalog import (
+    ImageDeckProfile,
+    is_image_method,
+    presentation_catalog,
+    skill_catalog,
+)
 
-METHODS = ("baoyu-slide-deck", "codex-ppt")
-# These adapters turn supplied material into slide images; topic research belongs to native mode.
-INPUT_MODES = {method: ["text", "document"] for method in METHODS}
-ROOT = SHARED_DIR / "third-party-skills"
-BAOYU_NAMES = {
-    "blueprint": "技术蓝图",
-    "chalkboard": "黑板教学",
-    "corporate": "商务专业",
-    "minimal": "极简",
-    "sketch-notes": "手绘笔记",
-    "hand-drawn-edu": "手绘教学",
-    "watercolor": "水彩",
-    "dark-atmospheric": "深色氛围",
-    "notion": "Notion 清爽",
-    "bold-editorial": "大胆杂志",
-    "editorial-infographic": "信息图杂志",
-    "fantasy-animation": "奇幻动画",
-    "intuition-machine": "技术信息图",
-    "pixel-art": "像素艺术",
-    "scientific": "科学研究",
-    "vector-illustration": "矢量插画",
-    "vintage": "复古",
-}
+VENDORED_ROOT = SHARED_DIR / "third-party-skills"
 
 
-@lru_cache
-def styles(method: str) -> list[dict]:
-    if method not in METHODS:
+def _profile(method: str) -> ImageDeckProfile:
+    profile = presentation_catalog().get(method)
+    if profile is None:
         raise ValueError("未知图片式生成方式")
-    directory = ROOT / method / "references"
-    if method == "baoyu-slide-deck":
-        directory /= "styles"
+    return profile
+
+
+def _root(method: str, profile: ImageDeckProfile) -> Path:
+    base = VENDORED_ROOT if profile.resource_root == "vendored" else SHARED_DIR / "skills"
+    return _resource_path(base, method)
+
+
+def _resource_path(root: Path, name: str) -> Path:
+    path = (root / name).resolve()
+    if not path.is_relative_to(root.resolve()):
+        raise ValueError(f"风格资源超出 Skill 目录：{name}")
+    return path
+
+
+@cache
+def styles(method: str) -> list[dict]:
+    profile = _profile(method)
+    directory = _resource_path(_root(method, profile), profile.style_directory)
     return [
-        {"id": p.stem, "name": BAOYU_NAMES.get(p.stem, p.stem)}
+        {"id": p.stem, "name": profile.style_names.get(p.stem, p.stem)}
         for p in sorted(directory.glob("*.md"))
+        if p.is_file()
     ]
 
 
 def selected_style(method: str, style: str | None) -> str:
-    default = "blueprint" if method == "baoyu-slide-deck" else "清爽专业风"
-    value = style or default
+    value = style or _profile(method).default_style
     if value not in {item["id"] for item in styles(method)}:
         raise ValueError("所选风格不属于当前生成方式")
     return value
 
 
-@lru_cache
+@cache
 def bundle(method: str, style: str | None) -> dict:
+    profile = _profile(method)
+    root = _root(method, profile)
     style = selected_style(method, style)
-    files = (
-        [
-            f"references/styles/{style}.md",
-            "references/analysis-framework.md",
-            "references/outline-template.md",
-            "references/layouts.md",
-            "references/content-rules.md",
-            "references/base-prompt.md",
-            "references/design-guidelines.md",
+    style_file = f"{profile.style_directory}/{style}.md"
+    sections = {
+        phase: [
+            section.model_dump(exclude_none=True)
+            for section in getattr(profile, f"{phase}_resources")
         ]
-        if method == "baoyu-slide-deck"
-        else [
-            f"references/{style}.md",
-            "docs/outline-style-and-sample.md",
-            "docs/slide-generation-and-subagents.md",
-            "docs/user-supplied-assets.md",
-            "docs/project-assembly-and-reporting.md",
-        ]
+        for phase in ("outline", "design")
+    }
+    files = {style_file, *(section["file"] for rules in sections.values() for section in rules)}
+    resources = {
+        name: _resource_path(root, name).read_text(encoding="utf-8") for name in sorted(files)
+    }
+    version = skill_catalog()[method]["version"]
+    manifest = (
+        json.loads((VENDORED_ROOT / "manifest.json").read_text())
+        if profile.resource_root == "vendored"
+        else {"commit": None, "adapter_version": version}
     )
-    resources = {name: (ROOT / method / name).read_text(encoding="utf-8") for name in files}
-    manifest = json.loads((ROOT / "manifest.json").read_text())
-    content_hash = hashlib.sha256(json.dumps(resources, sort_keys=True).encode()).hexdigest()
+    payload = {"resources": resources, "sections": sections}
     return {
         "method": method,
         "style": style,
         "commit": manifest["commit"],
         "adapter_version": manifest["adapter_version"],
-        "content_hash": content_hash,
-        "resources": resources,
-        "style_text": resources[files[0]],
+        "content_hash": hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
+        **payload,
+        "style_text": resources[style_file],
     }
 
 
 def outline_rules(method: str, style: str | None) -> str:
-    if method not in METHODS:
+    if not is_image_method(method):
         return ""
     value = bundle(method, style)
     from app.modules.agents.runtime import execution_context
@@ -121,38 +121,25 @@ def outline_rules(method: str, style: str | None) -> str:
 
 
 def planning_resources(value: dict, phase: str = "design") -> dict:
-    """Use relevant design sections; CLI, packaging and dispatch belong to the app."""
-    resources = value["resources"]
-    if value["method"] == "baoyu-slide-deck":
-        names = (
-            ["references/analysis-framework.md", "references/content-rules.md"]
-            if phase == "outline"
-            else [
-                "references/analysis-framework.md",
-                "references/outline-template.md",
-                "references/layouts.md",
-                "references/content-rules.md",
-                "references/design-guidelines.md",
-            ]
-        )
-        result = {name: resources[name] for name in names if name in resources}
-        if phase != "outline" and "references/base-prompt.md" in resources:
-            result["references/base-prompt.md"] = resources["references/base-prompt.md"].split(
-                "## STYLE_INSTRUCTIONS", 1
-            )[0]
-        return result
+    """Apply the frozen phase projection. Older runs already contain the source texts."""
+    if "sections" in value:
+        sections = value["sections"][phase]
+    else:
+        profile = _profile(value["method"])
+        sections = [
+            section.model_dump(exclude_none=True)
+            for section in getattr(profile, f"{phase}_resources")
+        ]
     result = {}
-    for name, text in resources.items():
-        if name == "docs/outline-style-and-sample.md":
-            result[name] = text.split("## Generate One Sample Slide For Approval")[0]
-        elif phase != "outline" and name == "docs/slide-generation-and-subagents.md":
-            start = text.find("Use a structured visual brief")
-            result[name] = (
-                text[start:].split("## Parallel Slide Generation")[0] if start >= 0 else text
-            )
-        elif phase != "outline" and name == "docs/project-assembly-and-reporting.md":
-            result[name] = (
-                "## Quality Check And Repair"
-                + text.split("## Quality Check And Repair", 1)[-1].split("## Assembly")[0]
-            )
+    for section in sections:
+        name = section["file"]
+        if name not in value["resources"]:
+            continue
+        text = value["resources"][name]
+        start = section.get("from_marker")
+        if start and (index := text.find(start)) >= 0:
+            text = text[index:]
+        if end := section.get("before_marker"):
+            text = text.split(end, 1)[0]
+        result[name] = text
     return result

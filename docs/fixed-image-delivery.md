@@ -1,6 +1,6 @@
 # 图片 Skill 固定工作流
 
-`codex-ppt` 和 `baoyu-slide-deck` 共用 `fixed-image-v1`。自动整稿支持固定 5–20 页，从提交材料计时，到完整 PPTX 通过校验并可下载为止。
+所有登记为 `image-deck` 的 PPT Skill 共用 `fixed-image-v1`。自动整稿支持固定 5–20 页，并受各 Skill 页数上限约束。计时从提交材料开始，到完整 PPTX 通过校验并可下载为止。
 
 ## 自动整稿
 
@@ -23,7 +23,7 @@ flowchart LR
   Q --> F["全部页通过：装配、回读、发布"]
 ```
 
-- 原始入口输入 `/codex-ppt 自动生成整稿，20 页，清爽专业风。材料：……`。两种 Skill 都支持自动模式。前端最多并发上传 3 个文件，再调用 `POST /projects/{id}/skill-session/submit`。随首次提交发送的时间戳将上传计入时钟，先建空会话的项目从材料提交接口起算。重放沿用同一次交付。
+- 原始入口输入 `/codex-ppt 自动生成整稿，20 页，清爽专业风。材料：……`。同一命令可用于任意已登记的图片 Skill。前端最多并发上传 3 个文件，再调用 `POST /projects/{id}/skill-session/submit`。随首次提交发送的时间戳将上传计入时钟，先建空会话的项目从材料提交接口起算。重放沿用同一次交付。
 - 配置的文本、图片槽默认各 10，Worker 默认至少 21 个 job 槽。准入按任务页数分配两类槽位，用 PostgreSQL 事务锁防止同时提交时重复分配。已有自动交付占用其分配槽位直至终止或到期。估算或空闲容量不足时返回原因，项目和材料仍可继续使用。
 - 自动模式使用指定风格，首个通过视觉审核的实际页面用于预览。预览与后续页面生成并行。交互模式仍可单独生成和确认样张，只有目标页进入样张正文范围。
 - 内容批次可以先于整稿规划审核完成。逐页文案审核消费当前批次文案、源证据和对应规划意见。只有相关页面等跨页审核，其余页面各自进入生图。每个跨页审核绑定 `approval_runs[page_id]` 的准确版本。
@@ -42,7 +42,7 @@ flowchart LR
 | `worker/isolation.py` | 调度、共享依据投影、批准内容和构图投影直接在 worker 执行；付费模型/图片任务保留进程隔离。 |
 
 正常路径：`注入冻结 Skill 与当前输入 → 当前阶段 Tool → 校验并保存 → 唤醒下游`。
-两种 Skill 的制作规范沿用现有版本；历史任务继续使用创建时冻结的执行策略。
+各 Skill 的制作规范、风格和分阶段参考资料随任务冻结。接入方式见 [图片 Skill 接入](image-deck-skills.md#接入图片-skill)。
 
 ## 防循环与期限
 
@@ -116,7 +116,7 @@ SKILL_DELIVERY_REASONING_EFFORT=medium
 
 ## 验证边界
 
-两种 Skill 的 20 页回归使用脚本供应商，覆盖一次跨页审核、10 路图片并发、容量拒绝、确认单页重发和完整 PPTX 鉴权下载。固定工作流、Skill 会话及恢复回归共 42 项通过。扩展回归有两项旧链路测试失败，修改前的版本可复现。真实端到端目标为 P95 ≤ 600 秒。阶段预算、历史基线和验收口径见 [图片生成性能](image-generation-performance.md)。
+固定工作流回归使用确定性供应商，覆盖 20 页完整交付、跨页审核、容量拒绝及单页未知结果处理。测试中临时登记第三个 Skill，通过同一 API 从材料提交生成 20 页 PPTX 并校验鉴权下载。真实供应商端到端目标为 P95 ≤ 600 秒，仍需量测。阶段预算与验收口径见 [图片生成性能](image-generation-performance.md)。
 
 ```sh
 backend/.venv/bin/python scripts/test_local.py -q tests/test_fixed_image_delivery.py tests/test_skill_sessions.py

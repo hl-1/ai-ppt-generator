@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_queue
+from app.core.skill_catalog import page_limit
 from app.engine.layout.theme import (
     Theme,
     dump_overrides,
@@ -96,8 +97,9 @@ async def create_project(
             body.skill_style = selected_style(body.generation_method, body.skill_style)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
-        if body.generation_method == "baoyu-slide-deck" and body.page_count > 30:
-            raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
+        limit = page_limit(body.generation_method, MAX_PAGE_COUNT)
+        if body.page_count > limit:
+            raise HTTPException(422, f"当前生成方式最多支持 {limit} 页")
     else:
         body.skill_style = None
 
@@ -165,8 +167,9 @@ async def update_project(
             )
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
-        if method == "baoyu-slide-deck" and (body.page_count or project.page_count) > 30:
-            raise HTTPException(422, "Baoyu 幻灯片最多支持 30 页")
+        limit = page_limit(method, MAX_PAGE_COUNT)
+        if (body.page_count or project.page_count) > limit:
+            raise HTTPException(422, f"当前生成方式最多支持 {limit} 页")
     else:
         data["skill_style"] = None
     limit = max(MAX_PAGE_COUNT, project.page_count if is_travel(project) else 0)
