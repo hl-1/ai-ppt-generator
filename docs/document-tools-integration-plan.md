@@ -12,7 +12,8 @@
 
 能力分工如下：
 
-- AI 负责理解用户要求、组织内容、选择操作和判断结果。
+- Agent 负责理解用户要求、组织内容，并按 Skill 指导选择工具和判断结果。
+- Skill 定义何时启动文档流程、各类任务的工具调用顺序、交付标准和失败处理。
 - 文件处理组件负责实际读取、创建、修改、转换和渲染文件。
 - Tool 接口负责校验参数、调用组件并返回执行结果。
 - 检查流程负责验证内容和排版，必要时让 AI 调用工具修正。
@@ -107,7 +108,8 @@ check_document(file_id, checks)
 ```mermaid
 flowchart TD
     A[用户提出文档要求] --> B[项目现有 AI Agent]
-    B --> C[文档 Tools]
+    S[文档工作流 Skill] -->|提供流程与验收规则| B
+    B -->|按任务调用| C[文档 Tools]
     C --> D[独立文档核心]
     D --> E[开源库和本地程序]
     E --> F[生成文件和页面预览]
@@ -121,7 +123,7 @@ flowchart TD
 
 ### 4.1 接入层
 
-第一阶段接入当前项目已有的 AI Tool 调用流程。
+第一阶段通过文档 Skill 接入当前项目已有的 Agent 和 Tool 调用流程。
 
 需要跨项目或跨客户端调用时，再增加：
 
@@ -138,22 +140,31 @@ Tool 是具体功能接口，MCP 是暴露和调用工具的一种标准协议�
 - 本地开发复用共享中间件，新增资源遵守项目数据库、Key 前缀和存储路径隔离规则。
 - 第一阶段无需新增搜索引擎或其他中间件。
 
-## 5. 完整任务流程
+## 5. 文档 Skill 与任务流程
 
-以“把材料整理成 Word 报告，同时提供 PDF”为例：
+第一阶段设计一个 `document-workflow` Skill，覆盖 Word 和 PDF 的任务。用户要求读取、创建、局部编辑、转换或预览文档时，Agent 按请求和当前入口选择 Skill。如果用户上传 Word 或 PDF 是为了制作 PPT，继续走现有 PPT 流程。
 
-1. `read_document` 读取材料，保留章节、表格及出处。
-2. AI 整理报告结构和正文，选择模板。
-3. `create_document` 使用 python-docx 或 Pandoc 生成 Word。
-4. LibreOffice 导出 PDF，Poppler 生成页面图片。
-5. 程序检查章节、表格、文件是否完整。
-6. 支持图片输入的模型查看实际页面，判断排版问题。
-7. 发现问题后调用编辑工具调整，再次预览。
-8. 返回最终文件、预览和未解决问题说明。
+实施时在 `shared/skills/document-workflow/SKILL.md` 编写触发条件、调用顺序、检查项和停止条件。沿用现有目录登记技能版本、工具列表和输出契约。[Skill 目录](../shared/skills/catalog.json) · [Skill 加载器](../backend/app/modules/agents/skills.py)
 
-“生成后查看，再修正”是获得可用文档效果的关键。
+Agent 只能调用已注册、Skill 已声明且当前角色有权限的工具。文件归属及版本由后端校验。[角色工具权限](../backend/app/modules/agents/registry.py)
 
-视觉检查需要把实际页面图片交给支持图片输入的模型。只返回图片路径，模型无法判断页面内容。
+### 5.1 按任务选择工具
+
+| 用户任务 | Skill 指导的调用顺序 |
+| --- | --- |
+| 读文档、摘要或问答 | `read_document` 读取所需范围，回答时标注段落或页码。 |
+| 根据材料生成 Word 报告 | `read_document` → 整理内容并选模板 → `create_document` → 检查和预览。用户同时要 PDF 时，用 `convert_document` 导出，并对同一版本的 PDF 生成预览。 |
+| 修改现有 Word | `read_document` 获取目标对象和版本 → `edit_document` 按版本提交指定修改 → 检查差异并预览新版本。遇到版本冲突时重新读取并核对修改目标。 |
+| 转换格式或处理 PDF 页面 | `convert_document` 或 `process_pdf` → `check_document` 核对内容、页数或页序，按需预览。 |
+| 只看排版 | `render_document` 生成指定页的预览。 |
+
+### 5.2 检查、修正和交付
+
+1. 对生成或修改的文档，先用 `check_document` 核对文件可读性、应有的章节和表格。局部编辑还要检查变更是否在用户指定范围内。
+2. 用 `render_document` 渲染实际页面，将页图传给支持图片输入的模型，检查缺字、溢出和表格截断。视觉能力不可用时，交付可用预览并标明未做视觉检查。
+3. 对可修正的问题调用 `edit_document`，对新版本重新转换、渲染和检查。通过检查、达到修正预算或确认工具无法继续处理时结束，返回文件版本、预览、检查状态和未解决的问题。
+
+缺指定材料或无法唯一确定编辑位置时，请用户补充。工具报告格式或操作不支持时，说明缺少的能力。应用层记录检查结果和对应版本，据此区分检查通过、部分完成和失败。
 
 普通需求先使用固定 Tool 覆盖。更灵活的临时处理，可在后续阶段评估增加受控 Python 脚本执行能力。
 
@@ -169,6 +180,7 @@ Tool 是具体功能接口，MCP 是暴露和调用工具的一种标准协议�
 | PPTX 生成与导出 | [export.py](../backend/app/modules/decks/router/export.py) | 复用导出与回读检查能力 |
 | PPTX 页面预览 | [preview.py](../backend/app/engine/pptx/preview.py) | 将 LibreOffice 和 Poppler 调用整理为通用渲染适配器 |
 | AI Tool 执行与结果模型 | [runtime.py](../backend/app/modules/agents/runtime.py) | 复用工具调用、预算控制和结果返回机制 |
+| Skill 加载与工具权限 | [skills.py](../backend/app/modules/agents/skills.py)、[registry.py](../backend/app/modules/agents/registry.py) | 接入文档流程指令、版本和角色工具权限 |
 | 图片 OCR | [ocr 模块](../backend/app/infrastructure/ocr/__init__.py) | 复用本地识别基础；扫描版 PDF 尚需接通逐页处理 |
 | 依赖管理 | [pyproject.toml](../backend/pyproject.toml) | 已包含 python-docx、pdfplumber、python-pptx 等依赖 |
 
@@ -180,14 +192,14 @@ Tool 是具体功能接口，MCP 是暴露和调用工具的一种标准协议�
 - Pandoc 格式转换。
 - PDF 页面操作和表单处理。
 - 统一文档 Tool 接口。
-- 生成后的检查和修正流程。
+- 文档 Skill 与生成后的检查和修正流程。
 - Excel 支持以及扫描版 PDF OCR。
 
 ## 7. 分阶段实施
 
 | 阶段 | 实施内容 | 完成后能做什么 |
 | --- | --- | --- |
-| 第一阶段 Word 和 PDF | 接通读取、创建、简单编辑、转换、预览和检查 | 上传材料，让 AI 生成或修改 Word，并导出 PDF |
+| 第一阶段 Word 和 PDF | 接入文档 Skill，接通读取、创建、简单编辑、转换、预览和检查 | 上传材料，让 AI 按任务选择工具，生成或修改 Word，并导出 PDF |
 | 第二阶段 PPT、Excel 和 OCR | 整合现有 PPT 能力，增加 Excel 和扫描件处理 | 处理常用办公文件和扫描材料 |
 | 第三阶段跨项目复用 | 提供稳定 API、MCP、模板管理和批量任务 | 多个项目、多个 AI 客户端共用同一套工具 |
 
@@ -204,6 +216,7 @@ Tool 是具体功能接口，MCP 是暴露和调用工具的一种标准协议�
 - 生成文件能否被目标办公软件打开。
 - 渲染后的页面是否有文字溢出、缺字、表格截断等问题。
 - 失败和取消后能否返回明确结果并清理本次临时资源。
+- 核对 Skill 的实际调用记录。摘要任务只读取，局部编辑先读取版本再修改，生成任务记录检查结果。视觉检查不可用或达到修正预算时，交付状态如实反映已完成的步骤。
 
 后续阶段再加入扫描件识别、复杂 PPT 和公式工作簿样例。
 
@@ -247,7 +260,7 @@ Codex 专用文档接口和当前环境中的专用文档引擎，其独立使�
 
 ## 9. 推荐起步范围
 
-先完成 Word 和 PDF 的完整流程：
+先由 `document-workflow` Skill 接通 Word 和 PDF 的完整流程：
 
 ```text
 读取材料 → AI 整理内容 → 创建或修改 Word
