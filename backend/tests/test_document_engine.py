@@ -11,6 +11,24 @@ from app.core.paths import FONTS_DIR
 from app.engine.documents.common import DocumentError
 from app.engine.documents.pdf import PdfOptions, open_pdf, pdf_info, process_pdf
 from app.engine.documents.render import DocumentRenderer
+from app.engine.documents.scan import fill_scanned_pages
+from app.engine.documents.sheets import (
+    BookContent,
+    BookSheet,
+    CellEdit,
+    create_sheet,
+    edit_sheet,
+    sheet_info,
+    sheet_structure,
+)
+from app.engine.documents.slides import (
+    SlideContent,
+    SlideEdit,
+    SlidesContent,
+    create_slides,
+    edit_slides,
+    slides_info,
+)
 from app.engine.documents.word import (
     Block,
     ReplaceText,
@@ -19,6 +37,7 @@ from app.engine.documents.word import (
     edit_word,
     word_info,
 )
+from app.infrastructure import ocr
 
 
 def pdf_fixture(*labels):
@@ -134,4 +153,72 @@ async def test_real_chinese_report_and_markdown(tmp_path):
     assert "目录" in first and "巡查" in first and "项目档案" in first
     assert pdf_info(pdf, pages=[2])["pages"][0]["tables"]
     assert all(Image.open(BytesIO(page)).height > 900 for page in pages.values())
+    assert not list(tmp_path.iterdir())
+
+
+def test_excel_edit_keeps_formula_and_ppt_edit_targets_a_shape():
+    workbook = create_sheet(
+        BookContent(
+            sheets=[
+                BookSheet(
+                    name="预算", rows=[["费用", "金额"], ["设备", 120], ["合计", "=SUM(B2:B2)"]]
+                ),
+            ]
+        )
+    )
+    updated, _ = edit_sheet(
+        workbook, [CellEdit(sheet="预算", cell="B2", expected_value=120, value=150)]
+    )
+    rows = sheet_info(updated)["rows"]
+    assert rows[1][-1]["value"] == 150 and rows[2][-1]["value"] == "=SUM(B2:B2)"
+    assert sheet_structure(updated)["cached_formula_errors"] == []
+
+    deck = create_slides(
+        SlidesContent(
+            slides=[
+                SlideContent(title="计划", bullets=["保留目标"]),
+                SlideContent(title="总结", bullets=["保留"]),
+            ]
+        )
+    )
+    current = slides_info(deck)["slides"]
+    target = next(shape for shape in current[0]["shapes"] if "计划" in shape["paragraphs"])
+    edited, _ = edit_slides(
+        deck,
+        [
+            SlideEdit(
+                slide_id=current[0]["slide_id"],
+                shape_id=target["shape_id"],
+                old_text="计划",
+                new_text="复核",
+            )
+        ],
+    )
+    changed = slides_info(edited)["slides"]
+    assert changed[1] == current[1]
+    assert any("复核" in shape.get("paragraphs", []) for shape in changed[0]["shapes"])
+
+
+@pytest.mark.skipif(
+    not shutil.which("pdftoppm") or not ocr.available(),
+    reason="Requires Poppler and local OCR",
+)
+async def test_scanned_pdf_calls_local_ocr(tmp_path):
+    from PIL import ImageDraw, ImageFont
+    from reportlab.lib.utils import ImageReader
+
+    text = "Warehouse Review 2026"
+    image = Image.new("RGB", (1000, 360), "white")
+    ImageDraw.Draw(image).text((50, 65), text, fill="black", font=ImageFont.load_default(size=58))
+    output = BytesIO()
+    canvas = Canvas(output, pagesize=(500, 180))
+    canvas.drawImage(ImageReader(image), 0, 0, width=500, height=180)
+    canvas.showPage()
+    canvas.save()
+    data = output.getvalue()
+    result = pdf_info(data)
+    assert result["pages"][0]["text"] == ""
+    await fill_scanned_pages(result, data, DocumentRenderer(workspace=tmp_path))
+    assert result["pages"][0]["ocr"] == "recognized", result
+    assert text in result["pages"][0]["text"]
     assert not list(tmp_path.iterdir())

@@ -6,7 +6,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import String, cast, func, select
 
 from app.engine.documents.common import (
     MAX_FILE,
@@ -17,7 +17,7 @@ from app.engine.documents.common import (
 )
 from app.infrastructure.storage import get_storage
 from app.modules.documents.models import DocumentFile, DocumentRun
-from app.modules.documents.schemas import ACTIVE, FileInfo, RunInfo, RunRequest
+from app.modules.documents.schemas import ACTIVE, ConversationInfo, FileInfo, RunInfo, RunRequest
 from app.modules.documents.storage import file_key, preview_key, safe_filename
 from app.modules.projects.router import CurrentUser, QueueDep, SessionDep
 from app.worker.isolation import stop_key
@@ -142,7 +142,9 @@ async def start_run(
         )
     )
     if row is not None:
-        if row.request != request:
+        # Older runs predate plugin selection and conversation threading.
+        previous = {key: value for key, value in row.request.items() if key in request}
+        if {"plugin": "auto", "parent_run_id": None, **previous} != request:
             raise HTTPException(409, "该请求标识已用于其他任务")
     else:
         active = await session.scalar(
@@ -160,7 +162,7 @@ async def start_run(
             raise HTTPException(422, "请输入文档要求")
         if len(set(body.file_ids)) != len(body.file_ids):
             raise HTTPException(422, "请去掉重复的文件")
-        if body.mode != "create" and not body.file_ids:
+        if body.mode not in {"create", "auto"} and not body.file_ids:
             raise HTTPException(422, "请选择输入文件")
         if body.mode == "render" and len(body.file_ids) != 1:
             raise HTTPException(422, "每次请选择一个文档生成预览")
@@ -176,7 +178,20 @@ async def start_run(
             raise HTTPException(404, "输入文件不存在")
         if sum(item.size for item in files) > 64 * 1024**2:
             raise HTTPException(422, "一次任务的输入总大小不能超过 64 MB")
-        row = DocumentRun(user_id=current_user.id, request_key=body.request_key, request=request)
+        identifier = uuid.uuid4()
+        parent = None
+        if body.parent_run_id is not None:
+            parent = await _owned(session, current_user.id, body.parent_run_id)
+            if parent.status in ACTIVE:
+                raise HTTPException(409, "请等上一条任务完成后再继续")
+        request["conversation_id"] = (
+            str(identifier)
+            if parent is None
+            else (parent.request.get("conversation_id") or str(parent.id))
+        )
+        row = DocumentRun(
+            id=identifier, user_id=current_user.id, request_key=body.request_key, request=request
+        )
         session.add(row)
     await session.commit()
     await session.refresh(row)
@@ -187,6 +202,71 @@ async def start_run(
             # The worker reconciles committed requests if the immediate dispatch fails.
             pass
     return row
+
+
+@router.get("/conversations", response_model=list[ConversationInfo])
+async def list_conversations(session: SessionDep, current_user: CurrentUser):
+    root = func.coalesce(
+        DocumentRun.request["conversation_id"].astext, cast(DocumentRun.id, String)
+    )
+    partition = {"partition_by": root, "order_by": (DocumentRun.created_at, DocumentRun.id)}
+    ranked = (
+        select(
+            root.label("root"),
+            DocumentRun.id.label("run_id"),
+            DocumentRun.status,
+            DocumentRun.updated_at,
+            func.first_value(DocumentRun.request["instruction"].astext)
+            .over(**partition)
+            .label("title"),
+            func.row_number()
+            .over(
+                partition_by=root, order_by=(DocumentRun.created_at.desc(), DocumentRun.id.desc())
+            )
+            .label("position"),
+        )
+        .where(DocumentRun.user_id == current_user.id)
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(ranked)
+            .where(ranked.c.position == 1)
+            .order_by(ranked.c.updated_at.desc())
+            .limit(60)
+        )
+    ).all()
+    return [
+        ConversationInfo(
+            id=row.root,
+            run_id=row.run_id,
+            status=row.status,
+            updated_at=row.updated_at,
+            title=(row.title or "文件任务")[:100],
+        )
+        for row in rows
+    ]
+
+
+@router.get("/runs/{run_id}/conversation", response_model=list[RunInfo])
+async def get_conversation(run_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
+    latest = await _owned(session, current_user.id, run_id)
+    root = latest.request.get("conversation_id") or str(latest.id)
+    rows = list(
+        await session.scalars(
+            select(DocumentRun)
+            .where(
+                DocumentRun.user_id == current_user.id,
+                func.coalesce(
+                    DocumentRun.request["conversation_id"].astext, cast(DocumentRun.id, String)
+                )
+                == root,
+            )
+            .order_by(DocumentRun.created_at.desc(), DocumentRun.id.desc())
+            .limit(30)
+        )
+    )
+    return list(reversed(rows))
 
 
 @router.get("/runs/{run_id}", response_model=RunInfo)

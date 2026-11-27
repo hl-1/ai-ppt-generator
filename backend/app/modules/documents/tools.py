@@ -9,9 +9,25 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from app.engine.documents.common import MAX_PREVIEW, DocumentError, validate_file
+from app.engine.documents.common import MAX_PREVIEW, OFFICE_FORMATS, DocumentError, validate_file
 from app.engine.documents.pdf import PdfOptions, open_pdf, pdf_info, process_pdf
 from app.engine.documents.render import DocumentRenderer
+from app.engine.documents.scan import fill_scanned_pages
+from app.engine.documents.sheets import (
+    BookContent,
+    CellEdit,
+    create_sheet,
+    edit_sheet,
+    sheet_info,
+    sheet_structure,
+)
+from app.engine.documents.slides import (
+    SlideEdit,
+    SlidesContent,
+    create_slides,
+    edit_slides,
+    slides_info,
+)
 from app.engine.documents.word import (
     ReplaceText,
     WordContent,
@@ -59,6 +75,7 @@ class Workspace:
     visuals: dict[uuid.UUID, dict] = field(default_factory=dict)
     superseded: set[uuid.UUID] = field(default_factory=set)
     edits: int = 0
+    default_format: str = "docx"
 
     def snapshot(self):
         return {
@@ -125,21 +142,34 @@ class Workspace:
         }
 
     async def read_document(
-        self, file_id: uuid.UUID, offset: int = 0, pages: list[int] | None = None
+        self,
+        file_id: uuid.UUID,
+        offset: int = 0,
+        pages: list[int] | None = None,
+        sheet_name: str | None = None,
+        scan: bool = True,
     ):
-        """Read Word objects, PDF pages/tables/form fields, or Markdown with source locations."""
+        """Read sections, PDF pages, slides, or worksheet cells with source locations."""
         if offset < 0 or (offset and pages is not None):
             raise DocumentError("请提供非负偏移量或指定页码")
-        file, data = await self.load(file_id, "docx", "pdf", "md")
-        if file.format == "docx":
+        file, data = await self.load(file_id, *OFFICE_FORMATS, "pdf", "md", "txt")
+        if sheet_name and file.format != "xlsx":
+            raise DocumentError("只有 Excel 文件可以指定工作表")
+        if file.format == "xlsx":
+            result = await asyncio.to_thread(sheet_info, data, sheet_name=sheet_name, offset=offset)
+        elif file.format == "pptx":
+            result = await asyncio.to_thread(slides_info, data, offset=offset)
+        elif file.format == "docx":
             if pages is not None:
                 raise DocumentError("Word 使用段落偏移量读取")
             result = await asyncio.to_thread(word_info, data, offset=offset)
         elif file.format == "pdf":
             result = await asyncio.to_thread(pdf_info, data, pages=pages, offset=offset)
+            if scan:
+                await fill_scanned_pages(result, data, self.renderer)
         else:
             if pages is not None:
-                raise DocumentError("Markdown 使用行偏移量读取")
+                raise DocumentError("文本文件使用行偏移量读取")
             lines = data.decode("utf-8-sig").splitlines()
             selected = []
             remaining = 14000
@@ -157,11 +187,31 @@ class Workspace:
         return {**self.describe(file), **result}
 
     async def create_document(
-        self, content: WordContent, filename: str, template_id: uuid.UUID | None = None
+        self,
+        content: WordContent | BookContent | SlidesContent,
+        filename: str,
+        template_id: uuid.UUID | None = None,
     ):
-        """Create a DOCX from structured blocks, optionally using a supplied DOCX template."""
-        if any(item.file.format == "docx" for item in self.candidates.values()):
-            raise DocumentError("本次已创建 Word，请读取后修正现有候选")
+        """Create Word from blocks, Excel from sheets, or PPTX from slides."""
+        kind = (
+            "xlsx"
+            if isinstance(content, BookContent)
+            else ("pptx" if isinstance(content, SlidesContent) else "docx")
+        )
+        if kind != self.default_format:
+            raise DocumentError("内容格式与本次任务类型不匹配", "unsupported_format")
+        if any(item.file.format == kind for item in self.candidates.values()):
+            raise DocumentError("本次已创建文件，请读取后修正现有候选")
+        if kind != "docx":
+            if template_id:
+                raise DocumentError("此格式暂不支持样式参考文件")
+            if isinstance(content, BookContent):
+                data = await asyncio.to_thread(create_sheet, content)
+                detail = {"sheets": [sheet.name for sheet in content.sheets]}
+            else:
+                data = await asyncio.to_thread(create_slides, content)
+                detail = {"slide_count": len(content.slides)}
+            return self.add(filename, kind, data, {"kind": "created", **detail})
         template = (await self.load(template_id, "docx"))[1] if template_id else None
         images = {}
         for block in content.blocks:
@@ -183,9 +233,12 @@ class Workspace:
         )
 
     async def edit_document(
-        self, file_id: uuid.UUID, expected_version: int, operations: list[ReplaceText]
+        self,
+        file_id: uuid.UUID,
+        expected_version: int,
+        operations: list[ReplaceText | CellEdit | SlideEdit],
     ):
-        """Replace exact text in a previously read Word paragraph or cell."""
+        """Edit a previously read Word section, Excel cell, or PPT text box."""
         if not 1 <= len(operations) <= 24:
             raise DocumentError("每次修改需要 1–24 个明确的定位")
         if self.edits >= (3 if self.mode == "edit" else 2):
@@ -193,14 +246,21 @@ class Workspace:
         if file_id not in self.read_ids:
             raise DocumentError("修改前先读取目标的定位和版本", "read_required")
         if self.mode != "edit" and file_id not in self.candidates:
-            raise DocumentError("本次任务只能修正新生成的 Word", "edit_forbidden")
-        file, data = await self.load(file_id, "docx")
+            raise DocumentError("本次任务只能修正新生成的文件", "edit_forbidden")
+        file, data = await self.load(file_id, *OFFICE_FORMATS)
         if file.version != expected_version or file_id in self.superseded:
             raise DocumentError("版本已更新，请读取最新文件", "version_conflict")
-        output, changes = await asyncio.to_thread(edit_word, data, operations)
+        schema, editor = {
+            "docx": (ReplaceText, edit_word),
+            "xlsx": (CellEdit, edit_sheet),
+            "pptx": (SlideEdit, edit_slides),
+        }[file.format]
+        if not all(isinstance(operation, schema) for operation in operations):
+            raise DocumentError("修改定位类型与源文件格式不匹配")
+        output, changes = await asyncio.to_thread(editor, data, operations)
         self.edits += 1
         return self.add(
-            file.filename, "docx", output, {"kind": "edited", "changes": changes}, parent=file
+            file.filename, file.format, output, {"kind": "edited", "changes": changes}, parent=file
         )
 
     async def convert_document(
@@ -209,11 +269,11 @@ class Workspace:
         target_format: Literal["docx", "pdf"],
         template_id: uuid.UUID | None = None,
     ):
-        """Convert Markdown to DOCX/PDF or DOCX to PDF. A reference DOCX styles Markdown."""
-        file, data = await self.load(file_id, "md", "docx")
+        """Convert office files to PDF, or Markdown to Word/PDF with an optional DOCX template."""
+        file, data = await self.load(file_id, "md", *OFFICE_FORMATS)
         if file_id in self.superseded:
             raise DocumentError("请选择同一文档的最新版本", "version_conflict")
-        if (file.format, target_format) not in {("md", "docx"), ("md", "pdf"), ("docx", "pdf")}:
+        if target_format == "docx" and file.format != "md":
             raise DocumentError("支持 Markdown 转 Word/PDF 和 Word 转 PDF", "unsupported_format")
         if template_id and file.format != "md":
             raise DocumentError("样式参考文件仅用于 Markdown 转换")
@@ -221,7 +281,9 @@ class Workspace:
             template = (await self.load(template_id, "docx"))[1] if template_id else None
             data = await self.renderer.markdown_to_word(data, template)
         if target_format == "pdf":
-            data = await self.renderer.word_to_pdf(data)
+            data = await self.renderer.office_to_pdf(
+                "docx" if file.format == "md" else file.format, data
+            )
         return self.add(
             file.filename, target_format, data, {"kind": "converted", "from": str(file_id)}
         )
@@ -263,7 +325,7 @@ class Workspace:
 
     async def check_document(self, file_id: uuid.UUID, checks: CheckOptions | None = None):
         """Check structure, expected content, minimum table count and/or expected PDF page count."""
-        file, data = await self.load(file_id, "docx", "pdf")
+        file, data = await self.load(file_id, *OFFICE_FORMATS, "pdf")
         checks = checks or CheckOptions()
         previous = self.checks.get(file_id, {}).get("criteria")
         if previous and not checks.model_fields_set:
@@ -271,7 +333,19 @@ class Workspace:
         candidate = self.candidates.get(file_id)
         summary = candidate.summary if candidate else {}
         issues = []
-        if file.format == "docx":
+        if file.format == "xlsx":
+            structure = await asyncio.to_thread(sheet_structure, data)
+            issues.extend(structure["cached_formula_errors"])
+            if structure["range_limited"]:
+                issues.append("缓存公式错误仅检查每个工作表前 1000 行、64 列")
+            if set(summary.get("sheets", [])) - set(structure["sheets"]):
+                issues.append("缺少预期工作表")
+            structure["formula_status"] = "cached_only"
+        elif file.format == "pptx":
+            structure = await asyncio.to_thread(slides_info, data, limit=0)
+            if summary.get("slide_count", structure["slide_count"]) != structure["slide_count"]:
+                issues.append("幻灯片数与预期不符")
+        elif file.format == "docx":
             structure = await asyncio.to_thread(word_structure, data)
             headings = [*summary.get("headings", []), *checks.expected_headings]
             if not structure["has_content"]:
@@ -305,10 +379,14 @@ class Workspace:
                 content = "\n".join(page.extract_text() for page in reader.pages)
             if checks.min_tables:
                 issues.append("PDF 不支持可靠的全篇表格数量检查")
-        expected_text = [
-            *checks.expected_text,
-            *(checks.expected_headings if file.format == "pdf" else []),
-        ]
+        expected_text = (
+            []
+            if file.format in {"xlsx", "pptx"}
+            else [
+                *checks.expected_text,
+                *(checks.expected_headings if file.format == "pdf" else []),
+            ]
+        )
         for token in expected_text:
             if "".join(token.split()) not in "".join(content.split()):
                 issues.append(f"找不到预期文字：{token[:200]}")
@@ -323,7 +401,7 @@ class Workspace:
 
     async def render_document(self, file_id: uuid.UUID, pages: list[int] | None = None):
         """Render document pages and return the visual review when a vision model is configured."""
-        file, data = await self.load(file_id, "docx", "pdf")
+        file, data = await self.load(file_id, *OFFICE_FORMATS, "pdf")
         target = self.previews.setdefault(file_id, {})
         if len(target) >= MAX_PREVIEW and pages is None:
             return self.visuals[file_id]

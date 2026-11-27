@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 Mode = Literal["read", "create", "edit", "convert", "pdf", "render"]
+Plugin = Literal["auto", "documents", "pdf", "spreadsheets", "presentations"]
 Status = Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
 ACTIVE = ("queued", "running")
 TOOLS = {
@@ -34,7 +35,9 @@ class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     request_key: uuid.UUID
-    mode: Mode
+    mode: Mode | Literal["auto"]
+    plugin: Plugin = "auto"
+    parent_run_id: uuid.UUID | None = None
     instruction: str = Field(max_length=12000)
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=12)
 
@@ -86,3 +89,11 @@ class RunInfo(BaseModel):
     result: dict
     events: list[dict]
     created_at: datetime
+
+
+class ConversationInfo(BaseModel):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    title: str
+    status: Status
+    updated_at: datetime

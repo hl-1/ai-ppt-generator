@@ -284,7 +284,7 @@
     "output": "PageDesignDraft@1"
   },
   "document-workflow": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Word 与 PDF 文档处理、检查和交付",
     "tools": [
       "read_document",

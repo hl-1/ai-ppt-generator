@@ -10,11 +10,20 @@ from PIL import Image
 MAX_FILE = 20 * 1024**2
 MAX_PAGES = 160
 MAX_PREVIEW = 12
-FORMATS = {"docx", "pdf", "md", "png", "jpg"}
+OFFICE_PARTS = {
+    "docx": "word/document.xml",
+    "xlsx": "xl/workbook.xml",
+    "pptx": "ppt/presentation.xml",
+}
+OFFICE_FORMATS = set(OFFICE_PARTS)
+FORMATS = OFFICE_FORMATS | {"pdf", "md", "txt", "png", "jpg"}
 MIME_TYPES = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "pdf": "application/pdf",
     "md": "text/markdown; charset=utf-8",
+    "txt": "text/plain; charset=utf-8",
     "png": "image/png",
     "jpg": "image/jpeg",
 }
@@ -31,23 +40,25 @@ def file_format(filename: str) -> str:
     extension = PurePosixPath(filename.replace("\\", "/")).suffix.lower().lstrip(".")
     extension = {"markdown": "md", "jpeg": "jpg"}.get(extension, extension)
     if extension not in FORMATS:
-        raise DocumentError("支持 DOCX、PDF、Markdown、PNG 和 JPEG", "unsupported_format")
+        raise DocumentError(
+            "支持 DOCX、PPTX、XLSX、PDF、Markdown、TXT、PNG 和 JPEG", "unsupported_format"
+        )
     return extension
 
 
 def validate_file(kind: str, data: bytes) -> None:
     if not 0 < len(data) <= MAX_FILE:
         raise DocumentError("文件为空或超过 20 MB")
-    if kind == "docx":
-        _validate_package(data)
+    if kind in OFFICE_FORMATS:
+        _validate_package(kind, data)
     elif kind == "pdf" and not data.startswith(b"%PDF-"):
         raise DocumentError("文件不是有效的 PDF")
-    elif kind == "md":
+    elif kind in {"md", "txt"}:
         try:
             if "\x00" in data.decode("utf-8-sig"):
                 raise UnicodeError
         except UnicodeError as error:
-            raise DocumentError("Markdown 必须使用 UTF-8 编码") from error
+            raise DocumentError("文本文件必须使用 UTF-8 编码") from error
     elif kind in {"png", "jpg"}:
         try:
             with Image.open(BytesIO(data), formats=["PNG" if kind == "png" else "JPEG"]) as image:
@@ -58,7 +69,8 @@ def validate_file(kind: str, data: bytes) -> None:
             raise DocumentError("无法读取插图") from error
 
 
-def _validate_package(data: bytes) -> None:
+def _validate_package(kind: str, data: bytes) -> None:
+    label = kind.upper()
     try:
         with ZipFile(BytesIO(data)) as archive:
             entries = archive.infolist()
@@ -68,13 +80,23 @@ def _validate_package(data: bytes) -> None:
                 or len(entries) > 1500
                 or sum(entry.file_size for entry in entries) > 96 * 1024**2
             ):
-                raise DocumentError("DOCX 解压大小或文件数量超过限制")
-            if not {"word/document.xml", "[Content_Types].xml"} <= names:
-                raise DocumentError("文件不是有效的 DOCX")
+                raise DocumentError(f"{label} 解压大小或文件数量超过限制")
+            if not {OFFICE_PARTS[kind], "[Content_Types].xml"} <= names:
+                raise DocumentError(f"文件不是有效的 {label}")
             for name in names:
                 lower = name.lower()
-                if "vbaproject" in lower or lower.startswith(("word/activex/", "word/embeddings/")):
-                    raise DocumentError("DOCX 含有宏、ActiveX 或嵌入对象", "unsupported_content")
+                # PPT charts commonly embed an XLSX workbook; preserve those.
+                if (
+                    "vbaproject" in lower
+                    or "/activex/" in lower
+                    or lower.startswith("xl/externallinks/")
+                    or (
+                        "/embeddings/" in lower and not (kind == "pptx" and lower.endswith(".xlsx"))
+                    )
+                ):
+                    raise DocumentError(
+                        f"{label} 含有宏、ActiveX 或不受支持的嵌入对象", "unsupported_content"
+                    )
                 if name.endswith(".rels"):
                     xml = etree.fromstring(
                         archive.read(name),
@@ -84,9 +106,9 @@ def _validate_package(data: bytes) -> None:
                         if rel.get("TargetMode") == "External" and not (
                             rel.get("Type") or ""
                         ).endswith("/hyperlink"):
-                            raise DocumentError("DOCX 含有外部链接资源", "unsupported_content")
+                            raise DocumentError(f"{label} 含有外部链接资源", "unsupported_content")
     except (BadZipFile, etree.XMLSyntaxError, RuntimeError) as error:
-        raise DocumentError("无法读取 DOCX 文件") from error
+        raise DocumentError(f"无法读取 {label} 文件") from error
 
 
 def page_numbers(pages: list[int] | None, count: int, *, limit: int = MAX_PAGES) -> list[int]:

@@ -207,3 +207,54 @@ async def test_cancel_and_reconcile_remove_only_pending_task_files(monkeypatch):
                 raise AssertionError("cancelled preview object still exists")
     finally:
         await close_arq_pool()
+
+
+async def test_text_conversation_keeps_context_and_projects_history():
+    class TextModel:
+        async def ainvoke(self, messages):
+            if "接着" in messages[-1].content:
+                assert [message.content for message in messages[-3:]] == [
+                    "用一句话介绍图书馆",
+                    "图书馆提供阅读空间。",
+                    "接着说",
+                ]
+                return AIMessage(content="也可以借阅图书。")
+            return AIMessage(content="图书馆提供阅读空间。")
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            owner, another = await signup(client), await signup(client)
+            first = await submit(client, owner, "auto", "用一句话介绍图书馆", [])
+            await execute_document_run({"chat_model": TextModel()}, first)
+            assert (await fetch(client, owner, first))["result"]["agent"] == "text-assistant"
+            second = await client.post(
+                f"{BASE}/runs",
+                headers=owner,
+                json={
+                    "request_key": str(uuid.uuid4()),
+                    "mode": "auto",
+                    "instruction": "接着说",
+                    "parent_run_id": first,
+                },
+            )
+            assert second.status_code == 202
+            identifier = second.json()["id"]
+            await execute_document_run({"chat_model": TextModel()}, identifier)
+            thread = await client.get(f"{BASE}/runs/{identifier}/conversation", headers=owner)
+            assert [turn["result"]["message"] for turn in thread.json()] == [
+                "图书馆提供阅读空间。",
+                "也可以借阅图书。",
+            ]
+            assert (
+                await client.get(f"{BASE}/runs/{first}/conversation", headers=another)
+            ).status_code == 404
+            history = await client.get(f"{BASE}/conversations", headers=owner)
+            assert len(history.json()) == 1
+            summary = history.json()[0]
+            assert (summary["id"], summary["run_id"], summary["title"]) == (
+                first,
+                identifier,
+                "用一句话介绍图书馆",
+            )
+    finally:
+        await close_arq_pool()

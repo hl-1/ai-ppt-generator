@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from arq import Retry
-from langchain_core.messages import HumanMessage, SystemMessage, messages_from_dict
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, messages_from_dict
 from sqlalchemy import select, text
 
 from app.core.config import get_settings
@@ -18,8 +18,15 @@ from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.llm.client import StructuredChatClient, chat_api_key
 from app.infrastructure.storage import get_storage
 from app.modules.agents.registry import load_agent
-from app.modules.agents.runtime import ExecutionContext, RunCancelled, execution_context, tool_loop
+from app.modules.agents.runtime import (
+    ExecutionContext,
+    RunCancelled,
+    execution_context,
+    model_reservation,
+    tool_loop,
+)
 from app.modules.documents.models import DocumentFile, DocumentRun
+from app.modules.documents.routing import ROLE_FORMATS, route_request
 from app.modules.documents.schemas import TOOLS
 from app.modules.documents.storage import file_key, preview_key, remove_pending
 from app.modules.documents.tools import Workspace
@@ -65,7 +72,6 @@ async def execute_document_run(worker: dict, run_id: str) -> None:
 
 
 async def _execute(worker, identifier, user_id, request):
-    mode = request["mode"]
     file_ids = [uuid.UUID(value) for value in request["file_ids"]]
     async with async_session_factory() as session:
         rows = list(
@@ -77,6 +83,20 @@ async def _execute(worker, identifier, user_id, request):
             )
         )
         inputs = {row.id: row for row in rows}
+        previous = []
+        parent_id = request.get("parent_run_id")
+        while parent_id and len(previous) < 12:
+            parent = await session.get(DocumentRun, uuid.UUID(parent_id))
+            if parent is None or parent.user_id != user_id:
+                break
+            previous.append(
+                {
+                    "instruction": parent.request["instruction"][:6000],
+                    "answer": parent.result.get("message", "")[:7000],
+                }
+            )
+            parent_id = parent.request.get("parent_run_id")
+        previous.reverse()
     if len(inputs) != len(file_ids):
         raise DocumentError("一个或多个输入文件已不存在", "missing_input")
 
@@ -100,14 +120,15 @@ async def _execute(worker, identifier, user_id, request):
         fonts_dir=FONTS_DIR,
         workspace=Path(worker["job_workspace"]) if "job_workspace" in worker else None,
     )
-    work = Workspace(user_id, identifier, mode, inputs, renderer, reviewer)
-    agent = load_agent("document-editor")
-    skill = agent.skills["document-workflow"]
+    description = [Workspace.describe(inputs[key]) for key in file_ids]
+    requirements = request["instruction"]
+    if (request["mode"] != "render" or requirements) and (model is None or (cfg and not api_key)):
+        raise DocumentError("当前未配置文本模型", "model_unavailable")
+
     failures = {}
     context = ExecutionContext(
-        skill=skill,
-        role_spec=agent,
-        max_model_calls=23,
+        skill=None,
+        max_model_calls=24,
         max_tool_calls=38,
         max_tokens=240_000,
         timeout_seconds=260,
@@ -125,7 +146,44 @@ async def _execute(worker, identifier, user_id, request):
     context.record = record
     token = execution_context.set(context)
     try:
-        if mode == "render" and not request["instruction"]:
+        route = await route_request(request, description, previous, (model, api_key))
+        agent = load_agent(route.role)
+        mode = route.mode
+        context.role_spec = agent
+        await _event(identifier, {"type": "agent_selected", "agent": agent.role, "mode": mode})
+        if mode == "text":
+            messages = [SystemMessage(content=agent.instructions)]
+            for turn in previous:
+                messages.append(HumanMessage(content=turn["instruction"]))
+                if turn["answer"]:
+                    messages.append(AIMessage(content=turn["answer"]))
+            messages.append(HumanMessage(content=requirements))
+            reserved = model_reservation(messages)
+            await context.before_model(reserved, message="正在回复")
+            try:
+                async with asyncio.timeout(120):
+                    response = await model.ainvoke(messages)
+            except BaseException:
+                await context.model_failed()
+                raise
+            await context.after_model(response, reserved)
+            if not response.text.strip():
+                raise DocumentError("模型未返回答复", "empty_reply", retryable=True)
+            await _publish(
+                identifier,
+                Workspace(user_id, identifier, mode, inputs, renderer),
+                [],
+                [],
+                {"message": response.text[:24000], "issues": [], "agent": agent.role},
+            )
+            return
+        skill = agent.skills["document-workflow"]
+        context.skill = skill
+        work = Workspace(user_id, identifier, mode, inputs, renderer, reviewer)
+        work.default_format = ROLE_FORMATS.get(agent.role, "docx")
+        if not inputs and mode not in {"create"}:
+            raise DocumentError("请先添加需要处理的文件", "missing_input", retryable=True)
+        if mode == "render" and len(inputs) == 1 and not request["instruction"]:
             await _event(identifier, {"type": "tool_started", "tool": "render_document"})
             await work.render_document(file_ids[0])
             await _event(
@@ -133,9 +191,6 @@ async def _execute(worker, identifier, user_id, request):
             )
             answer, reason = "已生成页面预览。", "completed"
         else:
-            if model is None or (cfg and not api_key):
-                raise DocumentError("当前未配置文档任务所需的文本模型", "model_unavailable")
-            description = [work.describe(inputs[key]) for key in file_ids]
             tools = work.bind_tools(agent.tools_for(skill) & TOOLS[mode])
             reason = await tool_loop(
                 model=model,
@@ -150,8 +205,9 @@ async def _execute(worker, identifier, user_id, request):
                     SystemMessage(content=agent.instructions + "\n" + skill.instructions),
                     HumanMessage(
                         content=(
-                            f"任务类型：{mode}\n已授权文件，按用户选择顺序：{description}\n"
-                            f"用户要求：{request['instruction']}"
+                            f"任务类型：{mode}\n默认生成格式：{work.default_format}\n"
+                            f"已授权文件，按用户选择顺序：{description}\n"
+                            f"此前对话仅作背景：{previous[-4:]}\n用户要求：{requirements}"
                         )
                     ),
                 ],
@@ -167,7 +223,7 @@ async def _execute(worker, identifier, user_id, request):
                 ),
                 "",
             )
-        await _deliver(identifier, work, answer, reason, failures, skill.version)
+        await _deliver(identifier, work, answer, reason, failures, skill.version, agent.role)
     finally:
         execution_context.reset(token)
 
@@ -181,7 +237,7 @@ async def _event(identifier, event):
         await session.commit()
 
 
-async def _deliver(identifier, work, answer, reason, failures, skill_version):
+async def _deliver(identifier, work, answer, reason, failures, skill_version, role):
     if work.mode == "read" and not work.read_ids:
         raise DocumentError(
             answer[:1500] or next(iter(failures.values()), "") or "未能读取输入文档",
@@ -195,11 +251,19 @@ async def _deliver(identifier, work, answer, reason, failures, skill_version):
         and item.summary.get("from") not in {str(old) for old in work.superseded}
     ]
     if work.mode == "create" and not any(
-        work.candidates[key].file.format == "docx" for key in output_ids
+        work.candidates[key].file.format == work.default_format for key in output_ids
     ):
-        raise DocumentError(
-            answer[:1500] or "任务未生成 Word 文件", "missing_output", retryable=True
-        )
+        raise DocumentError(answer[:1500] or "任务未生成文件", "missing_output", retryable=True)
+    if (
+        work.mode == "create"
+        and role == "pdf-editor"
+        and not any(work.candidates[key].file.format == "pdf" for key in output_ids)
+    ):
+        failures["convert_document"] = "PDF 未生成，请重新导出"
+    if work.mode == "edit" and not any(
+        work.candidates[key].summary.get("kind") == "edited" for key in output_ids
+    ):
+        raise DocumentError(answer[:1500] or "未找到可修改的目标", "missing_output", retryable=True)
     if work.mode in {"edit", "pdf", "convert"} and not output_ids:
         raise DocumentError(
             answer[:1500] or next(iter(failures.values()), "") or "任务未生成文件",
@@ -266,6 +330,7 @@ async def _deliver(identifier, work, answer, reason, failures, skill_version):
     result = {
         "message": answer[:12000],
         "skill": "document-workflow",
+        "agent": role,
         "skill_version": skill_version,
         "files": summaries,
         "previews": [work.visuals[key] for key in preview_ids if key in work.visuals],

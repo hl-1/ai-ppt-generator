@@ -103,8 +103,8 @@ def _tesseract_slide_language() -> str:
     return "chi_sim+eng" if "chi_sim" in result.stdout.decode().splitlines() else "eng"
 
 
-def recognize(data: bytes, *, chinese: bool = False) -> list[dict]:
-    with tempfile.TemporaryDirectory(prefix="aippt-ocr-") as directory:
+def recognize(data: bytes, *, chinese: bool = False, workspace: Path | None = None) -> list[dict]:
+    with tempfile.TemporaryDirectory(prefix="aippt-ocr-", dir=workspace) as directory:
         path = Path(directory) / "slide.png"
         path.write_bytes(data)
         try:

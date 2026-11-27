@@ -116,5 +116,55 @@
       "render_document",
       "check_document"
     ]
+  },
+  "text-assistant": {
+    "version": "1.0.0",
+    "skills": [],
+    "allowed_tools": []
+  },
+  "pdf-editor": {
+    "version": "1.0.0",
+    "skills": [
+      "document-workflow"
+    ],
+    "allowed_tools": [
+      "read_document",
+      "create_document",
+      "edit_document",
+      "convert_document",
+      "process_pdf",
+      "render_document",
+      "check_document"
+    ]
+  },
+  "spreadsheet-editor": {
+    "version": "1.0.0",
+    "skills": [
+      "document-workflow"
+    ],
+    "allowed_tools": [
+      "read_document",
+      "create_document",
+      "edit_document",
+      "convert_document",
+      "process_pdf",
+      "render_document",
+      "check_document"
+    ]
+  },
+  "presentation-editor": {
+    "version": "1.0.0",
+    "skills": [
+      "document-workflow"
+    ],
+    "allowed_tools": [
+      "read_document",
+      "create_document",
+      "edit_document",
+      "convert_document",
+      "process_pdf",
+      "render_document",
+      "check_document"
+    ]
   }
 }

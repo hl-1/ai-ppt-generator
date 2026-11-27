@@ -34,5 +34,5 @@ CMD ["/app/backend/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--p
 
 FROM backend AS document-worker
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libreoffice-writer libreoffice-impress poppler-utils pandoc fonts-noto-cjk \
+    libreoffice-writer libreoffice-impress libreoffice-calc poppler-utils pandoc fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*

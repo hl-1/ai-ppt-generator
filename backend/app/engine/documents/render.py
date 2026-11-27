@@ -7,7 +7,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.sax.saxutils import escape
 
-from app.engine.documents.common import MAX_FILE, MAX_PREVIEW, DocumentError, page_numbers
+from app.engine.documents.common import (
+    MAX_FILE,
+    MAX_PREVIEW,
+    OFFICE_FORMATS,
+    DocumentError,
+    page_numbers,
+    validate_file,
+)
 from app.engine.documents.pdf import open_pdf
 from app.engine.documents.word import open_word
 from app.engine.pptx.preview import soffice_pdf_args
@@ -56,10 +63,15 @@ class DocumentRenderer:
             return output
 
     async def word_to_pdf(self, data: bytes) -> bytes:
-        open_word(data)
+        return await self.office_to_pdf("docx", data)
+
+    async def office_to_pdf(self, kind: str, data: bytes) -> bytes:
+        if kind not in OFFICE_FORMATS:
+            raise DocumentError("无法将此文件转换为 PDF", "unsupported_format")
+        validate_file(kind, data)
         with TemporaryDirectory(prefix="libreoffice-", dir=self.workspace) as directory:
             root = Path(directory)
-            source = root / "source.docx"
+            source = root / f"source.{kind}"
             source.write_bytes(data)
             profile = root / "lo-profile/user"
             profile.mkdir(parents=True)
@@ -98,11 +110,11 @@ class DocumentRenderer:
             return output
 
     async def render(
-        self, kind: str, data: bytes, pages: list[int] | None = None
+        self, kind: str, data: bytes, pages: list[int] | None = None, *, scale: int = 1440
     ) -> tuple[int, dict[int, bytes]]:
-        if kind not in {"docx", "pdf"}:
-            raise DocumentError("页面预览支持 DOCX 和 PDF", "unsupported_format")
-        pdf = data if kind == "pdf" else await self.word_to_pdf(data)
+        if kind != "pdf" and kind not in OFFICE_FORMATS:
+            raise DocumentError("页面预览支持 DOCX、XLSX、PPTX 和 PDF", "unsupported_format")
+        pdf = data if kind == "pdf" else await self.office_to_pdf(kind, data)
         count = len(open_pdf(pdf).pages)
         requested = list(dict.fromkeys(page_numbers(pages, count, limit=MAX_PREVIEW)))
         with TemporaryDirectory(prefix="poppler-", dir=self.workspace) as directory:
@@ -122,7 +134,7 @@ class DocumentRenderer:
                         "-singlefile",
                         "-png",
                         "-scale-to",
-                        "1440",
+                        str(scale),
                         str(source),
                         str(stem),
                     ],
