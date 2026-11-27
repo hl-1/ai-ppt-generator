@@ -1,64 +1,20 @@
-import { ChevronDown, Layers, Loader2, Package, Sparkles } from 'lucide-react'
+import { ChevronDown, Loader2, Package } from 'lucide-react'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { request } from '@/api/client'
 import { errorMessage } from '@/lib/errors'
 import { AgentRunDetails } from './AgentRunDetails'
 import { ActivityIdentity } from './ActivityIdentity'
+import { ActivityDisclosure, ActivityRows } from './ExecutionActivity'
 import { agentRunsKey, runIsActive, type AgentRun } from './api'
-import { activityEntries, executionStarted, roleLabels, runDuration, skillExecutionStatus, skillLabels, stageLabels, statusLabel, type ActivityEntry } from './activity'
+import { executionStarted, roleLabels, runDuration, skillLabels, stageLabels, statusLabel } from './activity'
 import { useAgentEvents } from './useAgentEvents'
 
 export function AgentEventRows({ projectId, run, enabled, showSkill = false, showAgent = false }: { projectId: string; run: AgentRun; enabled: boolean; showSkill?: boolean; showAgent?: boolean }) {
   const { events, error, loading } = useAgentEvents(projectId, run, enabled)
-  const entries = activityEntries(events, runIsActive(run), run.status)
-  const skillStatus = error ? '状态未确认' : loading ? '正在读取记录' : skillExecutionStatus(events, run.status, run.id, run.failure)
-  const loadedSkills = Array.from(new Set([
-    ...(run.loaded_skills ?? []),
-    ...events.filter((event) => event.type === 'skill_loaded' && (!event.child_run_id || event.child_run_id === run.id))
-      .flatMap((event) => event.skill ? [event.skill] : []),
-  ]))
-  return <>
-    {showAgent && run.agent_role && <div className="activity-entity-row"><ActivityIdentity kind="agent" name={roleLabels[run.agent_role] ?? run.agent_role}
-      identifier={run.agent_role} status={statusLabel(run.status, run.failure)} /></div>}
-    {showSkill && loadedSkills.map((name) => <div key={name} className="activity-entity-row"><ActivityIdentity kind="skill" name={skillLabels[name] ?? name}
-      identifier={name} status={skillStatus} working={skillStatus === '执行中'} failed={['failed', 'budget_exhausted'].includes(run.status)} /></div>)}
-    {entries.map((entry, index) => <EventRow key={`${entry.id}-${index}`} entry={entry} />)}
-    {loading && !showSkill && <p className="activity-line text-ink-muted">正在读取执行记录…</p>}
-    {error && <p className="px-1 py-1 text-xs text-negative" role="alert">执行记录加载失败：{error}</p>}
-  </>
-}
-
-function EventRow({ entry }: { entry: ActivityEntry }) {
-  if (entry.kind === 'skill') return <div className="activity-line text-ink-muted">
-    <Package aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-    <span className="min-w-0 break-words">{entry.label}</span>
-  </div>
-  if (entry.kind === 'model') {
-    const status = { running: '正在请求模型', completed: '模型已返回', failed: '模型请求失败', cancelled: '取消时模型未返回', interrupted: '模型结果未确认' }[entry.status]
-    return <div className="activity-line text-ink-muted">
-      {entry.status === 'running' ? <Loader2 aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 animate-spin" /> : <Sparkles aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
-      <span className="min-w-0 break-words">{status} · {entry.label.replace(/^正在/, '')}</span>
-    </div>
-  }
-  if (entry.kind === 'thought') return <div className="activity-line text-ink-muted">
-    <Sparkles aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-    <span className="min-w-0 break-words">{entry.label}</span>
-  </div>
-  const status = entry.status === 'running' ? '执行中' : entry.status === 'failed' ? '未通过' : entry.status === 'cancelled' ? '已取消' : entry.status === 'interrupted' ? '结果未确认' : '已完成'
-  return <details className="activity-tool group/tool">
-    <summary className="activity-entity-row cursor-pointer list-none">
-      <ActivityIdentity kind="tool" name={entry.label} identifier={entry.name} status={status}
-        working={entry.status === 'running'} failed={entry.status === 'failed'} />
-      <ChevronDown aria-hidden="true" className="activity-row-chevron activity-entity-chevron transition-transform group-open/tool:rotate-180" />
-    </summary>
-    <div className="activity-detail">
-      <code className="break-all text-[11px]">{entry.name}</code>
-      {entry.message && <p className="mt-1 whitespace-pre-wrap break-words">{['cancelled', 'interrupted'].includes(entry.status) && '开始时记录：'}{entry.message}</p>}
-      {entry.status === 'interrupted' && <p className="mt-1">未收到本次调用的完成记录。</p>}
-      {entry.status === 'cancelled' && <p className="mt-1">任务取消前已开始调用，未收到完成结果。</p>}
-    </div>
-  </details>
+  return <ActivityRows events={events} status={run.status} active={runIsActive(run)} runId={run.id}
+    role={showAgent ? run.agent_role : undefined} loadedSkills={run.loaded_skills}
+    showSkill={showSkill} loading={loading} error={error} failure={run.failure} />
 }
 
 function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun; projectId: string }) {
@@ -108,14 +64,8 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
   const executed = children.data?.filter(executionStarted)
   const total = executed?.length ?? 0
   const duration = active ? '' : runDuration(run)
-  return <details className="agent-activity group/activity" open={open} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-    <summary className="activity-heading cursor-pointer list-none">
-      {active && run.status !== 'waiting_user' ? <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Layers aria-hidden="true" className="size-3.5 shrink-0" />}
-      <span className="min-w-0 truncate">{active ? run.status === 'waiting_user' ? '等待确认' : '正在思考与执行' : '思考与执行'}{total ? ` · ${total} 项已执行任务` : ''}</span>
-      {!active && <span className="activity-inline-status text-ink-muted/75">{run.status === 'completed' ? duration : `${statusLabel(run.status, run.failure)}${duration ? ` · ${duration}` : ''}`}</span>}
-      <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
-    </summary>
-    {open && <div className="activity-body">
+  return <ActivityDisclosure status={run.status} active={active} open={open} onOpenChange={setExpanded}
+    duration={duration} count={total} failure={run.failure}>
       {(run.attempt ?? 1) > 1 && <p className="activity-line text-ink-muted">已接续原任务 · 第 {run.attempt} 次执行 · 已保留完成阶段与累计用量</p>}
       {run.execution_mode === 'multi' && <div className="activity-entity-row"><ActivityIdentity kind="skill"
         name={skillLabels[run.skill_name] ?? run.skill_name} identifier={run.skill_name} status="流程技能" /></div>}
@@ -130,6 +80,5 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
         <span className="min-w-0 break-words">{run.cancel_requested ? '正在停止任务…' : run.status === 'waiting_user' ? '任务已暂停，请确认后继续。' : run.progress || '正在准备执行…'}</span>
       </p>}
       {run.execution_mode === 'multi' && <AgentRunDetails projectId={projectId} run={run} compact />}
-    </div>}
-  </details>
+  </ActivityDisclosure>
 }

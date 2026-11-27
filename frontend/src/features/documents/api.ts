@@ -1,6 +1,7 @@
 import { request, requestBinary } from '@/api/client'
 import type { WorkspacePlugin } from './plugins'
 import { filenameFromDisposition, saveBlob } from '@/lib/download'
+import type { ActivityEvent } from '@/features/agents/activity'
 
 export type DocumentMode = 'auto' | 'read' | 'create' | 'edit' | 'convert' | 'pdf' | 'render'
 export type DocumentStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled'
@@ -41,16 +42,19 @@ interface Output {
 export interface DocumentRun {
   id: string
   created_at: string
+  updated_at?: string
   status: DocumentStatus
   request: {
     mode: DocumentMode; instruction: string; file_ids: string[];
     plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string;
     template_id?: string; template_version?: number;
   }
-  events: { type: string; tool?: string; agent?: string; message?: string; ok?: boolean }[]
+  events: (Omit<ActivityEvent, 'seq'> & { seq?: number; agent?: string })[]
   result: {
     message?: string
     agent?: string
+    skill?: string
+    code?: string
     retryable?: boolean
     files?: Output[]
     previews?: VisualReport[]

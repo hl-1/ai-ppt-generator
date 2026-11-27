@@ -141,6 +141,23 @@ test('Skill versions, reused results and recovery remain visible in activity his
   assert.match(rows[2].label, /保留/)
 })
 
+test('document execution uses the same model, tool, and repair history', () => {
+  const rows = activityEntries([
+    { seq: 1, type: 'skill_loaded', skill: 'document-workflow' },
+    { seq: 2, type: 'model_started', call_id: 'model-1', message: '正在整理内容' },
+    { seq: 3, type: 'model_completed', call_id: 'model-1' },
+    { seq: 4, type: 'tool_started', tool: 'create_document' },
+    { seq: 5, type: 'tool_completed', tool: 'create_document', ok: true },
+    { seq: 6, type: 'repair_started', attempt: 1 },
+    { seq: 7, type: 'repair_completed', attempt: 1, status: 'rejected' },
+  ], false, 'partial')
+  assert.equal(rows[1].status, 'completed')
+  assert.equal(rows[2].label, '创建文件')
+  assert.equal(rows[2].status, 'completed')
+  assert.match(rows[4].label, /保留原版本/)
+  assert.equal(statusLabel('partial'), '部分完成')
+})
+
 test('SSE parsing retains split messages and ignores heartbeat frames', () => {
   const first = parseActivityFrames(': heartbeat\r\n\r\ndata: {"seq":1,"type":"model_started","message":"正在核对"}\r')
   assert.deepEqual(first.events, [])

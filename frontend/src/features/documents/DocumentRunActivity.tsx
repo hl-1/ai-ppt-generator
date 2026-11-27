@@ -1,0 +1,25 @@
+import { useState } from 'react'
+import { ActivityDisclosure, ActivityRows } from '@/features/agents/ExecutionActivity'
+import { formatActivityDuration, statusLabel, type ActivityEvent } from '@/features/agents/activity'
+import { activeDocumentRun, type DocumentRun } from './api'
+
+export function DocumentRunActivity({ run }: { run: DocumentRun }) {
+  const active = activeDocumentRun(run)
+  const [open, setOpen] = useState(active)
+  // Historical document events were saved in order without sequence numbers.
+  const events: ActivityEvent[] = run.events.map((event, index) => ({ ...event, seq: event.seq ?? index + 1 }))
+  const role = run.result.agent ?? run.events.find((event) => event.type === 'agent_selected')?.agent
+  const duration = !active && run.updated_at
+    ? formatActivityDuration(Math.max(0, Math.floor((Date.parse(run.updated_at) - Date.parse(run.created_at)) / 1000)))
+    : ''
+  const failure = run.result.code ? { code: run.result.code } : undefined
+
+  return <ActivityDisclosure status={run.status} active={active} open={open} onOpenChange={setOpen}
+    duration={duration} failure={failure}>
+    <ActivityRows events={events} status={run.status} active={active} runId={run.id}
+      role={role} loadedSkills={run.result.skill ? [run.result.skill] : []} showSkill failure={failure} />
+    {events.every((event) => ['queued', 'started', 'running'].includes(event.type)) && <p role="status" className="activity-line text-ink-muted">
+      {active ? statusLabel(run.status) : '暂无详细执行记录'}
+    </p>}
+  </ActivityDisclosure>
+}

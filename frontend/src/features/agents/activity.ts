@@ -7,11 +7,14 @@ export const skillLabels: Record<string, string> = {
   'deck-review': '整稿审核', 'material-research': '资料研究',
   'visual-assets': '视觉素材规划', 'travel-planning': '旅行规划',
   'baoyu-slide-deck': 'Baoyu 幻灯片生成', 'codex-ppt': 'Codex PPT 生成',
+  'document-workflow': '文档处理',
 }
 
 export const roleLabels: Record<string, string> = {
   coordinator: '统筹智能体', researcher: '资料智能体', content: '内容智能体',
   design: '设计智能体', reviewer: '审核智能体',
+  'text-assistant': '文字助手', 'document-editor': '文档 Agent',
+  'pdf-editor': 'PDF Agent', 'spreadsheet-editor': '表格 Agent', 'presentation-editor': '演示文稿 Agent',
 }
 
 export const stageLabels: Record<string, string> = {
@@ -30,6 +33,7 @@ export const statusLabels: Record<string, string> = {
   pending: '等待中', queued: '排队中', running: '执行中', completed: '已完成',
   failed: '执行失败', blocked: '未执行', cancelled: '已取消', budget_exhausted: '任务预算达到上限',
   superseded: '已失效', waiting_user: '等待确认', waiting_dependencies: '等待前序任务',
+  partial: '部分完成',
 }
 
 export function statusLabel(status: string, failure?: AgentRun['failure']) {
@@ -54,6 +58,9 @@ export const toolLabels: Record<string, string> = {
   search_web: '搜索网页', read_source: '读取参考资料', generate_image: '生成图片',
   generate_slide_image: '生成页面图片', review_image: '检查页面图片',
   repair_slide_citations: '清理内部编号', validate_slide: '检查页面', review_deck: '检查整稿',
+  read_document: '读取文件', create_document: '创建文件', edit_document: '编辑文件',
+  convert_document: '转换格式', process_pdf: '处理 PDF',
+  render_document: '生成页面预览', check_document: '检查文件',
 }
 
 /** Scheduling a node does not mean its Agent or Skill has run. */
@@ -83,10 +90,13 @@ export function runElapsedSeconds(run: AgentRun, now = Date.now()) {
   return Math.max(0, Math.floor(((typeof end === 'number' ? end : Date.parse(end)) - Date.parse(run.created_at)) / 1000 - (run.paused_seconds ?? 0)))
 }
 
-export function runDuration(run: AgentRun) {
-  const seconds = runElapsedSeconds(run)
+export function formatActivityDuration(seconds: number) {
   if (!Number.isFinite(seconds)) return ''
   return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分${seconds % 60 ? ` ${seconds % 60} 秒` : ''}`
+}
+
+export function runDuration(run: AgentRun) {
+  return formatActivityDuration(runElapsedSeconds(run))
 }
 
 export interface ActivityEvent {
@@ -100,6 +110,8 @@ export interface ActivityEvent {
   acceptable?: boolean
   skill?: string
   version?: string
+  attempt?: number
+  status?: string
   failure?: AgentRun['failure']
 }
 
@@ -115,8 +127,8 @@ export interface ActivityEntry {
 /** A queued or cancelled-before-start run must not imply that its Skill executed. */
 export function skillExecutionStatus(events: ActivityEvent[], runStatus: string, runId?: string, failure?: AgentRun['failure']): string {
   const own = (event: ActivityEvent) => !event.child_run_id || event.child_run_id === runId
-  const started = events.some((event) => ['running', 'skill_loaded', 'model_started', 'tool_started'].includes(event.type) && own(event))
-  const terminal = [...events].reverse().find((event) => ['completed', 'cancelled', 'failed', 'budget_exhausted', 'superseded'].includes(event.type) && own(event))
+  const started = events.some((event) => ['started', 'running', 'skill_loaded', 'model_started', 'tool_started'].includes(event.type) && own(event))
+  const terminal = [...events].reverse().find((event) => ['completed', 'partial', 'cancelled', 'failed', 'budget_exhausted', 'superseded'].includes(event.type) && own(event))
   if (!started) return terminal?.type === 'cancelled' ? '未执行' : ['queued', 'pending', 'waiting_dependencies'].includes(runStatus) ? '等待执行' : '状态未确认'
   if (!terminal && ['queued', 'pending'].includes(runStatus)) return '执行中'
   return statusLabel(terminal?.type ?? runStatus, terminal?.failure ?? failure)
@@ -150,7 +162,15 @@ export function activityEntries(events: ActivityEvent[], active: boolean, runSta
     } else if (event.type === 'skill_loaded') {
       entries.push({ id: `skill-${event.seq}`, kind: 'skill', name: event.skill,
         label: event.message || `已加载 ${event.skill ?? '任务技能'}${event.version ? ` · v${event.version}` : ''}`, status: 'completed' })
-    } else if (['decision', 'cache_hit', 'retry_requested'].includes(event.type)) {
+    } else if (event.type === 'repair_started' || event.type === 'repair_completed') {
+      const resultLabels: Record<string, string> = {
+        accepted: '修正通过复检', rejected: '修正未通过复检，保留原版本',
+        unchanged: '未修改文件，保留原版本', interrupted: '修正中断，保留原版本',
+      }
+      const label = event.type === 'repair_started' ? '开始修正并复检文件'
+        : resultLabels[event.status ?? ''] ?? '修正结束'
+      entries.push({ id: `repair-${event.seq}`, kind: 'thought', label: event.attempt ? `第 ${event.attempt} 次修正 · ${label}` : label, status: 'completed' })
+    } else if (['decision', 'cache_hit', 'retry_requested', 'model_retry'].includes(event.type)) {
       const label = event.message || '检查下一步操作'
       // Repeated progress messages do not add another indistinguishable line.
       if (entries.at(-1)?.kind === 'thought' && entries.at(-1)?.label === label) continue

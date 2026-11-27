@@ -128,6 +128,15 @@ async def test_document_task_tool_scope_versions_and_result(monkeypatch):
             assert [e["tool"] for e in state["events"] if e["type"] == "tool_completed"] == [
                 "read_document"
             ]
+            events = state["events"]
+            assert [e["seq"] for e in events] == list(range(1, len(events) + 1))
+            assert any(
+                e["type"] == "skill_loaded" and e["skill"] == "document-workflow" for e in events
+            )
+            started = [e["call_id"] for e in events if e["type"] == "model_started"]
+            completed = [e["call_id"] for e in events if e["type"] == "model_completed"]
+            assert len(started) == 2 and started == completed and len(set(started)) == 2
+            assert any(e["type"] == "decision" for e in events)
 
             def edit(messages):
                 if not messages:
