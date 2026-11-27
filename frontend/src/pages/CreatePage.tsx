@@ -1,5 +1,5 @@
 import { FileText, X } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { request } from '@/api/client'
@@ -7,6 +7,7 @@ import { AssistantMessage, ConversationHeader, WorkspaceLayout } from '@/compone
 import { ConversationComposer } from '@/components/ConversationComposer'
 import { useGenerationMethods } from '@/features/image-decks/api'
 import { parseSkillCommand } from '@/features/agents/skillCommands'
+import { clearConversationSeed, useConversationSeed } from '@/features/agents/newConversationSeed'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
 
@@ -15,16 +16,20 @@ export default function CreatePage() {
   const cache = useQueryClient()
   const catalog = useGenerationMethods()
   const skills = catalog.data ?? []
+  const seed = useConversationSeed()
   const [draft, setDraft] = useState('')
-  const [files, setFiles] = useState<File[]>([])
+  const [files, setFiles] = useState<File[]>(() => seed?.files ?? [])
+  const [selectedSkill, setSelectedSkill] = useState(seed?.skill)
   const [chooseSkill, setChooseSkill] = useState(false)
   const pending = useRef<{ key: string; command: string; submittedAt: string } | null>(null)
   const created = useRef<ProjectDetail | null>(null)
   const uploaded = useRef(new Set<File>())
+  const seedId = seed?.id
+  useEffect(() => { clearConversationSeed(seedId) }, [seedId])
+
   const start = useMutation({
-    mutationFn: async (command: string) => {
-      const parsed = parseSkillCommand(command, skills)
-      if (!parsed) throw new Error('请从 / 菜单选择制作 Skill')
+    mutationFn: async (selection: { skill: string; instruction: string }) => {
+      const command = JSON.stringify(selection)
       if (pending.current?.command !== command) {
         pending.current = { key: crypto.randomUUID(), command, submittedAt: new Date().toISOString() }
         created.current = null
@@ -33,7 +38,7 @@ export default function CreatePage() {
       let project = created.current
       if (!project) {
         project = await request<ProjectDetail>('/skill-sessions', {
-          method: 'POST', body: JSON.stringify({ ...parsed, request_key: pending.current.key, submitted_at: parsed.instruction || files.length ? pending.current.submittedAt : undefined }),
+          method: 'POST', body: JSON.stringify({ ...selection, request_key: pending.current.key, submitted_at: selection.instruction || files.length ? pending.current.submittedAt : undefined }),
         })
         created.current = project
       }
@@ -68,8 +73,14 @@ export default function CreatePage() {
   const busy = start.isPending
   const send = () => {
     if (busy) return
-    if (!parseSkillCommand(draft, skills)) { setChooseSkill(true); return }
-    start.mutate(draft)
+    const typedCommand = parseSkillCommand(draft, skills)
+    if (typedCommand) {
+      start.mutate(typedCommand)
+    } else if (selectedSkill && skills.some(({ id }) => id === selectedSkill)) {
+      start.mutate({ skill: selectedSkill, instruction: draft.trim() })
+    } else {
+      setChooseSkill(true)
+    }
   }
   return <WorkspaceLayout previewAvailable={false} chat={<>
     <ConversationHeader title="新建对话" showStatus={false} busy={busy} detail={busy ? '正在启动 Skill…' : undefined} error={start.isError} />
@@ -77,11 +88,11 @@ export default function CreatePage() {
       <div className="mx-auto w-full max-w-3xl">
         {!chooseSkill && !start.isError && <div className="create-conversation-welcome">
           <h2>想做一份什么样的演示？</h2>
-          <p>输入 / 选择 Skill，制作要求在对话中逐项确认</p>
+          <p>从输入框的「＋」菜单选择技能</p>
         </div>}
         {chooseSkill && <div className="space-y-5 py-6">
           {draft.trim() && <div className="flex justify-end"><p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{draft}</p></div>}
-          <AssistantMessage><p>请从输入框左下角的 / 菜单选择制作 Skill，再发送。你的内容会保留，之后继续确认风格和页数。</p></AssistantMessage>
+          <AssistantMessage><p>请从输入框左下角的「＋」菜单选择技能，再发送。</p></AssistantMessage>
         </div>}
         {start.isError && <div className="py-5"><p role="alert" className="text-sm text-negative">{errorMessage(start.error)}</p>
           {created.current && <button type="button" className="mt-3 text-sm text-accent" onClick={() => navigate(`/projects/${created.current!.id}`)}>进入已保存的对话，继续补充材料</button>}
@@ -94,7 +105,9 @@ export default function CreatePage() {
       <p role="alert" className="text-negative">Skill 列表加载失败。</p>
       <button type="button" className="text-accent" onClick={() => void catalog.refetch()}>重试</button>
     </div>}
-    <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy} commands={catalog.data}
-      onFiles={(incoming) => setFiles((current) => [...current, ...incoming])} canSend={skills.length > 0 && (!!draft.trim() || files.length > 0)} sendLabel="启动 Skill" />
+    <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy}
+      selectedSkill={selectedSkill} onSkillChange={(id) => { setSelectedSkill(id); if (id) setChooseSkill(false) }}
+      onFiles={(incoming) => setFiles((current) => [...current, ...incoming])}
+      canSend={skills.length > 0 && (!!selectedSkill || !!draft.trim() || files.length > 0)} sendLabel="启动 Skill" />
   </>}><></></WorkspaceLayout>
 }
