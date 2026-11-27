@@ -434,3 +434,67 @@ async def test_template_catalog_pins_revision_and_isolates_users():
             assert Document(BytesIO(result.content)).styles["Normal"].font.name == "Arial"
     finally:
         await close_arq_pool()
+
+
+async def test_direct_operations_and_batch_are_idempotent_and_cancel_pending():
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            owner, other = await signup(client), await signup(client)
+            _, input_id = await setup_document(client, owner)
+            tools = await client.get(f"{BASE}/operations", headers=owner)
+            assert tools.status_code == 200 and "read_document" in tools.json()
+            read = {
+                "request_key": str(uuid.uuid4()),
+                "operation": "read_document",
+                "arguments": {"file_id": input_id},
+                "file_ids": [input_id],
+            }
+            assert (
+                await client.post(f"{BASE}/operations", headers=other, json=read)
+            ).status_code == 404
+            direct = await client.post(f"{BASE}/operations", headers=owner, json=read)
+            assert direct.status_code == 202
+            direct_id = direct.json()["id"]
+            await execute_document_run({}, direct_id)
+            run = await fetch(client, owner, direct_id)
+            assert run["status"] == "completed", run
+            assert run["result"]["data"]["blocks"][0]["text"] == "第一版标题"
+            assert (await client.post(f"{BASE}/operations", headers=owner, json=read)).json()[
+                "id"
+            ] == direct_id
+            batch = {
+                "request_key": str(uuid.uuid4()),
+                "items": [
+                    {**read, "request_key": str(uuid.uuid4())},
+                    {
+                        "request_key": str(uuid.uuid4()),
+                        "mode": "read",
+                        "instruction": "总结",
+                        "file_ids": [input_id],
+                    },
+                ],
+            }
+            response = await client.post(f"{BASE}/batches", headers=owner, json=batch)
+            assert response.status_code == 202, response.text
+            body = response.json()
+            batch_id = body["id"]
+            assert (await client.post(f"{BASE}/batches", headers=owner, json=batch)).json()[
+                "id"
+            ] == batch_id
+            assert (
+                await client.post(
+                    f"{BASE}/batches", headers=owner, json={**batch, "items": batch["items"][:1]}
+                )
+            ).status_code == 409
+            assert (
+                await client.get(f"{BASE}/batches/{batch_id}", headers=other)
+            ).status_code == 404
+            await execute_document_run({}, body["runs"][0]["id"])
+            response = await client.post(f"{BASE}/batches/{batch_id}/cancel", headers=owner)
+            assert response.status_code == 200, response.text
+            result = response.json()
+            assert result["status"] == "partial"
+            assert [item["status"] for item in result["runs"]] == ["completed", "cancelled"]
+            assert not (await client.get(f"{BASE}/conversations", headers=owner)).json()
+    finally:
+        await close_arq_pool()

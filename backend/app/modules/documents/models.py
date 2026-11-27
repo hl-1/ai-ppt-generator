@@ -61,3 +61,17 @@ class DocumentTemplate(Base):
     version: Mapped[int]
     name: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DocumentBatch(Base):
+    __tablename__ = "document_batches"
+    __table_args__ = (UniqueConstraint("user_id", "request_key"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    request_key: Mapped[uuid.UUID]
+    request: Mapped[dict] = mapped_column(JSONB)
+    run_ids: Mapped[list] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

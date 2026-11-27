@@ -119,3 +119,36 @@ class TemplateInfo(TemplateCreate):
     template_id: uuid.UUID
     version: int
     created_at: datetime
+
+
+class OperationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_key: uuid.UUID
+    operation: Literal[
+        "read_document",
+        "create_document",
+        "edit_document",
+        "convert_document",
+        "process_pdf",
+        "check_document",
+        "render_document",
+    ]
+    arguments: dict = Field(max_length=12)
+    file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=12)
+    template_id: uuid.UUID | None = None
+    template_version: int | None = Field(default=None, ge=1)
+
+
+class BatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_key: uuid.UUID
+    items: list[RunRequest | OperationRequest] = Field(min_length=1, max_length=8)
+
+
+class BatchInfo(BaseModel):
+    id: uuid.UUID
+    status: Status
+    runs: list[RunInfo]
+    created_at: datetime

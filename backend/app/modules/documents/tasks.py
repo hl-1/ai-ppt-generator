@@ -26,6 +26,7 @@ from app.modules.agents.runtime import (
     tool_loop,
 )
 from app.modules.documents.models import DocumentFile, DocumentRun
+from app.modules.documents.operations import invoke_operation
 from app.modules.documents.quality import review_outputs
 from app.modules.documents.routing import ROLE_FORMATS, route_request
 from app.modules.documents.schemas import TOOLS
@@ -35,6 +36,7 @@ from app.modules.documents.tools import Workspace
 logger = logging.getLogger(__name__)
 TIMEOUT = 330
 MAX_RUNNING = 4
+MAX_USER_RUNNING = 2
 
 
 async def execute_document_run(worker: dict, run_id: str) -> None:
@@ -46,10 +48,12 @@ async def execute_document_run(worker: dict, run_id: str) -> None:
             return
         running = list(
             await session.scalars(
-                select(DocumentRun.id).where(DocumentRun.status == "running").limit(MAX_RUNNING)
+                select(DocumentRun.user_id)
+                .where(DocumentRun.status == "running")
+                .limit(MAX_RUNNING)
             )
         )
-        if len(running) >= MAX_RUNNING:
+        if len(running) >= MAX_RUNNING or running.count(run.user_id) >= MAX_USER_RUNNING:
             raise Retry(defer=15)
         run.status = "running"
         run.events = [{"seq": 1, "type": "running", "message": "正在处理任务"}]
@@ -130,6 +134,39 @@ async def _execute(worker, identifier, user_id, request):
         fonts_dir=FONTS_DIR,
         workspace=Path(worker["job_workspace"]) if "job_workspace" in worker else None,
     )
+    if operation := request.get("operation"):
+        work = Workspace(user_id, identifier, request["mode"], inputs, renderer, reviewer)
+        work.template_file = template_file
+        await _event(identifier, {"type": "tool_started", "tool": operation})
+        try:
+            value = await invoke_operation(work, request)
+        except DocumentError as error:
+            await _event(
+                identifier,
+                {"type": "tool_completed", "tool": operation, "ok": False, "message": str(error)},
+            )
+            raise
+        await _event(identifier, {"type": "tool_completed", "tool": operation, "ok": True})
+        issues = value.get("issues", []) if operation == "check_document" else []
+        await _publish(
+            identifier,
+            work,
+            list(work.candidates),
+            list(work.previews),
+            {
+                "operation": operation,
+                "data": value,
+                "message": "文件操作已完成",
+                "files": [
+                    {**work.describe(item.file), "summary": item.summary}
+                    for item in work.candidates.values()
+                ],
+                "previews": list(work.visuals.values()),
+                "issues": issues,
+                "retryable": False,
+            },
+        )
+        return
     description = [Workspace.describe(inputs[key]) for key in file_ids]
     requirements = request["instruction"]
     if (request["mode"] != "render" or requirements) and (model is None or (cfg and not api_key)):

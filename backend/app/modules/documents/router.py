@@ -1,4 +1,5 @@
 import asyncio
+import json
 import uuid
 from typing import Annotated
 from urllib.parse import quote
@@ -15,9 +16,20 @@ from app.engine.documents.common import (
     file_format,
     validate_file,
 )
+from app.engine.documents.word import WordContent
 from app.infrastructure.storage import get_storage
-from app.modules.documents.models import DocumentFile, DocumentRun
-from app.modules.documents.schemas import ACTIVE, ConversationInfo, FileInfo, RunInfo, RunRequest
+from app.modules.documents.models import DocumentBatch, DocumentFile, DocumentRun
+from app.modules.documents.operations import OPERATION_MODES, operation_arguments, operation_schema
+from app.modules.documents.schemas import (
+    ACTIVE,
+    BatchInfo,
+    BatchRequest,
+    ConversationInfo,
+    FileInfo,
+    OperationRequest,
+    RunInfo,
+    RunRequest,
+)
 from app.modules.documents.storage import file_key, preview_key, safe_filename
 from app.modules.documents.templates import find_template
 from app.modules.documents.templates import router as templates_router
@@ -27,6 +39,7 @@ from app.worker.isolation import stop_key
 router = APIRouter(prefix="/documents", tags=["documents"])
 router.include_router(templates_router)
 JOB = "execute_document_run"
+MAX_PENDING = 10
 
 
 async def enqueue(queue, identifier: uuid.UUID) -> None:
@@ -132,6 +145,62 @@ async def list_runs(session: SessionDep, current_user: CurrentUser, offset: int 
     )
 
 
+async def _validate_inputs(session, user_id, file_ids):
+    if len(set(file_ids)) != len(file_ids):
+        raise HTTPException(422, "请去掉重复的文件")
+    files = list(
+        await session.scalars(
+            select(DocumentFile).where(
+                DocumentFile.id.in_(file_ids),
+                DocumentFile.user_id == user_id,
+            )
+        )
+    )
+    if len(files) != len(file_ids):
+        raise HTTPException(404, "输入文件不存在")
+    if sum(item.size for item in files) > 64 * 1024**2:
+        raise HTTPException(422, "一次任务的输入总大小不能超过 64 MB")
+
+
+async def _prepare_run(session, user_id, body: RunRequest):
+    request = body.model_dump(mode="json")
+    if not body.instruction and body.mode != "render":
+        raise HTTPException(422, "请输入文档要求")
+    if body.mode not in {"create", "auto"} and not body.file_ids:
+        raise HTTPException(422, "请选择输入文件")
+    if body.mode == "render" and len(body.file_ids) != 1:
+        raise HTTPException(422, "每次请选择一个文档生成预览")
+    await _validate_inputs(session, user_id, body.file_ids)
+    if body.template_id is not None:
+        if body.mode not in {"create", "convert"} or body.plugin not in {
+            "auto",
+            "documents",
+            "pdf",
+        }:
+            raise HTTPException(422, "Word 样式模板用于创建或转换文档")
+        template = await find_template(session, user_id, body.template_id, body.template_version)
+        request["template_file_id"] = str(template.file_id)
+        request["resolved_template_version"] = template.version
+    elif body.template_version is not None:
+        raise HTTPException(422, "请同时指定模板 ID")
+    identifier = uuid.uuid4()
+    parent = None
+    if body.parent_run_id is not None:
+        parent = await _owned(session, user_id, body.parent_run_id)
+        if parent.request.get("batch_id") or parent.request.get("operation"):
+            raise HTTPException(422, "该任务不属于对话")
+        if parent.status in ACTIVE:
+            raise HTTPException(409, "请等上一条任务完成后再继续")
+    request["conversation_id"] = (
+        str(identifier)
+        if parent is None
+        else (parent.request.get("conversation_id") or str(parent.id))
+    )
+    return DocumentRun(
+        id=identifier, user_id=user_id, request_key=body.request_key, request=request
+    )
+
+
 @router.post("/runs", response_model=RunInfo, status_code=202)
 async def start_run(
     body: RunRequest, session: SessionDep, current_user: CurrentUser, queue: QueueDep
@@ -153,78 +222,204 @@ async def start_run(
             "template_id": None,
             "template_version": None,
         }
-        if {**defaults, **previous} != request:
+        if row.request.get("batch_id") or {**defaults, **previous} != request:
             raise HTTPException(409, "该请求标识已用于其他任务")
     else:
+        await _check_pending(session, current_user.id, 1)
         active = await session.scalar(
             select(DocumentRun.id)
             .where(
                 DocumentRun.user_id == current_user.id,
                 DocumentRun.status.in_(ACTIVE),
+                DocumentRun.request["batch_id"].astext.is_(None),
             )
             .offset(1)
             .limit(1)
         )
         if active is not None:
             raise HTTPException(409, "请等当前文档任务完成后再提交")
-        if not body.instruction and body.mode != "render":
-            raise HTTPException(422, "请输入文档要求")
-        if len(set(body.file_ids)) != len(body.file_ids):
-            raise HTTPException(422, "请去掉重复的文件")
-        if body.mode not in {"create", "auto"} and not body.file_ids:
-            raise HTTPException(422, "请选择输入文件")
-        if body.mode == "render" and len(body.file_ids) != 1:
-            raise HTTPException(422, "每次请选择一个文档生成预览")
-        files = list(
-            await session.scalars(
-                select(DocumentFile).where(
-                    DocumentFile.id.in_(body.file_ids),
-                    DocumentFile.user_id == current_user.id,
-                )
-            )
-        )
-        if len(files) != len(body.file_ids):
-            raise HTTPException(404, "输入文件不存在")
-        if sum(item.size for item in files) > 64 * 1024**2:
-            raise HTTPException(422, "一次任务的输入总大小不能超过 64 MB")
-        if body.template_id is not None:
-            if body.mode not in {"create", "convert"} or body.plugin not in {
-                "auto",
-                "documents",
-                "pdf",
-            }:
-                raise HTTPException(422, "Word 样式模板用于创建或转换文档")
-            template = await find_template(
-                session, current_user.id, body.template_id, body.template_version
-            )
-            request["template_file_id"] = str(template.file_id)
-            request["resolved_template_version"] = template.version
-        elif body.template_version is not None:
-            raise HTTPException(422, "请同时指定模板 ID")
-        identifier = uuid.uuid4()
-        parent = None
-        if body.parent_run_id is not None:
-            parent = await _owned(session, current_user.id, body.parent_run_id)
-            if parent.status in ACTIVE:
-                raise HTTPException(409, "请等上一条任务完成后再继续")
-        request["conversation_id"] = (
-            str(identifier)
-            if parent is None
-            else (parent.request.get("conversation_id") or str(parent.id))
-        )
-        row = DocumentRun(
-            id=identifier, user_id=current_user.id, request_key=body.request_key, request=request
-        )
+        row = await _prepare_run(session, current_user.id, body)
         session.add(row)
     await session.commit()
     await session.refresh(row)
-    if row.status == "queued":
-        try:
-            await enqueue(queue, row.id)
-        except RedisError:
-            # The worker reconciles committed requests if the immediate dispatch fails.
-            pass
+    await _dispatch(queue, [row])
     return row
+
+
+async def _dispatch(queue, rows):
+    for row in rows:
+        if row.status == "queued":
+            try:
+                await enqueue(queue, row.id)
+            except RedisError:
+                # The worker reconciles committed requests if the immediate dispatch fails.
+                return
+
+
+@router.get("/operations")
+async def list_operations(_current_user: CurrentUser):
+    return {name: operation_schema(name).model_json_schema() for name in OPERATION_MODES}
+
+
+async def _prepare_operation(session, user_id, body):
+    request = body.model_dump(mode="json")
+    if len(json.dumps(request["arguments"], ensure_ascii=False).encode()) > 512 * 1024:
+        raise HTTPException(422, "操作参数最多 512 KB")
+    try:
+        args = operation_arguments(body.operation, body.arguments)
+    except DocumentError as error:
+        raise HTTPException(422, str(error)) from error
+    authorized = set(body.file_ids)
+    targets = [*getattr(args, "file_ids", []), getattr(args, "file_id", None)]
+    if any(key is not None and key not in authorized for key in targets):
+        raise HTTPException(422, "目标文件须在 file_ids 中明确授权")
+    await _validate_inputs(session, user_id, body.file_ids)
+    if body.template_id is not None:
+        if body.operation == "create_document" and not isinstance(args.content, WordContent):
+            raise HTTPException(422, "Word 样式模板用于创建或转换文档")
+        if body.operation not in {"create_document", "convert_document"} or args.template_id:
+            raise HTTPException(422, "请只指定一种 Word 样式模板来源")
+        template = await find_template(session, user_id, body.template_id, body.template_version)
+        request["template_file_id"] = str(template.file_id)
+        request["resolved_template_version"] = template.version
+    elif body.template_version is not None:
+        raise HTTPException(422, "请同时指定模板 ID")
+    request["mode"] = OPERATION_MODES[body.operation]
+    return DocumentRun(
+        id=uuid.uuid4(), user_id=user_id, request_key=body.request_key, request=request
+    )
+
+
+async def _check_pending(session, user_id, count):
+    existing = await session.scalar(
+        select(func.count())
+        .select_from(DocumentRun)
+        .where(DocumentRun.user_id == user_id, DocumentRun.status.in_(ACTIVE))
+    )
+    if existing + count > MAX_PENDING:
+        raise HTTPException(409, "当前排队和执行中的任务已达上限")
+
+
+@router.post("/operations", response_model=RunInfo, status_code=202)
+async def start_operation(
+    body: OperationRequest,
+    session: SessionDep,
+    current_user: CurrentUser,
+    queue: QueueDep,
+):
+    await session.refresh(current_user, with_for_update=True)
+    row = await session.scalar(
+        select(DocumentRun).where(
+            DocumentRun.user_id == current_user.id, DocumentRun.request_key == body.request_key
+        )
+    )
+    if row is None:
+        await _check_pending(session, current_user.id, 1)
+        row = await _prepare_operation(session, current_user.id, body)
+        session.add(row)
+    else:
+        expected = body.model_dump(mode="json")
+        if row.request.get("batch_id") or any(
+            row.request.get(key) != value for key, value in expected.items()
+        ):
+            raise HTTPException(409, "该请求标识已用于其他任务")
+    await session.commit()
+    await session.refresh(row)
+    await _dispatch(queue, [row])
+    return row
+
+
+async def _batch_rows(session, batch, *, lock=False):
+    identifiers = [uuid.UUID(key) for key in batch.run_ids]
+    query = (
+        select(DocumentRun)
+        .where(DocumentRun.user_id == batch.user_id, DocumentRun.id.in_(identifiers))
+        .order_by(DocumentRun.id)
+    )
+    if lock:
+        query = query.with_for_update()
+    rows = {row.id: row for row in await session.scalars(query)}
+    return [rows[key] for key in identifiers]
+
+
+def _batch_info(batch, rows):
+    states = {row.status for row in rows}
+    if len(states) == 1:
+        status = rows[0].status
+    elif states.intersection(ACTIVE):
+        status = "running"
+    else:
+        status = "partial"
+    return BatchInfo(id=batch.id, status=status, runs=rows, created_at=batch.created_at)
+
+
+async def _get_batch(session, user_id, batch_id):
+    batch = await session.scalar(
+        select(DocumentBatch).where(DocumentBatch.id == batch_id, DocumentBatch.user_id == user_id)
+    )
+    if batch is None:
+        raise HTTPException(404, "批量任务不存在")
+    return batch
+
+
+@router.post("/batches", response_model=BatchInfo, status_code=202)
+async def start_batch(
+    body: BatchRequest,
+    session: SessionDep,
+    current_user: CurrentUser,
+    queue: QueueDep,
+):
+    await session.refresh(current_user, with_for_update=True)
+    request = body.model_dump(mode="json")
+    batch = await session.scalar(
+        select(DocumentBatch).where(
+            DocumentBatch.user_id == current_user.id,
+            DocumentBatch.request_key == body.request_key,
+        )
+    )
+    if batch is None:
+        await _check_pending(session, current_user.id, len(body.items))
+        keys = [item.request_key for item in body.items]
+        if len(set(keys)) != len(keys):
+            raise HTTPException(422, "每条任务应使用不同的请求标识")
+        if await session.scalar(
+            select(DocumentRun.id)
+            .where(DocumentRun.user_id == current_user.id, DocumentRun.request_key.in_(keys))
+            .limit(1)
+        ):
+            raise HTTPException(409, "批量任务包含已使用的请求标识")
+        identifier = uuid.uuid4()
+        rows = []
+        for item in body.items:
+            if isinstance(item, OperationRequest):
+                row = await _prepare_operation(session, current_user.id, item)
+            else:
+                if item.parent_run_id:
+                    raise HTTPException(422, "批量任务应为独立请求")
+                row = await _prepare_run(session, current_user.id, item)
+            row.request["batch_id"] = str(identifier)
+            rows.append(row)
+        batch = DocumentBatch(
+            id=identifier,
+            user_id=current_user.id,
+            request_key=body.request_key,
+            request=request,
+            run_ids=[str(row.id) for row in rows],
+        )
+        session.add_all([batch, *rows])
+    else:
+        if batch.request != request:
+            raise HTTPException(409, "该请求标识已用于其他批量任务")
+        rows = await _batch_rows(session, batch)
+    await session.commit()
+    await _dispatch(queue, rows)
+    return _batch_info(batch, rows)
+
+
+@router.get("/batches/{batch_id}", response_model=BatchInfo)
+async def get_batch(batch_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
+    batch = await _get_batch(session, current_user.id, batch_id)
+    return _batch_info(batch, await _batch_rows(session, batch))
 
 
 @router.get("/conversations", response_model=list[ConversationInfo])
@@ -248,7 +443,11 @@ async def list_conversations(session: SessionDep, current_user: CurrentUser):
             )
             .label("position"),
         )
-        .where(DocumentRun.user_id == current_user.id)
+        .where(
+            DocumentRun.user_id == current_user.id,
+            DocumentRun.request["batch_id"].astext.is_(None),
+            DocumentRun.request["operation"].astext.is_(None),
+        )
         .subquery()
     )
     rows = (
@@ -303,20 +502,52 @@ async def cancel_run(
 ):
     row = await _owned(session, current_user.id, run_id, lock=True)
     if row.status in ACTIVE:
-        row.status = "cancelled"
-        row.result = {"message": "任务已取消", "retryable": True}
+        _mark_cancelled(row)
         await session.commit()
         await session.refresh(row)
-        try:
-            key = stop_key(f"document:{run_id}")
-            async with queue.pipeline(transaction=True) as pipe:
+        await _signal_cancel(queue, [run_id])
+    return row
+
+
+def _mark_cancelled(row):
+    row.status = "cancelled"
+    row.result = {"message": "任务已取消", "retryable": True}
+
+
+async def _signal_cancel(queue, identifiers):
+    try:
+        async with queue.pipeline(transaction=True) as pipe:
+            for identifier in identifiers:
+                key = stop_key(f"document:{identifier}")
                 pipe.set(key, "1", ex=1800)
                 pipe.publish(key, "stop")
-                await pipe.execute()
-        except RedisError:
-            # The checkpoint callback also observes the durable cancellation.
-            pass
-    return row
+            await pipe.execute()
+    except RedisError:
+        # The worker's checkpoints also observe durable cancellation.
+        pass
+
+
+@router.post("/batches/{batch_id}/cancel", response_model=BatchInfo)
+async def cancel_batch(
+    batch_id: uuid.UUID,
+    session: SessionDep,
+    current_user: CurrentUser,
+    queue: QueueDep,
+):
+    batch = await _get_batch(session, current_user.id, batch_id)
+    rows = await _batch_rows(session, batch, lock=True)
+    cancelled = []
+    for row in rows:
+        if row.status in ACTIVE:
+            _mark_cancelled(row)
+            cancelled.append(row.id)
+    await session.commit()
+    if cancelled:
+        for row in rows:
+            if row.id in cancelled:
+                await session.refresh(row)
+        await _signal_cancel(queue, cancelled)
+    return _batch_info(batch, rows)
 
 
 @router.get("/runs/{run_id}/previews/{file_id}/{page}")
