@@ -3,7 +3,7 @@ WORKDIR /diagrams
 COPY tools/diagram-engine/package*.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
-FROM python:3.12-slim
+FROM python:3.12-slim AS backend
 
 WORKDIR /app/backend
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 procps tesseract-ocr tesseract-ocr-chi-sim \
@@ -31,3 +31,8 @@ RUN /app/backend/.venv/bin/python scripts/fetch_fonts.py
 
 EXPOSE 39800
 CMD ["/app/backend/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "39800"]
+
+FROM backend AS document-worker
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libreoffice-writer libreoffice-impress poppler-utils pandoc fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*

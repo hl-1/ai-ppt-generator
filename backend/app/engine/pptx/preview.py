@@ -7,6 +7,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
+def soffice_pdf_args(soffice: str, source: Path, root: Path) -> list[str]:
+    return [
+        soffice,
+        f"-env:UserInstallation={(root / 'lo-profile').as_uri()}",
+        "--headless",
+        "--convert-to",
+        "pdf",
+        "--outdir",
+        str(root),
+        str(source),
+    ]
+
+
 def render_pptx_preview(
     data: bytes,
     *,
@@ -18,18 +31,8 @@ def render_pptx_preview(
         root = Path(directory)
         source = root / "deck.pptx"
         source.write_bytes(data)
-        profile = (root / "lo-profile").as_uri()
         subprocess.run(
-            [
-                soffice,
-                f"-env:UserInstallation={profile}",
-                "--headless",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                str(root),
-                str(source),
-            ],
+            soffice_pdf_args(soffice, source, root),
             check=True,
             timeout=120,
             capture_output=True,

@@ -90,6 +90,7 @@ def main():
             maintenance = {
                 "cron:reconcile_agent_runs",
                 "cron:reconcile_content_preparation",
+                "cron:reconcile_document_runs",
             }
             pending = []
             for job_id in jobs:

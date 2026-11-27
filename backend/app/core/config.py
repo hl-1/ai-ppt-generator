@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     # 仅 Worker 需要安装办公渲染引擎；API 与 Worker 配置相同的启用标记。
     preview_soffice: str = ""
     preview_pdftoppm: str = "pdftoppm"
+    document_pandoc: str = "pandoc"
+    document_visual_review: bool = True
     export_require_preview: bool = False
     jwt_secret: str = "dev-only-insecure-secret-change-me"
     jwt_algorithm: str = "HS256"

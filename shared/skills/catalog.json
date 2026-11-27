@@ -282,5 +282,19 @@
       "submit_result"
     ],
     "output": "PageDesignDraft@1"
+  },
+  "document-workflow": {
+    "version": "1.0.0",
+    "description": "Word 与 PDF 文档处理、检查和交付",
+    "tools": [
+      "read_document",
+      "create_document",
+      "edit_document",
+      "convert_document",
+      "process_pdf",
+      "render_document",
+      "check_document"
+    ],
+    "output": "DocumentWorkflowResult"
   }
 }

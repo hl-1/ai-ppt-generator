@@ -1,0 +1,376 @@
+"""Execute and publish document tasks through the shared Agent runtime and Worker."""
+
+import asyncio
+import logging
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from arq import Retry
+from langchain_core.messages import HumanMessage, SystemMessage, messages_from_dict
+from sqlalchemy import select, text
+
+from app.core.config import get_settings
+from app.core.paths import FONTS_DIR
+from app.engine.documents.common import DocumentError
+from app.engine.documents.render import DocumentRenderer
+from app.infrastructure.database.session import async_session_factory
+from app.infrastructure.llm.client import StructuredChatClient, chat_api_key
+from app.infrastructure.storage import get_storage
+from app.modules.agents.registry import load_agent
+from app.modules.agents.runtime import ExecutionContext, RunCancelled, execution_context, tool_loop
+from app.modules.documents.models import DocumentFile, DocumentRun
+from app.modules.documents.schemas import TOOLS
+from app.modules.documents.storage import file_key, preview_key, remove_pending
+from app.modules.documents.tools import Workspace
+
+logger = logging.getLogger(__name__)
+TIMEOUT = 330
+MAX_RUNNING = 4
+
+
+async def execute_document_run(worker: dict, run_id: str) -> None:
+    identifier = uuid.UUID(run_id)
+    async with async_session_factory() as session:
+        await session.execute(text("SELECT pg_advisory_xact_lock(476012584991064276)"))
+        run = await session.get(DocumentRun, identifier, with_for_update=True)
+        if run is None or run.status != "queued":
+            return
+        running = list(
+            await session.scalars(
+                select(DocumentRun.id).where(DocumentRun.status == "running").limit(MAX_RUNNING)
+            )
+        )
+        if len(running) >= MAX_RUNNING:
+            raise Retry(defer=15)
+        run.status = "running"
+        run.events = [{"type": "started", "message": "正在处理文档"}]
+        user_id, request = run.user_id, run.request
+        await session.commit()
+
+    try:
+        async with asyncio.timeout(TIMEOUT):
+            await _execute(worker, identifier, user_id, request)
+    except RunCancelled:
+        return
+    except (TimeoutError, DocumentError) as error:
+        if isinstance(error, DocumentError):
+            result = {"message": str(error), "code": error.code, "retryable": error.retryable}
+        else:
+            result = {"message": "文档任务已超时", "code": "timeout", "retryable": True}
+        await _fail(identifier, result)
+    except Exception as error:
+        logger.warning("Document task failed: %s (%s)", identifier, type(error).__name__)
+        await _fail(identifier, {"message": "文档任务执行失败，请稍后重试", "retryable": True})
+
+
+async def _execute(worker, identifier, user_id, request):
+    mode = request["mode"]
+    file_ids = [uuid.UUID(value) for value in request["file_ids"]]
+    async with async_session_factory() as session:
+        rows = list(
+            await session.scalars(
+                select(DocumentFile).where(
+                    DocumentFile.id.in_(file_ids),
+                    DocumentFile.user_id == user_id,
+                )
+            )
+        )
+        inputs = {row.id: row for row in rows}
+    if len(inputs) != len(file_ids):
+        raise DocumentError("一个或多个输入文件已不存在", "missing_input")
+
+    settings = get_settings()
+    model = worker.get("chat_model")
+    cfg = worker.get("chat_model_config") or {}
+    api_key = chat_api_key(config=cfg) if cfg else ""
+    reviewer = None
+    if (
+        model
+        and api_key
+        and settings.document_visual_review
+        and cfg["model"].startswith(("gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "o3", "o4"))
+    ):
+        reviewer = StructuredChatClient(model=model, api_key=api_key)
+
+    renderer = DocumentRenderer(
+        pandoc=settings.document_pandoc,
+        soffice=settings.preview_soffice or "soffice",
+        pdftoppm=settings.preview_pdftoppm,
+        fonts_dir=FONTS_DIR,
+        workspace=Path(worker["job_workspace"]) if "job_workspace" in worker else None,
+    )
+    work = Workspace(user_id, identifier, mode, inputs, renderer, reviewer)
+    agent = load_agent("document-editor")
+    skill = agent.skills["document-workflow"]
+    failures = {}
+    context = ExecutionContext(
+        skill=skill,
+        role_spec=agent,
+        max_model_calls=23,
+        max_tool_calls=38,
+        max_tokens=240_000,
+        timeout_seconds=260,
+    )
+
+    async def record(kind, data, _state):
+        if kind == "tool_completed" and data.get("tool"):
+            if data["ok"]:
+                failures.pop(data["tool"], None)
+            else:
+                failures[data["tool"]] = data.get("message")
+        if kind not in {"decision", "model_completed"}:
+            await _event(identifier, {"type": kind, **data})
+
+    context.record = record
+    token = execution_context.set(context)
+    try:
+        if mode == "render" and not request["instruction"]:
+            await _event(identifier, {"type": "tool_started", "tool": "render_document"})
+            await work.render_document(file_ids[0])
+            await _event(
+                identifier, {"type": "tool_completed", "tool": "render_document", "ok": True}
+            )
+            answer, reason = "已生成页面预览。", "completed"
+        else:
+            if model is None or (cfg and not api_key):
+                raise DocumentError("当前未配置文档任务所需的文本模型", "model_unavailable")
+            description = [work.describe(inputs[key]) for key in file_ids]
+            tools = work.bind_tools(agent.tools_for(skill) & TOOLS[mode])
+            reason = await tool_loop(
+                model=model,
+                tools=tools,
+                skill=skill,
+                snapshot=work.snapshot,
+                restore=work.restore,
+                phase="document",
+                max_rounds=22,
+                retry_empty_stream=True,
+                messages=[
+                    SystemMessage(content=agent.instructions + "\n" + skill.instructions),
+                    HumanMessage(
+                        content=(
+                            f"任务类型：{mode}\n已授权文件，按用户选择顺序：{description}\n"
+                            f"用户要求：{request['instruction']}"
+                        )
+                    ),
+                ],
+            )
+            messages = messages_from_dict(
+                context.state.get("loops", {}).get("document", {}).get("messages", [])
+            )
+            answer = next(
+                (
+                    item.text
+                    for item in reversed(messages)
+                    if item.type == "ai" and item.text.strip() and not item.tool_calls
+                ),
+                "",
+            )
+        await _deliver(identifier, work, answer, reason, failures, skill.version)
+    finally:
+        execution_context.reset(token)
+
+
+async def _event(identifier, event):
+    async with async_session_factory() as session:
+        run = await session.get(DocumentRun, identifier, with_for_update=True)
+        if run is None or run.status != "running":
+            raise RunCancelled
+        run.events = [*run.events, event]
+        await session.commit()
+
+
+async def _deliver(identifier, work, answer, reason, failures, skill_version):
+    if work.mode == "read" and not work.read_ids:
+        raise DocumentError(
+            answer[:1500] or next(iter(failures.values()), "") or "未能读取输入文档",
+            "read_incomplete",
+            retryable=True,
+        )
+    output_ids = [
+        key
+        for key, item in work.candidates.items()
+        if key not in work.superseded
+        and item.summary.get("from") not in {str(old) for old in work.superseded}
+    ]
+    if work.mode == "create" and not any(
+        work.candidates[key].file.format == "docx" for key in output_ids
+    ):
+        raise DocumentError(
+            answer[:1500] or "任务未生成 Word 文件", "missing_output", retryable=True
+        )
+    if work.mode in {"edit", "pdf", "convert"} and not output_ids:
+        raise DocumentError(
+            answer[:1500] or next(iter(failures.values()), "") or "任务未生成文件",
+            "missing_output",
+            retryable=True,
+        )
+    if work.mode == "render" and not any(work.previews.values()):
+        raise DocumentError(
+            next(iter(failures.values()), "") or "未能生成页面预览",
+            "render_incomplete",
+            retryable=True,
+        )
+
+    issues = [message for message in failures.values() if message]
+    if reason != "completed":
+        issues.append("任务已达到模型执行预算")
+    if any(
+        item.summary.get("from") in {str(old) for old in work.superseded}
+        for item in work.candidates.values()
+    ):
+        live_converts = {work.candidates[key].summary.get("from") for key in output_ids}
+        newest = {
+            str(work.candidates[key].file.id)
+            for key in output_ids
+            if work.candidates[key].file.format == "docx"
+        }
+        if newest - live_converts:
+            issues.append("Word 已修订，请从最新版本重新导出 PDF")
+    for key in output_ids:
+        for name, state in (("check_document", work.checks), ("render_document", work.visuals)):
+            if key in state:
+                continue
+            await _event(identifier, {"type": "tool_started", "tool": name})
+            try:
+                async with asyncio.timeout(38 if name == "render_document" else 15):
+                    await getattr(work, name)(key)
+            except (DocumentError, TimeoutError) as error:
+                message = str(error) or "检查或预览已达到时限"
+                issues.append(f"{work.candidates[key].file.filename}：{message}")
+                await _event(
+                    identifier,
+                    {"type": "tool_completed", "tool": name, "ok": False, "message": message},
+                )
+            else:
+                await _event(identifier, {"type": "tool_completed", "tool": name, "ok": True})
+    summaries = []
+    preview_ids = list(work.previews) if work.mode == "render" else output_ids
+    for key in output_ids:
+        candidate = work.candidates[key]
+        report = work.checks.get(key)
+        visual = work.visuals.get(key)
+        if not report or not report["passed"]:
+            issues.extend(report["issues"] if report else ["结构检查未完成"])
+        if not visual or visual["visual_status"] != "passed":
+            issues.append(f"{candidate.file.filename} 的视觉检查未通过或覆盖不完整")
+        summaries.append(
+            {
+                **work.describe(candidate.file),
+                "summary": candidate.summary,
+                "check": report,
+                "visual": visual,
+            }
+        )
+    result = {
+        "message": answer[:12000],
+        "skill": "document-workflow",
+        "skill_version": skill_version,
+        "files": summaries,
+        "previews": [work.visuals[key] for key in preview_ids if key in work.visuals],
+        "issues": list(dict.fromkeys(issues)),
+        "retryable": bool(issues),
+    }
+    await _publish(identifier, work, output_ids, preview_ids, result)
+
+
+async def _publish(identifier, work, output_ids, preview_ids, result):
+    user_id = work.user_id
+    keep = set(output_ids)
+    for key in output_ids:
+        parent_id = work.candidates[key].file.parent_id
+        while parent_id in work.candidates:
+            keep.add(parent_id)
+            parent_id = work.candidates[parent_id].file.parent_id
+    files = [item for key, item in work.candidates.items() if key in keep]
+    blobs = {file_key(user_id, item.file.id): item.data for item in files}
+    for key in preview_ids:
+        if key in work.visuals:
+            for page in work.visuals[key]["pages"]:
+                blobs[preview_key(user_id, identifier, key, page)] = work.previews[key][page]
+    async with async_session_factory() as session:
+        run = await session.get(DocumentRun, identifier, with_for_update=True)
+        if run is None or run.status != "running":
+            raise RunCancelled
+        run.pending_keys = list(blobs)
+        await session.commit()
+    async with async_session_factory() as session:
+        run = await session.get(DocumentRun, identifier, with_for_update=True)
+        if run is None or run.status != "running":
+            raise RunCancelled
+        roots = {item.file.root_id for item in files if item.file.parent_id in work.inputs}
+        for root in sorted(roots):
+            await session.get(DocumentFile, root, with_for_update=True)
+            newest = await session.scalar(
+                select(DocumentFile)
+                .where(DocumentFile.root_id == root)
+                .order_by(DocumentFile.version.desc())
+                .limit(1)
+            )
+            if newest is None or newest.id not in work.superseded:
+                raise DocumentError(
+                    "原文已有更新版本，请选择最新版本重新提交", "version_conflict", retryable=True
+                )
+        storage = get_storage()
+        for key, data in blobs.items():
+            await asyncio.to_thread(storage.save, key, data)
+        session.add_all([item.file for item in files])
+        run.status = "partial" if result["issues"] else "completed"
+        run.result = result
+        run.pending_keys = []
+        await session.commit()
+
+
+async def _fail(identifier, result):
+    async with async_session_factory() as session:
+        row = await session.get(DocumentRun, identifier, with_for_update=True)
+        if row is not None and row.status == "running":
+            row.status = "failed"
+            row.result = result
+            await session.commit()
+
+
+async def reconcile_document_runs(worker: dict):
+    from app.modules.documents.router import enqueue
+
+    async with async_session_factory() as session:
+        now = datetime.now(UTC)
+        rows = list(
+            await session.scalars(
+                select(DocumentRun)
+                .where(
+                    (
+                        (DocumentRun.status == "queued")
+                        & (DocumentRun.updated_at < now - timedelta(seconds=10))
+                    )
+                    | (
+                        (DocumentRun.status == "running")
+                        & (DocumentRun.updated_at < now - timedelta(seconds=TIMEOUT + 60))
+                    )
+                    | (
+                        DocumentRun.status.in_(("failed", "cancelled"))
+                        & (DocumentRun.pending_keys != [])
+                    )
+                )
+                .order_by(DocumentRun.updated_at)
+                .limit(32)
+                .with_for_update(skip_locked=True)
+            )
+        )
+        for row in rows:
+            if row.status == "queued":
+                await enqueue(worker["redis"], row.id)
+            else:
+                if row.status == "running":
+                    row.status = "failed"
+                    row.result = {"message": "文档任务已中断，请重试", "retryable": True}
+                if row.pending_keys:
+                    try:
+                        await remove_pending(row.pending_keys)
+                        row.pending_keys = []
+                    except Exception as error:
+                        logger.warning(
+                            "Document cleanup pending for %s (%s)", row.id, type(error).__name__
+                        )
+        await session.commit()

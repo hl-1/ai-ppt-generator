@@ -1,0 +1,209 @@
+import uuid
+from types import SimpleNamespace
+
+from httpx import ASGITransport, AsyncClient
+from langchain_core.messages import AIMessage, ToolMessage
+from sqlalchemy import select
+
+from app.engine.documents.common import DocumentError
+from app.engine.documents.word import Block, WordContent, create_word, word_info
+from app.infrastructure.database.session import async_session_factory
+from app.infrastructure.redis.queue import close_arq_pool, get_arq_pool
+from app.infrastructure.storage import get_storage
+from app.main import app
+from app.modules.documents.models import DocumentFile, DocumentRun
+from app.modules.documents.storage import preview_key
+from app.modules.documents.tasks import execute_document_run, reconcile_document_runs
+
+BASE = "/api/v1/documents"
+
+
+class Model:
+    def __init__(self, decide):
+        self.decide = decide
+        self.tools = set()
+
+    def bind_tools(self, tools):
+        self.tools = {tool.name for tool in tools}
+        return self
+
+    async def ainvoke(self, messages, **_):
+        return self.decide([message for message in messages if isinstance(message, ToolMessage)])
+
+
+def call(name, args):
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": uuid.uuid4().hex}])
+
+
+async def signup(client):
+    response = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"document-{uuid.uuid4().hex}@example.com",
+            "password": "test-password-123",
+        },
+    )
+    assert response.status_code == 201
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+async def setup_document(client, headers):
+    original = create_word(
+        WordContent(
+            blocks=[
+                Block(kind="heading", text="第一版标题"),
+                Block(kind="paragraph", text="保留内容"),
+            ]
+        )
+    )
+    response = await client.post(
+        f"{BASE}/files",
+        headers=headers,
+        files={
+            "file": ("部门巡查.docx", original),
+        },
+    )
+    assert response.status_code == 201, response.text
+    return original, response.json()["id"]
+
+
+async def submit(client, headers, mode, instruction, files, *, key=None):
+    response = await client.post(
+        f"{BASE}/runs",
+        headers=headers,
+        json={
+            "request_key": key or str(uuid.uuid4()),
+            "mode": mode,
+            "instruction": instruction,
+            "file_ids": files,
+        },
+    )
+    assert response.status_code == 202, response.text
+    return response.json()["id"]
+
+
+async def fetch(client, headers, identifier):
+    response = await client.get(f"{BASE}/runs/{identifier}", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_document_task_tool_scope_versions_and_result(monkeypatch):
+    async def renderer_unavailable(*_, **__):
+        raise DocumentError("当前 Worker 未安装渲染程序", "renderer_unavailable", retryable=True)
+
+    monkeypatch.setattr("app.modules.documents.tools.DocumentRenderer.render", renderer_unavailable)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            owner, other = await signup(client), await signup(client)
+            original, file_id = await setup_document(client, owner)
+            response = await client.get(f"{BASE}/files/{file_id}/download", headers=other)
+            assert response.status_code == 404
+            response = await client.post(
+                f"{BASE}/runs",
+                headers=other,
+                json={
+                    "request_key": str(uuid.uuid4()),
+                    "mode": "read",
+                    "instruction": "读取",
+                    "file_ids": [file_id],
+                },
+            )
+            assert response.status_code == 404
+
+            def read(messages):
+                if not messages:
+                    return call("read_document", {"file_id": file_id})
+                assert "第一版标题" in messages[0].content
+                return AIMessage(content="标题见《部门巡查.docx》第 1 段。")
+
+            model = Model(read)
+            key = str(uuid.uuid4())
+            reading = await submit(client, owner, "read", "总结", [file_id], key=key)
+            assert await submit(client, owner, "read", "总结", [file_id], key=key) == reading
+            await execute_document_run({"chat_model": model}, reading)
+            state = await fetch(client, owner, reading)
+            assert model.tools == {"read_document"}
+            assert state["status"] == "completed" and "第 1 段" in state["result"]["message"]
+            assert [e["tool"] for e in state["events"] if e["type"] == "tool_completed"] == [
+                "read_document"
+            ]
+
+            def edit(messages):
+                if not messages:
+                    return call("read_document", {"file_id": file_id})
+                if len(messages) == 1:
+                    return call(
+                        "edit_document",
+                        {
+                            "file_id": file_id,
+                            "expected_version": 1,
+                            "operations": [
+                                {"target_id": "p1", "old_text": "第一版", "new_text": "第二版"}
+                            ],
+                        },
+                    )
+                return AIMessage(content="已修改标题。")
+
+            job = await submit(client, owner, "edit", "修改标题", [file_id])
+            await execute_document_run({"chat_model": Model(edit)}, job)
+            state = await fetch(client, owner, job)
+            assert state["status"] == "partial", state
+            result = state["result"]["files"][0]
+            assert result["version"] == 2 and result["check"]["passed"]
+            calls = [e["tool"] for e in state["events"] if e["type"] == "tool_completed"]
+            assert calls == ["read_document", "edit_document", "check_document", "render_document"]
+            revised = await client.get(f"{BASE}/files/{result['file_id']}/download", headers=owner)
+            assert word_info(revised.content)["blocks"][0]["text"] == "第二版标题"
+            old = await client.get(f"{BASE}/files/{file_id}/download", headers=owner)
+            assert old.content == original
+
+            stale = await submit(client, owner, "edit", "修改标题", [file_id])
+            await execute_document_run({"chat_model": Model(edit)}, stale)
+            assert (await fetch(client, owner, stale))["result"]["code"] == "version_conflict"
+    finally:
+        await close_arq_pool()
+
+
+async def test_cancel_and_reconcile_remove_only_pending_task_files(monkeypatch):
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            headers = await signup(client)
+            old, file_id = await setup_document(client, headers)
+            run_id = await submit(client, headers, "render", "", [file_id])
+            response = await client.post(f"{BASE}/runs/{run_id}/cancel", headers=headers)
+            assert response.json()["status"] == "cancelled"
+            async with async_session_factory() as session:
+                row = await session.get(DocumentRun, uuid.UUID(run_id), with_for_update=True)
+                abandoned = preview_key(row.user_id, row.id, uuid.UUID(file_id), 1)
+                row.pending_keys = [abandoned]
+                await session.commit()
+            storage = get_storage()
+            storage.save(abandoned, b"temporary preview")
+            await execute_document_run(SimpleNamespace(), run_id)
+            assert (await fetch(client, headers, run_id))["status"] == "cancelled"
+            await reconcile_document_runs({"redis": await get_arq_pool()})
+            async with async_session_factory() as session:
+                result = await session.get(DocumentRun, uuid.UUID(run_id))
+                files = list(
+                    await session.scalars(
+                        select(DocumentFile).where(
+                            DocumentFile.user_id == result.user_id,
+                        )
+                    )
+                )
+                assert result.pending_keys == [] and [str(row.id) for row in files] == [file_id]
+            assert (
+                await client.get(f"{BASE}/files/{file_id}/download", headers=headers)
+            ).content == old
+            assert (
+                await client.get(f"{BASE}/runs/{run_id}/previews/{file_id}/1", headers=headers)
+            ).status_code == 404
+            try:
+                storage.load(abandoned)
+            except FileNotFoundError:
+                pass
+            else:
+                raise AssertionError("cancelled preview object still exists")
+    finally:
+        await close_arq_pool()

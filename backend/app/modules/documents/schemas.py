@@ -1,0 +1,88 @@
+import uuid
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+
+Mode = Literal["read", "create", "edit", "convert", "pdf", "render"]
+Status = Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
+ACTIVE = ("queued", "running")
+TOOLS = {
+    "read": {"read_document"},
+    "create": {
+        "read_document",
+        "create_document",
+        "edit_document",
+        "convert_document",
+        "check_document",
+        "render_document",
+    },
+    "edit": {
+        "read_document",
+        "edit_document",
+        "convert_document",
+        "check_document",
+        "render_document",
+    },
+    "convert": {"read_document", "convert_document", "check_document", "render_document"},
+    "pdf": {"read_document", "process_pdf", "check_document", "render_document"},
+    "render": {"render_document"},
+}
+
+
+class RunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    request_key: uuid.UUID
+    mode: Mode
+    instruction: str = Field(max_length=12000)
+    file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=12)
+
+    @field_validator("instruction")
+    @classmethod
+    def reject_null(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("要求包含无效字符")
+        return value
+
+
+class FileInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    root_id: uuid.UUID
+    parent_id: uuid.UUID | None
+    version: int
+    filename: str
+    format: str
+    size: int
+    created_at: datetime
+
+    @computed_field
+    @property
+    def download(self) -> str:
+        return f"/documents/files/{self.id}/download"
+
+
+class CheckOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_headings: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=40
+    )
+    expected_text: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(
+        default_factory=list, max_length=20
+    )
+    min_tables: int | None = Field(default=None, ge=0, le=80)
+    expected_pages: int | None = Field(default=None, ge=1, le=160)
+
+
+class RunInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: Status
+    request: dict
+    result: dict
+    events: list[dict]
+    created_at: datetime

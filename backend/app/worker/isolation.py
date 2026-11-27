@@ -33,7 +33,7 @@ PROJECT_JOBS = {
     "generate_preview",
     "generate_slide_images",
 }
-JOB_NAMES = AGENT_JOBS | PROJECT_JOBS | {"generate_travel_research"}
+JOB_NAMES = AGENT_JOBS | PROJECT_JOBS | {"generate_travel_research", "execute_document_run"}
 REGISTER = """
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 redis.call('ZADD', KEYS[2], ARGV[1], ARGV[2])
@@ -67,6 +67,14 @@ async def identity(function, args, job_id, *, include_terminal=False):
             ):
                 return None
             return str(row.project_id), f"run:{row.root_run_id or row.id}"
+    if function == "execute_document_run":
+        from app.modules.documents.models import DocumentRun
+
+        async with async_session_factory() as session:
+            row = await session.get(DocumentRun, uuid.UUID(str(args[0])))
+            if row is None or (not include_terminal and row.status != "queued"):
+                return None
+            return str(row.id), f"document:{row.id}"
     if function == "generate_travel_research":
         async with async_session_factory() as session:
             row = await session.get(TravelResearch, uuid.UUID(str(args[0])))
@@ -202,6 +210,8 @@ async def supervise(queue, project_id, scope, function_path, args, kwargs, conte
                     "context": {k: context[k] for k in ("job_id", "job_try") if k in context},
                     "scope": scope,
                 }
+                if function_path.endswith(":execute_document_run"):
+                    payload["context"]["job_workspace"] = directory
                 process.stdin.write((json.dumps(payload) + "\n").encode())
                 await process.stdin.drain()
                 done, _ = await asyncio.wait((monitor, waiter), return_when=asyncio.FIRST_COMPLETED)

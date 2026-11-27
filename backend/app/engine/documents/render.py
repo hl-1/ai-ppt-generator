@@ -1,0 +1,177 @@
+"""Bounded conversions and previews using Pandoc, LibreOffice and Poppler."""
+
+import asyncio
+import os
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.sax.saxutils import escape
+
+from app.engine.documents.common import MAX_FILE, MAX_PREVIEW, DocumentError, page_numbers
+from app.engine.documents.pdf import open_pdf
+from app.engine.documents.word import open_word
+from app.engine.pptx.preview import soffice_pdf_args
+
+
+class DocumentRenderer:
+    def __init__(
+        self,
+        *,
+        pandoc: str = "pandoc",
+        soffice: str = "soffice",
+        pdftoppm: str = "pdftoppm",
+        workspace: Path | None = None,
+        fonts_dir: Path | None = None,
+    ):
+        self.pandoc = pandoc
+        self.soffice = soffice
+        self.pdftoppm = pdftoppm
+        self.workspace = workspace
+        self.fonts_dir = fonts_dir
+
+    async def markdown_to_word(self, data: bytes, template: bytes | None = None) -> bytes:
+        with TemporaryDirectory(prefix="pandoc-", dir=self.workspace) as directory:
+            root = Path(directory)
+            source, target = root / "source.md", root / "source.docx"
+            source.write_bytes(data)
+            args = [
+                self.pandoc,
+                "--sandbox",
+                "-f",
+                "markdown-raw_html-raw_tex",
+                "-t",
+                "docx",
+                str(source),
+                "-o",
+                str(target),
+            ]
+            if template:
+                open_word(template)
+                reference = root / "reference.docx"
+                reference.write_bytes(template)
+                args += ["--reference-doc", str(reference)]
+            await _run(args, root)
+            output = _output(target)
+            open_word(output)
+            return output
+
+    async def word_to_pdf(self, data: bytes) -> bytes:
+        open_word(data)
+        with TemporaryDirectory(prefix="libreoffice-", dir=self.workspace) as directory:
+            root = Path(directory)
+            source = root / "source.docx"
+            source.write_bytes(data)
+            profile = root / "lo-profile/user"
+            profile.mkdir(parents=True)
+            (profile / "registrymodifications.xcu").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+                '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+                '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>'
+                '</item><item oor:path="/org.openoffice.Office.Writer/Content/Update">'
+                '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item></oor:items>'
+            )
+            env = {}
+            if self.fonts_dir is not None:
+                font_config = root / "fonts.conf"
+                directories = [self.fonts_dir]
+                mac_fonts = Path("/System/Library/Fonts")
+                if mac_fonts.is_dir():
+                    directories.extend(
+                        (mac_fonts, Path("/System/Library/AssetsV2/com_apple_MobileAsset_Font8"))
+                    )
+                entries = "".join(f"<dir>{escape(str(path))}</dir>" for path in directories)
+                font_config.write_text(
+                    '<?xml version="1.0"?>'
+                    '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">'
+                    '<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include>'
+                    "<alias><family>Noto Sans CJK SC</family><prefer>"
+                    "<family>Noto Sans SC</family><family>PingFang SC</family>"
+                    "<family>Heiti SC</family></prefer></alias>"
+                    f"{entries}<cachedir>{escape(str(root / 'font-cache'))}</cachedir>"
+                    "</fontconfig>"
+                )
+                env["FONTCONFIG_FILE"] = str(font_config)
+            await _run(soffice_pdf_args(self.soffice, source, root), root, extra_env=env)
+            output = _output(root / "source.pdf")
+            open_pdf(output)
+            return output
+
+    async def render(
+        self, kind: str, data: bytes, pages: list[int] | None = None
+    ) -> tuple[int, dict[int, bytes]]:
+        if kind not in {"docx", "pdf"}:
+            raise DocumentError("页面预览支持 DOCX 和 PDF", "unsupported_format")
+        pdf = data if kind == "pdf" else await self.word_to_pdf(data)
+        count = len(open_pdf(pdf).pages)
+        requested = list(dict.fromkeys(page_numbers(pages, count, limit=MAX_PREVIEW)))
+        with TemporaryDirectory(prefix="poppler-", dir=self.workspace) as directory:
+            root = Path(directory)
+            source = root / "input.pdf"
+            source.write_bytes(pdf)
+            result = {}
+            for page in requested:
+                stem = root / f"page-{page}"
+                await _run(
+                    [
+                        self.pdftoppm,
+                        "-f",
+                        str(page),
+                        "-l",
+                        str(page),
+                        "-singlefile",
+                        "-png",
+                        "-scale-to",
+                        "1440",
+                        str(source),
+                        str(stem),
+                    ],
+                    root,
+                    timeout=15,
+                )
+                result[page] = _output(stem.with_suffix(".png"))
+            return count, result
+
+
+def _output(path: Path) -> bytes:
+    if not path.is_file() or not 0 < path.stat().st_size <= MAX_FILE:
+        raise DocumentError("转换未生成有效文件或输出超过限制", "output_invalid")
+    return path.read_bytes()
+
+
+async def _run(
+    args: list[str], root: Path, *, timeout: int = 45, extra_env: dict | None = None
+) -> None:
+    program = shutil.which(args[0])
+    if not program:
+        raise DocumentError(
+            f"当前 Worker 未安装 {Path(args[0]).name}",
+            "renderer_unavailable",
+            retryable=True,
+        )
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key in {"PATH", "LANG", "LC_ALL", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"}
+    }
+    env.update(extra_env or {})
+    env.update(HOME=str(root), TMPDIR=str(root), TMP=str(root), TEMP=str(root))
+    process = await asyncio.create_subprocess_exec(
+        program,
+        *args[1:],
+        cwd=root,
+        env=env,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        await asyncio.wait_for(process.wait(), timeout)
+    except (TimeoutError, asyncio.CancelledError) as error:
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+        if isinstance(error, asyncio.CancelledError):
+            raise
+        raise DocumentError("文档程序执行超时", "tool_timeout", retryable=True) from error
+    if process.returncode:
+        raise DocumentError("文档程序无法处理此文件", "conversion_failed")

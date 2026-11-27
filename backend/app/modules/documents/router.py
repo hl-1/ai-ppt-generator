@@ -1,0 +1,233 @@
+import asyncio
+import uuid
+from typing import Annotated
+from urllib.parse import quote
+
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import Response
+from redis.exceptions import RedisError
+from sqlalchemy import select
+
+from app.engine.documents.common import (
+    MAX_FILE,
+    MIME_TYPES,
+    DocumentError,
+    file_format,
+    validate_file,
+)
+from app.infrastructure.storage import get_storage
+from app.modules.documents.models import DocumentFile, DocumentRun
+from app.modules.documents.schemas import ACTIVE, FileInfo, RunInfo, RunRequest
+from app.modules.documents.storage import file_key, preview_key, safe_filename
+from app.modules.projects.router import CurrentUser, QueueDep, SessionDep
+from app.worker.isolation import stop_key
+
+router = APIRouter(prefix="/documents", tags=["documents"])
+JOB = "execute_document_run"
+
+
+async def enqueue(queue, identifier: uuid.UUID) -> None:
+    await queue.enqueue_job(JOB, str(identifier), _job_id=f"document:{identifier}")
+
+
+@router.get("/files", response_model=list[FileInfo])
+async def list_files(session: SessionDep, current_user: CurrentUser, offset: int = 0):
+    return list(
+        await session.scalars(
+            select(DocumentFile)
+            .where(DocumentFile.user_id == current_user.id)
+            .order_by(DocumentFile.created_at.desc(), DocumentFile.id)
+            .offset(max(0, offset))
+            .limit(100)
+        )
+    )
+
+
+@router.post("/files", response_model=FileInfo, status_code=201)
+async def upload(
+    session: SessionDep, current_user: CurrentUser, file: Annotated[UploadFile, File()]
+):
+    filename = file.filename or ""
+    size_limit = MAX_FILE
+    try:
+        kind = file_format(filename)
+        contents = await file.read(size_limit + 1)
+        await asyncio.to_thread(validate_file, kind, contents)
+    except DocumentError as error:
+        raise HTTPException(422, str(error)) from error
+    finally:
+        await file.close()
+    identifier = uuid.uuid4()
+    key = file_key(current_user.id, identifier)
+    storage = get_storage()
+    row = DocumentFile(
+        id=identifier,
+        root_id=identifier,
+        user_id=current_user.id,
+        version=1,
+        format=kind,
+        filename=safe_filename(filename, kind),
+        size=len(contents),
+    )
+    try:
+        await asyncio.to_thread(storage.save, key, contents)
+        session.add(row)
+        await session.commit()
+    except Exception:
+        await asyncio.to_thread(storage.delete, key)
+        raise
+    await session.refresh(row)
+    return row
+
+
+async def _load(key: str) -> bytes:
+    try:
+        return await asyncio.to_thread(get_storage().load, key)
+    except FileNotFoundError as error:
+        raise HTTPException(404, "文件不存在") from error
+
+
+@router.get("/files/{file_id}/download")
+async def download(file_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
+    row = await session.get(DocumentFile, file_id)
+    if row is None or row.user_id != current_user.id:
+        raise HTTPException(404, "文件不存在")
+    return Response(
+        await _load(file_key(current_user.id, file_id)),
+        media_type=MIME_TYPES[row.format],
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.filename, safe='')}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+async def _owned(session: SessionDep, user_id: uuid.UUID, run_id: uuid.UUID, *, lock=False):
+    row = await session.scalar(
+        select(DocumentRun)
+        .where(DocumentRun.id == run_id, DocumentRun.user_id == user_id)
+        .with_for_update()
+        if lock
+        else select(DocumentRun).where(DocumentRun.id == run_id, DocumentRun.user_id == user_id)
+    )
+    if row is None:
+        raise HTTPException(404, "文档任务不存在")
+    return row
+
+
+@router.get("/runs", response_model=list[RunInfo])
+async def list_runs(session: SessionDep, current_user: CurrentUser, offset: int = 0):
+    return list(
+        await session.scalars(
+            select(DocumentRun)
+            .where(DocumentRun.user_id == current_user.id)
+            .order_by(DocumentRun.created_at.desc(), DocumentRun.id)
+            .offset(max(0, offset))
+            .limit(30)
+        )
+    )
+
+
+@router.post("/runs", response_model=RunInfo, status_code=202)
+async def start_run(
+    body: RunRequest, session: SessionDep, current_user: CurrentUser, queue: QueueDep
+):
+    await session.refresh(current_user, with_for_update=True)
+    request = body.model_dump(mode="json")
+    row = await session.scalar(
+        select(DocumentRun).where(
+            DocumentRun.user_id == current_user.id,
+            DocumentRun.request_key == body.request_key,
+        )
+    )
+    if row is not None:
+        if row.request != request:
+            raise HTTPException(409, "该请求标识已用于其他任务")
+    else:
+        active = await session.scalar(
+            select(DocumentRun.id)
+            .where(
+                DocumentRun.user_id == current_user.id,
+                DocumentRun.status.in_(ACTIVE),
+            )
+            .offset(1)
+            .limit(1)
+        )
+        if active is not None:
+            raise HTTPException(409, "请等当前文档任务完成后再提交")
+        if not body.instruction and body.mode != "render":
+            raise HTTPException(422, "请输入文档要求")
+        if len(set(body.file_ids)) != len(body.file_ids):
+            raise HTTPException(422, "请去掉重复的文件")
+        if body.mode != "create" and not body.file_ids:
+            raise HTTPException(422, "请选择输入文件")
+        if body.mode == "render" and len(body.file_ids) != 1:
+            raise HTTPException(422, "每次请选择一个文档生成预览")
+        files = list(
+            await session.scalars(
+                select(DocumentFile).where(
+                    DocumentFile.id.in_(body.file_ids),
+                    DocumentFile.user_id == current_user.id,
+                )
+            )
+        )
+        if len(files) != len(body.file_ids):
+            raise HTTPException(404, "输入文件不存在")
+        if sum(item.size for item in files) > 64 * 1024**2:
+            raise HTTPException(422, "一次任务的输入总大小不能超过 64 MB")
+        row = DocumentRun(user_id=current_user.id, request_key=body.request_key, request=request)
+        session.add(row)
+    await session.commit()
+    await session.refresh(row)
+    if row.status == "queued":
+        try:
+            await enqueue(queue, row.id)
+        except RedisError:
+            # The worker reconciles committed requests if the immediate dispatch fails.
+            pass
+    return row
+
+
+@router.get("/runs/{run_id}", response_model=RunInfo)
+async def get_run(run_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
+    return await _owned(session, current_user.id, run_id)
+
+
+@router.post("/runs/{run_id}/cancel", response_model=RunInfo)
+async def cancel_run(
+    run_id: uuid.UUID, session: SessionDep, current_user: CurrentUser, queue: QueueDep
+):
+    row = await _owned(session, current_user.id, run_id, lock=True)
+    if row.status in ACTIVE:
+        row.status = "cancelled"
+        row.result = {"message": "任务已取消", "retryable": True}
+        await session.commit()
+        await session.refresh(row)
+        try:
+            key = stop_key(f"document:{run_id}")
+            async with queue.pipeline(transaction=True) as pipe:
+                pipe.set(key, "1", ex=1800)
+                pipe.publish(key, "stop")
+                await pipe.execute()
+        except RedisError:
+            # The checkpoint callback also observes the durable cancellation.
+            pass
+    return row
+
+
+@router.get("/runs/{run_id}/previews/{file_id}/{page}")
+async def preview(
+    run_id: uuid.UUID, file_id: uuid.UUID, page: int, session: SessionDep, current_user: CurrentUser
+):
+    row = await _owned(session, current_user.id, run_id)
+    if not any(
+        item["file_id"] == str(file_id) and page in item["pages"]
+        for item in row.result.get("previews", [])
+    ):
+        raise HTTPException(404, "页面预览不存在")
+    return Response(
+        await _load(preview_key(current_user.id, run_id, file_id, page)),
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
