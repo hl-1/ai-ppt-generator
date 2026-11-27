@@ -59,7 +59,10 @@ export interface AgentRun {
   pending_image_decisions?: number
   usage: Record<string, number>
   limits: Record<string, number>
-  failure?: { code: string; message: string; used?: number; requested?: number; limit?: number; stage?: string }
+  failure?: {
+    code: string; message?: string; used?: number; requested?: number; limit?: number; stage?: string
+    page_details?: { page_id: string; page_number: number; title: string; reason: string; issues: { message: string; acceptance: string }[] }[]
+  }
 }
 
 export interface AgentRecovery {

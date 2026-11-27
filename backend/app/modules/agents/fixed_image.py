@@ -33,7 +33,11 @@ async def advance(session, project, root, state, children, now):
         node,
         role_progress,
     )
-    from app.modules.agents.react_scheduler import required_review_pages, valid_dependency_review
+    from app.modules.agents.react_scheduler import (
+        candidate_review_pages,
+        required_review_pages,
+        valid_dependency_review,
+    )
 
     automatic = bool(root.input.get("delivery_capacity"))
     completed = {str(c.id): c for c in children if c.status == "completed"}
@@ -87,6 +91,9 @@ async def advance(session, project, root, state, children, now):
         state["dependency_reviews"] = {}
         for key in ("fixed_failures", "candidate_history"):
             state[key] = {sid: value for sid, value in state.get(key, {}).items() if sid in targets}
+        state["copy_blocked_pages"] = [
+            sid for sid in state.get("copy_blocked_pages", []) if sid in targets
+        ]
         children = relevant
 
     by_id = {**completed, **{str(c.id): c for c in children}}
@@ -211,6 +218,9 @@ async def advance(session, project, root, state, children, now):
                     history.append({"hash": digest, "review": str(report.id), "issues": issues})
                     if repeated or len(history) >= (2 if automatic else 3):
                         state["fixed_failures"][sid] = "文案修复未解决阻断问题"
+                        blocked = state.setdefault("copy_blocked_pages", [])
+                        if sid not in blocked:
+                            blocked.append(sid)
                 if sid in state["fixed_failures"]:
                     continue
                 attempt = len(history)
@@ -242,7 +252,9 @@ async def advance(session, project, root, state, children, now):
         # Pages outside those relations flow independently.
         groups = set()
         for sid in pages:
-            peers = required_review_pages(root, sid)
+            if sid in state.get("copy_blocked_pages", []):
+                continue
+            peers = candidate_review_pages(root, state, sid)
             if len(peers) > 1:
                 groups.add(tuple(sorted(peers)))
         if automatic and groups:
@@ -273,7 +285,8 @@ async def advance(session, project, root, state, children, now):
             approval = by_id.get(state["preflight_tasks"].get(sid))
             if not done(approval) or not page_passed(approval.result, sid):
                 continue
-            if not valid_dependency_review(root, state, by_id, sid):
+            scope = candidate_review_pages(root, state, sid)
+            if not valid_dependency_review(root, state, by_id, sid, scope=scope):
                 continue
             content = await ensure("approved_content", f"fixed:approved:{sid}", [sid], [approval])
             state["content"][sid] = str(content.id)
@@ -301,7 +314,7 @@ async def advance(session, project, root, state, children, now):
                 parents = [plan, approval]
                 if sample_gate:
                     parents.append(sample_gate)
-                cross = by_id.get(state["dependency_reviews"].get(sid))
+                cross = by_id.get(state["dependency_reviews"].get(sid)) if len(scope) > 1 else None
                 if cross:
                     parents.append(cross)
                 if redraw:
@@ -312,7 +325,7 @@ async def advance(session, project, root, state, children, now):
                     [sid],
                     parents,
                     [{"message": i} for i in review.result.get("issues", [])] if redraw else None,
-                    extra={"local_round": round_},
+                    extra={"local_round": round_, "relation_scope": sorted(scope)},
                 )
                 if image:
                     state["image"][sid] = str(image.id)
@@ -323,7 +336,12 @@ async def advance(session, project, root, state, children, now):
                 if review:
                     state["reviews"][sid] = str(review.id)
         reviews = [by_id.get(state["reviews"].get(s)) for s in state["targets"]]
-        if reviews and all(done(r) and r.result.get("acceptable") for r in reviews):
+        if (
+            reviews
+            and not state["fixed_failures"]
+            and all(done(r) and r.result.get("acceptable") for r in reviews)
+            and all(valid_dependency_review(root, state, by_id, sid) for sid in state["targets"])
+        ):
             report = await ensure("review", "fixed:delivery-review", parents=reviews)
             state["review_task"] = str(report.id)
             if done(report):
@@ -451,6 +469,7 @@ async def advance(session, project, root, state, children, now):
 def initial_state(state, targets):
     return {
         **state,
+        "copy_policy_version": 2,
         "graph_initialized": True,
         "targets": targets,
         "react_cycle": 0,

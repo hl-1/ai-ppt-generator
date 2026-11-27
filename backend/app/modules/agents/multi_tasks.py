@@ -732,11 +732,12 @@ async def projection(session, project, root, run, kind, result):
         version = next(v for v in page["versions"] if v["id"] == result["version_id"])
         version["review"] = result
         if result["acceptable"]:
+            relation_pending = (version.get("source_review") or {}).get("relation_pending", False)
             page.update(
                 selected_version=version["id"],
                 url=version["url"],
-                status="ready",
-                stage="ready",
+                status="awaiting_review" if relation_pending else "ready",
+                stage="awaiting_review" if relation_pending else "ready",
                 completed_run_id=str(root.id),
                 error=None,
             )

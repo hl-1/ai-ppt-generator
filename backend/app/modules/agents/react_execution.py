@@ -284,7 +284,14 @@ class RoleTools:
                     **page.model_dump(mode="json"),
                     "gap_policy_version": 2,
                     "source_entries": supplemental,
-                    "source_refs": source.get("source_refs", []),
+                    "source_refs": list(
+                        dict.fromkeys(
+                            [
+                                *source.get("source_refs", []),
+                                *(item.source_ref for item in page.evidence),
+                            ]
+                        )
+                    ),
                     "input_hash": center.page_input(context, source),
                 }
                 result[page.page_id] = data
@@ -1086,6 +1093,13 @@ async def perform_react(run, root, refs, worker):
         contract_version = 4 if run.stage in REVIEW_STAGES else 3
         if root.input.get("delivery_capacity"):
             contract_version = 5
+        if enabled(root) and run.stage in {
+            "content_batch",
+            "content_batch_review",
+            "dependency_review",
+        }:
+            # Older cache entries omitted supplemental source refs from the candidate manifest.
+            contract_version = 6
         cache_key = fingerprint(
             {
                 "react_contract": contract_version,

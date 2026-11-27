@@ -434,23 +434,37 @@ async def approved_source_review(run, root, plan):
                 raise ValueError("分片定稿或讲稿与审核版本不一致，未发送生图请求")
         if root.executor_version == "multi-react-v1":
             from app.modules.agents.react_scheduler import (
+                candidate_review_pages,
                 required_review_pages,
                 valid_dependency_review,
             )
 
             sid = run.input["page_id"]
+            full_scope = required_review_pages(root, sid)
+            scope = (
+                set(run.input["relation_scope"])
+                if fixed and "relation_scope" in run.input
+                else full_scope
+            )
+            if fixed and scope not in (full_scope, candidate_review_pages(root, root.state, sid)):
+                raise ValueError("跨页候选审核范围已变化，未发送生图请求")
             rows = [preflight]
-            for peer in required_review_pages(root, sid):
+            for peer in scope:
                 approval_id = root.state.get("preflight_tasks", {}).get(peer)
                 cross_id = root.state.get("dependency_reviews", {}).get(peer)
                 for row_id in {approval_id, cross_id} - {None}:
                     rows.append(await session.get(AgentRun, uuid.UUID(row_id)))
             by_id = {str(row.id): row for row in rows if row}
-            if not valid_dependency_review(root, root.state, by_id, sid):
+            if not valid_dependency_review(root, root.state, by_id, sid, scope=scope):
                 raise ValueError("跨页关系尚未通过当前文案版本审核，未发送生图请求")
         return {
             "acceptable": True,
             "run_id": str(preflight.id),
+            **(
+                {"relation_pending": True}
+                if root.executor_version == "multi-react-v1" and scope != full_scope
+                else {}
+            ),
             "issues": [
                 i for i in preflight.result["issues"] if i["page_id"] == run.input["page_id"]
             ],

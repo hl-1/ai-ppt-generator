@@ -91,7 +91,7 @@ def test_rejects_unsupported_urls_and_excessive_requests():
 
 async def test_imports_structured_body_and_reuses_it_on_regeneration(firecrawl):
     calls, response, _ = firecrawl
-    response["data"]["markdown"] += "\n" + "状态持久化。" * 700 + "\n正文结尾标记。"
+    response["data"]["markdown"] += "\n" + "状态持久化。" * 2500 + "\n正文结尾标记。"
     parsed = PlainTextParser().parse(REQUEST.encode())
     source = ProjectSource(
         kind="text",
@@ -113,6 +113,32 @@ async def test_imports_structured_body_and_reuses_it_on_regeneration(firecrawl):
     assert source.char_count == sum(len(s["text"]) for s in saved)
     assert all(len(s["text"]) <= 1800 for s in saved[1:])
     assert all(URL in s["locator"] for s in saved[1:])
+
+
+async def test_research_refreshes_the_bound_section_without_replacing_frozen_excerpt(firecrawl):
+    from app.infrastructure.providers.travel import TravelProviders
+    from app.modules.image_decks.content_center import (
+        bound_web_sections,
+        refresh_bound_web_evidence,
+    )
+    from app.modules.travel.schemas import ResearchData
+
+    calls, response, settings = firecrawl
+    response["data"]["markdown"] = (
+        "# 项目背景\n\n" + "背景说明。" * 2500 + "\n\n## 设计依据\n\n完整设计依据及结尾标记。"
+    )
+    sections = web_sources._page_sections(URL, "## 设计依据\n\n完整设计依")
+    sources = [{**sections[0], "ref": "S1:2"}]
+    original = copy.deepcopy(sources)
+    requested = bound_web_sections(sources, {"S1:2"}, [{"message": "S1:2在句中截断"}])
+    async with httpx.AsyncClient() as http:
+        provider = TravelProviders(http, settings, ResearchData(), preserve_web_text=True)
+        entries = await refresh_bound_web_evidence(provider, sources, requested)
+    assert len(calls) == 1 and calls[0]["url"] == URL
+    assert sources == original
+    assert len(entries) == 1 and entries[0]["ref"].startswith("R:")
+    assert entries[0]["text"] == "完整设计依据及结尾标记。"
+    assert entries[0]["url"] == URL
 
 
 @pytest.mark.parametrize("failure", ["missing_config", "empty", "not_found"])

@@ -261,10 +261,12 @@ async def select_version(
         raise HTTPException(409, "该版本含内部来源编号，请重新生成本页")
     if version.get("review", {}).get("acceptable") is False:
         raise HTTPException(409, "该版本未通过图片检查，请调整要求后重新生成")
+    relation_pending = (version.get("source_review") or {}).get("relation_pending", False)
     page.update(
         url=version["url"],
         selected_version=version["id"],
-        status="ready",
+        status="awaiting_review" if relation_pending else "ready",
+        stage="awaiting_review" if relation_pending else "ready",
         error=None,
         prompt=version["prompt"],
         speaker_notes=version["speaker_notes"],

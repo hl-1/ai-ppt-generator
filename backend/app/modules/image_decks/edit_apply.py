@@ -166,7 +166,9 @@ def publish_version(state, page, run, original, preview, output, regions, remain
     content_changed = any(op.get("replacement_text") for op in preview["operations"])
     reviewed = bool((original.get("review") or {}).get("acceptable"))
     source_review = original.get("source_review")
-    source_passed = source_review is None or source_review.get("acceptable") is True
+    source_passed = source_review is None or (
+        source_review.get("acceptable") is True and not source_review.get("relation_pending")
+    )
     version["review"] = {
         "acceptable": reviewed and not content_changed,
         "method": "user-confirmed-local-edit",

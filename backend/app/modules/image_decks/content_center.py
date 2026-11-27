@@ -7,6 +7,7 @@ are reusable across outline edits, sample generation and subsequent deck runs.
 import asyncio
 import copy
 import json
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -244,12 +245,50 @@ async def save(project_id, kind, key, payload):
 def research_key(context, ids):
     return fingerprint(
         {
+            "version": 2,
             "contract": contract(context),
             "ids": ids,
             "inputs": [page_input(context, p) for p in context["pages"] if page_id(p) in ids],
             "sources": evidence_versions(context["sources"]),
         }
     )
+
+
+def bound_web_sections(sources, used, issues):
+    from app.modules.projects.web_sources import WEB_LOCATOR_PREFIX
+
+    feedback = json.dumps(issues, ensure_ascii=False)
+    explicit_refs = set(re.findall(r"(?<![A-Za-z0-9_:])S\d+:\d+(?![A-Za-z0-9_:])", feedback))
+    bound = [s for s in sources if s["ref"] in (explicit_refs or used)]
+    by_url = {}
+    for source in bound:
+        locator = source.get("locator", "")
+        if locator.startswith(WEB_LOCATOR_PREFIX) and "｜" in locator:
+            url = locator.removeprefix(WEB_LOCATOR_PREFIX).split("｜", 1)[0]
+            by_url.setdefault(url, set()).add(source.get("heading"))
+    return by_url
+
+
+async def refresh_bound_web_evidence(provider, sources, by_url):
+    """Retrieve the original section when its saved excerpt cannot support a claim."""
+    from app.modules.projects.web_sources import _page_sections
+
+    existing = {(s.get("locator"), s.get("text")) for s in sources}
+    entries = []
+    for url, headings in list(by_url.items())[:3]:
+        page = await provider.scrape_page(url, url)
+        if not page:
+            continue
+        for section in _page_sections(url, page.text):
+            if (
+                section["heading"] not in headings
+                or not section["text"].strip()
+                or (section["locator"], section["text"]) in existing
+            ):
+                continue
+            digest = fingerprint(section)
+            entries.append({**section, "ref": f"R:{digest[:12]}", "source_id": digest, "url": url})
+    return entries
 
 
 async def research_sources(project_id, context, ids, issues):
@@ -291,7 +330,9 @@ async def research_sources(project_id, context, ids, issues):
                 reverse=True,
             )
             entries = [s for s in ranked if any(t in s.get("text", "") for t in terms)][:5]
-            if not entries and get_settings().firecrawl_api_key:
+            refreshed = []
+            web_sections = bound_web_sections(context["sources"], used, issues)
+            if (web_sections or not entries) and get_settings().firecrawl_api_key:
                 await use_tool("search_web")
                 import httpx
 
@@ -299,20 +340,27 @@ async def research_sources(project_id, context, ids, issues):
                 from app.modules.travel.schemas import ResearchData
 
                 async with httpx.AsyncClient() as http:
-                    provider = TravelProviders(http, get_settings(), ResearchData())
-                    await provider.search(query)
-                    for source in provider.data.sources:
-                        data = source.model_dump(mode="json")
-                        digest = fingerprint(data)
-                        entries.append({"ref": f"R:{digest[:12]}", "source_id": digest, **data})
+                    provider = TravelProviders(
+                        http, get_settings(), ResearchData(), preserve_web_text=True
+                    )
+                    refreshed = await refresh_bound_web_evidence(
+                        provider, context["sources"], web_sections
+                    )
+                    if not refreshed and not entries:
+                        await provider.search(query)
+                        for source in provider.data.sources:
+                            data = source.model_dump(mode="json")
+                            digest = fingerprint(data)
+                            entries.append({"ref": f"R:{digest[:12]}", "source_id": digest, **data})
+            result = {"entries": [*refreshed, *entries], "skill_hash": current.skill.content_hash}
+            # A failed or unchanged web refresh must remain retryable in subsequent runs.
+            if web_sections and not refreshed:
+                return result
             return await save(
                 project_id,
                 "group_research",
                 key,
-                {
-                    "entries": entries,
-                    "skill_hash": current.skill.content_hash,
-                },
+                result,
             )
 
 

@@ -202,7 +202,11 @@ async def saved_candidates(session, project, state, targets, sample_version, *, 
             (v for v in reversed(page.get("versions", [])) if v.get("url") == page.get("url")),
             None,
         )
-        if version and not image_has_internal_refs(version):
+        if (
+            version
+            and not image_has_internal_refs(version)
+            and not (review_only and (version.get("source_review") or {}).get("relation_pending"))
+        ):
             selected[page["id"]] = (page, version)
     # Storage may be remote; independent checks must not block the API event loop.
     verified = await asyncio.gather(

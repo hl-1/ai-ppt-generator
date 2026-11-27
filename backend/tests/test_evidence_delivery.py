@@ -206,7 +206,9 @@ async def test_planning_feedback_brings_its_original_source_without_research(cli
         )
     assert not any(c.stage == "content_research" for c in children)
     draft = next(c for c in children if c.stage == "content_batch")
-    assert next(iter(draft.result["pages"].values()))["evidence"][0]["source_ref"] == "S1:20"
+    page = next(iter(draft.result["pages"].values()))
+    assert page["evidence"][0]["source_ref"] == "S1:20"
+    assert "S1:20" in page["source_refs"]
 
 
 async def test_non_evidence_contract_failure_can_regenerate_the_invalid_draft(client, monkeypatch):

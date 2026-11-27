@@ -141,7 +141,13 @@ async def _save_repair(run, page_id, original, version, data):
         version["url"] = media_url(key)
         reviewed = bool(version.get("review", {}).get("acceptable"))
         source_review = version.get("source_review")
-        reviewed = reviewed and (source_review is None or source_review.get("acceptable") is True)
+        reviewed = reviewed and (
+            source_review is None
+            or (
+                source_review.get("acceptable") is True
+                and not source_review.get("relation_pending")
+            )
+        )
         page.update(
             versions=[*page["versions"], version],
             url=version["url"],

@@ -317,10 +317,18 @@ def firecrawl_limiter(settings: Settings) -> FirecrawlLimiter:
 
 
 class TravelProviders:
-    def __init__(self, client: httpx.AsyncClient, settings: Settings, data: ResearchData):
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        settings: Settings,
+        data: ResearchData,
+        *,
+        preserve_web_text: bool = False,
+    ):
         self.client = client
         self.settings = settings
         self.data = data
+        self.preserve_web_text = preserve_web_text
         self._semaphore = asyncio.Semaphore(4)
         self._counts: dict[str, list[ServiceStatus]] = {}
         self._page_tasks: dict[str, asyncio.Task] = {}
@@ -341,7 +349,7 @@ class TravelProviders:
             title=title,
             url=url,
             retrieved_at=datetime.now(UTC),
-            text=text[:12_000],
+            text=text if service == "firecrawl" and self.preserve_web_text else text[:12_000],
             trust="official"
             if official
             else "provider"

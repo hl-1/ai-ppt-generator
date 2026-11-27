@@ -25,6 +25,43 @@ def retryable_child(root, row):
     )
 
 
+def page_review_failure(root, rows):
+    """Explain failed review outcomes even though their worker tasks completed."""
+    failure = dict(root.state.get("failure", {}))
+    if failure.get("code") != "page_review_failed":
+        return failure
+    by_id = {str(row.id): row for row in rows}
+    blocked = set(failure.get("page_ids", []))
+    details = []
+    for number, page in enumerate(root.input.get("pages", []), 1):
+        sid = page["id"]
+        if sid not in blocked:
+            continue
+        issues = {}
+        for key in ("preflight_tasks", "dependency_reviews", "reviews"):
+            review = by_id.get(root.state.get(key, {}).get(sid))
+            for issue in (review.result or {}).get("issues", []) if review else []:
+                if (
+                    isinstance(issue, dict)
+                    and issue.get("page_id") == sid
+                    and issue.get("severity") == "error"
+                ):
+                    issues.setdefault(
+                        issue["message"],
+                        {"message": issue["message"], "acceptance": issue.get("acceptance", "")},
+                    )
+        details.append(
+            {
+                "page_id": sid,
+                "page_number": number,
+                "title": page.get("title", ""),
+                "reason": root.state.get("fixed_failures", {}).get(sid, "审核未通过"),
+                "issues": list(issues.values()),
+            }
+        )
+    return {**failure, "page_details": details}
+
+
 async def recovery_plan(session, project, root):
     from app.modules.agents.orchestrator import ACTIVE
 
@@ -77,7 +114,7 @@ async def recovery_plan(session, project, root):
         "code": "not_retryable",
         "action": "none",
         "message": "任务当前不可继续",
-        "failure": root.state.get("failure", {}),
+        "failure": page_review_failure(root, rows),
         "no_images_generated": root.state.get("usage", {}).get("images", 0) == 0,
     }
 
@@ -124,6 +161,17 @@ async def recovery_plan(session, project, root):
     if uncertain:
         return blocked("confirmation_required", "存在结果不确定的生图请求，请先确认是否重发")
     if not failed:
+        if result["failure"].get("code") == "page_review_failed":
+            if root.state.get("copy_policy_version", 0) < 2:
+                return blocked(
+                    "needs_changes",
+                    "旧任务的文案补充和审核流程已更新，可以重试生成并复用已有成果，也可先按审核意见调整大纲。",
+                    "restart",
+                )
+            return blocked(
+                "needs_changes",
+                "部分页面审核未通过，请查看具体页面和审核意见，调整大纲或补充资料后继续生成。已完成成果保留。",
+            )
         coordinator = next(
             (r for r in rows if str(r.id) == root.state.get("coordinator_task")), None
         )

@@ -102,7 +102,7 @@ async def test_empty_timeout_keeps_the_failure_reason_and_never_claims_an_artifa
     assert all("超时" in e.data["message"] and "artifact_id" not in e.data for e in events)
 
 
-async def start(client, monkeypatch, pages=5, *, admitted=False):
+async def start(client, monkeypatch, pages=5, *, admitted=False, relations=None):
     monkeypatch.setattr(get_settings(), "agent_react_enabled", True)
     monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", True)
     headers = await _sign_up(client)
@@ -115,6 +115,7 @@ async def start(client, monkeypatch, pages=5, *, admitted=False):
                 **copy.deepcopy(row.outline.pages[i % 5]),
                 "id": str(uuid.uuid4()),
                 "title": f"验证第 {i + 1} 页",
+                **({"review_with": relations.get(i + 1, [])} if relations is not None else {}),
             }
             for i in range(pages)
         ]
@@ -291,6 +292,48 @@ async def test_copy_repair_is_local_bounded_and_does_not_block_other_pages(
             )
         )
         assert bool(strategies) is not persistent
+
+
+async def test_unresolved_copy_does_not_discard_related_candidates_and_explains_recovery(
+    client, monkeypatch
+):
+    headers, base, root_id = await start(client, monkeypatch, relations={1: [2], 2: [3]})
+    model, images = FixedModel(), Images()
+    model.gap, model.persistent = "first", True
+    root = await drain(root_id, {"skill_chat_model": model, "skill_image_provider": images})
+    assert root.status == "failed", (root.error, root.state)
+    first, second, third, fourth, fifth = [p["id"] for p in root.input["pages"]]
+    assert root.state["copy_blocked_pages"] == [first]
+    assert set(root.state["image"]) == {second, third, fourth, fifth}
+    assert len(images.calls) == 4
+    assert "review_task" not in root.state
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    statuses = {page["id"]: page["status"] for page in deck["pages"]}
+    assert statuses == {
+        first: "failed",
+        second: "awaiting_review",
+        third: "awaiting_review",
+        fourth: "ready",
+        fifth: "ready",
+    }
+    assessment = (
+        await client.get(base + f"/agent-runs/{root_id}/recovery", headers=headers)
+    ).json()
+    assert assessment["code"] == "needs_changes" and not assessment["eligible"]
+    assert assessment["action"] == "none"
+    detail = assessment["failure"]["page_details"][0]
+    assert detail["page_id"] == first and detail["page_number"] == 1
+    assert detail["issues"][0]["message"] == "本页断言缺少依据"
+    assert deck["review_page_count"] == 0
+    assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
+    async with async_session_factory() as session:
+        historical = await session.get(AgentRun, root.id)
+        historical.state = {k: v for k, v in historical.state.items() if k != "copy_policy_version"}
+        await session.commit()
+    assessment = (
+        await client.get(base + f"/agent-runs/{root_id}/recovery", headers=headers)
+    ).json()
+    assert assessment["code"] == "needs_changes" and assessment["action"] == "restart"
 
 
 async def test_visual_redraw_only_affects_rejected_page(client, monkeypatch):

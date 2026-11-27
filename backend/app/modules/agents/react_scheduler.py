@@ -105,8 +105,18 @@ async def plan_fast_sample(run, root):
     await task("review", "delivery")
 
 
-def valid_dependency_review(root, state, by_id, sid):
-    scope = required_review_pages(root, sid)
+def candidate_review_pages(root, state, sid):
+    """Once a page's copy repair is exhausted, review the remaining candidates.
+
+    Full delivery still requires the original relation scope.
+    """
+    return required_review_pages(root, sid) - set(state.get("copy_blocked_pages", []))
+
+
+def valid_dependency_review(root, state, by_id, sid, *, scope=None):
+    scope = required_review_pages(root, sid) if scope is None else scope
+    if sid not in scope:
+        return False
     if len(scope) <= 1:
         return True
     cross = by_id.get(state.get("dependency_reviews", {}).get(sid))

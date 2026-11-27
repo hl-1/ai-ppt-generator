@@ -123,7 +123,7 @@ async def resolve_web_sources(project: Project) -> None:
         return
     settings = get_settings()
     async with httpx.AsyncClient() as client:
-        provider = TravelProviders(client, settings, ResearchData())
+        provider = TravelProviders(client, settings, ResearchData(), preserve_web_text=True)
         additions = []
         semaphore = asyncio.Semaphore(3)
 
