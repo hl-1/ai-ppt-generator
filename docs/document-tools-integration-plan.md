@@ -1,0 +1,275 @@
+# 文档工具接入总方案
+
+日期：2026-11-27
+
+状态：方案分析，尚未实施
+
+## 1. 目标和总体思路
+
+建设一套可复用的文档工具包：用开源组件处理文件，封装成 AI 可调用的 Tool，再让 AI 完成“读取 → 创建或修改 → 预览 → 检查 → 修正”的过程。
+
+这套工具包应支持当前项目接入，并能供其他项目、API 调用方和 MCP 客户端复用。
+
+能力分工如下：
+
+- AI 负责理解用户要求、组织内容、选择操作和判断结果。
+- 文件处理组件负责实际读取、创建、修改、转换和渲染文件。
+- Tool 接口负责校验参数、调用组件并返回执行结果。
+- 检查流程负责验证内容和排版，必要时让 AI 调用工具修正。
+
+仅安装底层组件，并不会自动获得完整的 AI 文档助手体验；还需要接通上述调用和检查流程。
+
+## 2. 接入组件和能力清单
+
+| 组件 | 提供的能力 | 接入建议 |
+| --- | --- | --- |
+| Pandoc | Markdown、HTML、Word、LaTeX 等格式转换；通过样式参考文件统一导出样式 | 首批接入 |
+| python-docx | 创建、读取、修改 Word；操作标题、正文、表格、图片、页眉页脚和样式 | 首批接入，项目已有依赖 |
+| pdfplumber | 提取 PDF 的文字、位置和表格内容 | 首批接入，项目已有依赖 |
+| pypdf | PDF 合并、拆分、旋转、页面提取、水印及表单处理 | 首批接入 |
+| LibreOffice | 将 Word、PPT、Excel 等办公文件排版并导出 PDF | 首批接入，项目已有调用代码 |
+| Poppler | 将 PDF 渲染成页面图片，用于预览和检查 | 首批接入，项目已有调用代码 |
+| python-pptx | 创建、读取和修改 PPT，包括文字、图片、表格、图表等 | 复用项目现有能力 |
+| openpyxl | 读取、创建、修改 Excel；操作单元格、公式、样式、图表等 | 第二阶段接入 |
+| Tesseract OCR | 识别扫描版 PDF、截图中的文字；PDF 需先按页渲染 | 第二阶段接入，复用已有图片 OCR 基础 |
+| ReportLab | 直接生成 PDF，适合固定版式报告、票据等 | 有此类需求时接入 |
+
+底层组件可以按场景组合，不要求每次任务全部使用。
+
+### 2.1 典型组件组合
+
+| 场景 | 推荐处理方式 |
+| --- | --- |
+| Markdown 导出 Word | Pandoc，加 Word 样式参考文件 |
+| 创建或局部修改 Word | python-docx；高级功能按需补充 OOXML 操作 |
+| Word 导出 PDF | LibreOffice |
+| PDF 提取文字和表格 | pdfplumber，按需补充 pypdf |
+| PDF 合并、拆分、填写表单 | pypdf |
+| 办公文件生成页面预览 | LibreOffice 导出 PDF，再由 Poppler 生成图片 |
+| 扫描版 PDF 读取 | Poppler 逐页渲染，再调用 Tesseract OCR |
+| PPT 创建和编辑 | 复用现有 python-pptx 处理链路 |
+| Excel 读写 | openpyxl；需要公式结果时另外安排计算引擎 |
+| 固定版式 PDF 生成 | ReportLab |
+
+## 3. 对 AI 暴露的 Tool
+
+底层组件可以很多，对模型提供的接口应保持清楚、稳定。
+
+| Tool | 职责 | 用户需求示例 |
+| --- | --- | --- |
+| `read_document` | 读取正文、标题、表格、工作表，并保留来源位置 | 读取这份报告，找出预算部分 |
+| `create_document` | 根据内容和模板创建 Word、PPT、Excel 等文件 | 生成一份带目录和表格的项目报告 |
+| `edit_document` | 修改指定段落、表格、幻灯片或单元格 | 修改第二章标题，保留其他内容 |
+| `convert_document` | 按支持的转换路线导出目标格式 | 把这份 Markdown 转成 Word 和 PDF |
+| `process_pdf` | 合并、拆分、旋转、提取页面、填写表单 | 合并这些 PDF，只保留指定页面 |
+| `render_document` | 生成 PDF 或页面预览图片 | 预览文档的实际排版 |
+| `check_document` | 检查文件结构、内容完整性、可检测的公式错误等 | 检查有没有漏掉章节或表格 |
+
+各 Tool 根据已实现的格式能力注册；不应声明尚未支持的文件类型和操作。
+
+### 3.1 参数设计
+
+- 文件使用项目内的文件 ID 定位，由后端解析为实际存储对象。
+- 模板使用模板 ID 定位，统一管理样式和版本。
+- 修改操作使用具体对象定位，例如段落 ID、幻灯片中的文本框 ID、工作表名称和单元格地址。
+- 转换接口明确支持的输入格式、目标格式和可选参数。
+- 修改后生成新版本，保留原文件，方便对比和恢复。
+
+接口示意：
+
+```text
+read_document(file_id, options)
+create_document(format, content, template_id?)
+edit_document(file_id, expected_version, operations)
+convert_document(file_id, target_format, options)
+process_pdf(file_ids, operation, options)
+render_document(file_id, pages?)
+check_document(file_id, checks)
+```
+
+以上为接口职责示意，具体参数需要在实施时结合当前项目的数据模型确定。
+
+### 3.2 返回结果
+
+工具返回的结果应包含：
+
+- 执行状态和错误信息。
+- 生成文件的 ID、类型和下载入口。
+- 页面预览或预览引用。
+- 修改摘要和版本信息。
+- 检查结果、降级说明和未解决的问题。
+- 可否重试、是否需要用户补充材料等后续处理信息。
+
+这样既便于模型继续处理，也便于前端展示文件、进度和结果。
+
+## 4. 整体架构
+
+```mermaid
+flowchart TD
+    A[用户提出文档要求] --> B[项目现有 AI Agent]
+    B --> C[文档 Tools]
+    C --> D[独立文档核心]
+    D --> E[开源库和本地程序]
+    E --> F[生成文件和页面预览]
+    F --> G[程序检查与 AI 查看]
+    G -->|需要调整| B
+    G -->|完成| H[预览与下载]
+    I[其他项目 API 或 MCP 客户端] --> D
+```
+
+文件处理逻辑集中在独立文档核心中。项目内部 Tool、普通 HTTP API 和 MCP 都调用同一份核心代码，避免分别维护多套转换逻辑。
+
+### 4.1 接入层
+
+第一阶段接入当前项目已有的 AI Tool 调用流程。
+
+需要跨项目或跨客户端调用时，再增加：
+
+- HTTP API：供业务项目直接调用。
+- MCP 接口：供 Codex 和其他支持 MCP 的 AI 客户端调用。
+
+Tool 是具体功能接口，MCP 是暴露和调用工具的一种标准协议。内部使用不依赖 MCP。
+
+### 4.2 执行和文件管理
+
+- 较慢的转换、渲染和 OCR 任务交给后台任务执行，支持进度、取消和超时。
+- 每次任务使用独立工作目录，输出文件与用户、项目和任务关联。
+- 复用项目现有的文件存储、任务执行和结果返回机制。
+- 本地开发复用共享中间件，新增资源遵守项目数据库、Key 前缀和存储路径隔离规则。
+- 第一阶段无需新增搜索引擎或其他中间件。
+
+## 5. 完整任务流程
+
+以“把材料整理成 Word 报告，同时提供 PDF”为例：
+
+1. `read_document` 读取材料，保留章节、表格及出处。
+2. AI 整理报告结构和正文，选择模板。
+3. `create_document` 使用 python-docx 或 Pandoc 生成 Word。
+4. LibreOffice 导出 PDF，Poppler 生成页面图片。
+5. 程序检查章节、表格、文件是否完整。
+6. 支持图片输入的模型查看实际页面，判断排版问题。
+7. 发现问题后调用编辑工具调整，再次预览。
+8. 返回最终文件、预览和未解决问题说明。
+
+“生成后查看，再修正”是获得可用文档效果的关键。
+
+视觉检查需要把实际页面图片交给支持图片输入的模型。只返回图片路径，模型无法判断页面内容。
+
+普通需求先使用固定 Tool 覆盖。更灵活的临时处理，可在后续阶段评估增加受控 Python 脚本执行能力。
+
+## 6. 当前项目可复用的基础
+
+根据 2026-11-27 的代码分析，项目已有以下能力：
+
+| 现有基础 | 相关代码 | 复用方式 |
+| --- | --- | --- |
+| Word 解析 | [docx.py](../backend/app/modules/projects/ingest/docx.py) | 整理为通用文档读取适配器 |
+| PDF 文字解析 | [pdf.py](../backend/app/modules/projects/ingest/pdf.py) | 复用解析逻辑，补充表格提取和 OCR 路由 |
+| 来源结构模型 | [source.py](../backend/app/engine/content/source.py) | 复用章节、表格和来源位置表达 |
+| PPTX 生成与导出 | [export.py](../backend/app/modules/decks/router/export.py) | 复用导出与回读检查能力 |
+| PPTX 页面预览 | [preview.py](../backend/app/engine/pptx/preview.py) | 将 LibreOffice 和 Poppler 调用整理为通用渲染适配器 |
+| AI Tool 执行与结果模型 | [runtime.py](../backend/app/modules/agents/runtime.py) | 复用工具调用、预算控制和结果返回机制 |
+| 图片 OCR | [ocr 模块](../backend/app/infrastructure/ocr/__init__.py) | 复用本地识别基础；扫描版 PDF 尚需接通逐页处理 |
+| 依赖管理 | [pyproject.toml](../backend/pyproject.toml) | 已包含 python-docx、pdfplumber、python-pptx 等依赖 |
+
+代码存在不代表相关外部程序已经在所有部署环境就绪。实施时需要检查 LibreOffice、Poppler、OCR 语言数据和字体。
+
+主要新增工作包括：
+
+- 通用 Word 创建和编辑。
+- Pandoc 格式转换。
+- PDF 页面操作和表单处理。
+- 统一文档 Tool 接口。
+- 生成后的检查和修正流程。
+- Excel 支持以及扫描版 PDF OCR。
+
+## 7. 分阶段实施
+
+| 阶段 | 实施内容 | 完成后能做什么 |
+| --- | --- | --- |
+| 第一阶段 Word 和 PDF | 接通读取、创建、简单编辑、转换、预览和检查 | 上传材料，让 AI 生成或修改 Word，并导出 PDF |
+| 第二阶段 PPT、Excel 和 OCR | 整合现有 PPT 能力，增加 Excel 和扫描件处理 | 处理常用办公文件和扫描材料 |
+| 第三阶段跨项目复用 | 提供稳定 API、MCP、模板管理和批量任务 | 多个项目、多个 AI 客户端共用同一套工具 |
+
+第一阶段应优先完成完整流程，再扩大支持格式和操作范围。
+
+### 7.1 验收样例
+
+第一阶段使用真实样例验证：
+
+- 中文长文档的标题、目录、字体和分页。
+- 跨页表格、图片、页眉和页脚。
+- 对已有 Word 做局部修改，并检查未修改内容是否保留。
+- Markdown 转 Word、Word 转 PDF 的内容完整性。
+- 生成文件能否被目标办公软件打开。
+- 渲染后的页面是否有文字溢出、缺字、表格截断等问题。
+- 失败和取消后能否返回明确结果并清理本次临时资源。
+
+后续阶段再加入扫描件识别、复杂 PPT 和公式工作簿样例。
+
+## 8. 能力边界和部署要求
+
+### 8.1 格式转换
+
+格式转换不能保证无损还原。复杂表格、特殊字体、图表和精细排版需要实际验证。
+
+Pandoc 适合结构化内容转换。精细修改已有 Word 应优先使用 python-docx 或专门的 OOXML 操作，避免整份文档反复转换导致样式丢失。
+
+### 8.2 PDF
+
+PDF 主要保存页面呈现结果，通常缺少完整的语义结构。提取内容后重新生成 Word 可行，但不能保证复原版式。
+
+扫描件需要 OCR。识别文字后，仍需要整理阅读顺序、段落和表格。
+
+### 8.3 Excel
+
+openpyxl 能读写公式，不负责计算公式。需要返回计算结果时，应另行配置计算引擎，并检查目标工作簿的函数、外部链接和格式兼容性。
+
+### 8.4 检查能力
+
+程序检查适合验证章节、表格、页数、文件结构和已知错误；AI 视觉检查适合发现可见排版问题。
+
+两种检查都不能保证自动发现所有问题，重要文档应支持用户预览和人工确认。
+
+### 8.5 离线使用
+
+文件解析、创建、转换、渲染和 OCR 可以离线运行，前提是程序、字体、模板和 OCR 语言数据已准备齐全。
+
+AI 写作和视觉检查能否离线，取决于模型部署方式。使用云端模型时仍需要联网。
+
+### 8.6 运行和授权
+
+工具只访问当前任务授权的输入、模板和输出资源，调用本地程序时使用明确参数和执行限制。转换服务应限制输入大小、页数、执行时间和并发量。
+
+组件按各自许可证使用和分发。python-docx、python-pptx、openpyxl 等使用 MIT 许可证，pypdf 使用 BSD-3-Clause，Pandoc 使用 GPL；最终分发前应按锁定版本核对许可证和附带依赖。
+
+Codex 专用文档接口和当前环境中的专用文档引擎，其独立使用及分发授权尚未确认。本方案使用公开组件实现对应能力，不依赖复制 Codex 运行环境。
+
+## 9. 推荐起步范围
+
+先完成 Word 和 PDF 的完整流程：
+
+```text
+读取材料 → AI 整理内容 → 创建或修改 Word
+                         ↓
+                   导出 PDF 和预览
+                         ↓
+                   检查并按需修正
+                         ↓
+                       下载文件
+```
+
+首批组件为 Pandoc、python-docx、pdfplumber、pypdf、LibreOffice 和 Poppler。复用现有 PPT 和 AI Tool 基础，后续增加 Excel、扫描件 OCR 以及 MCP 接口。
+
+## 10. 参考资料
+
+- [Pandoc 官方手册](https://pandoc.org/MANUAL.html)
+- [python-docx 文档](https://python-docx.readthedocs.io/en/latest/)
+- [pdfplumber 项目](https://github.com/jsvine/pdfplumber)
+- [pypdf 文档](https://pypdf.readthedocs.io/en/stable/)
+- [LibreOffice 项目](https://www.libreoffice.org/)
+- [Poppler 项目](https://poppler.freedesktop.org/)
+- [python-pptx 文档](https://python-pptx.readthedocs.io/en/latest/)
+- [openpyxl 公式说明](https://openpyxl.readthedocs.io/en/stable/simple_formulae.html)
+- [Tesseract OCR 项目](https://github.com/tesseract-ocr/tesseract)
+- [ReportLab 项目](https://www.reportlab.com/)
