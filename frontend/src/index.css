@@ -162,6 +162,7 @@
   min-height: 0;
 }
 .workspace-chat {
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -225,6 +226,7 @@
   opacity: 1;
 }
 .workspace-panel-header {
+  position: relative;
   display: flex;
   height: 64px;
   flex-shrink: 0;
@@ -233,6 +235,15 @@
   border-bottom: 1px solid var(--color-line);
   padding: 0 20px;
   background: white;
+}
+.workspace-task-progress {
+  right: 12px;
+  width: min(24rem, calc(100% - 24px));
+  max-height: min(65dvh, 580px);
+  margin-top: -2px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px;
 }
 .workspace-icon-button {
   display: inline-flex;
@@ -523,9 +534,7 @@ summary.activity-entity-row:hover { background: var(--color-surface-soft); }
   line-height: 1.7;
   color: var(--color-ink-muted);
 }
-.outline-conversation-execution { margin-block: 20px; min-width: 0; }
-.outline-conversation-execution .agent-activity { margin-block: 0; }
-.outline-execution-summary { max-width: 480px; margin: 6px 0 12px 22px; }
+.outline-execution-summary { margin-bottom: 12px; }
 .outline-execution-notice {
   display: flex;
   align-items: flex-start;
@@ -536,7 +545,7 @@ summary.activity-entity-row:hover { background: var(--color-surface-soft); }
   font-size: 13px;
   line-height: 1.7;
 }
-.outline-conversation-execution .activity-detail .activity-line { align-items: flex-start; }
+.outline-execution .activity-detail .activity-line { align-items: flex-start; }
 .outline-execution-action {
   display: inline-flex;
   min-height: 32px;

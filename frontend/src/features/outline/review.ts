@@ -1,5 +1,6 @@
 export interface OutlineReviewHandle {
   confirm: () => Promise<void>
+  regenerate: () => Promise<void>
 }
 
 export interface OutlineReviewStatus {

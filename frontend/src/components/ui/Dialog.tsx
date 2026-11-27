@@ -10,6 +10,7 @@ export function Dialog({
   children,
   footer,
   className,
+  withinConversation = false,
 }: {
   title: string
   description?: string
@@ -17,8 +18,10 @@ export function Dialog({
   children: ReactNode
   footer?: ReactNode
   className?: string
+  withinConversation?: boolean
 }) {
   const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
@@ -26,32 +29,50 @@ export function Dialog({
   useEffect(() => {
     closeRef.current?.focus()
     const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+    if (!withinConversation) document.body.style.overflow = 'hidden'
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCloseRef.current()
+      if (event.key === 'Escape' && (!withinConversation || dialogRef.current?.contains(document.activeElement))) {
+        onCloseRef.current()
+      }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => {
-      document.body.style.overflow = previous
+      if (!withinConversation) document.body.style.overflow = previous
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [])
+  }, [withinConversation])
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className={cn('inset-0 z-50 flex justify-center p-4', withinConversation ? 'absolute items-end' : 'fixed items-center')}>
       <button
         type="button"
         aria-label="关闭"
+        aria-hidden="true"
         tabIndex={-1}
         onClick={onClose}
-        className="absolute inset-0 cursor-default bg-ink/25 backdrop-blur-sm"
+        className={cn('absolute inset-0 cursor-default', withinConversation ? 'bg-ink/10' : 'bg-ink/25 backdrop-blur-sm')}
       />
       <div
+        ref={dialogRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={!withinConversation}
         aria-labelledby={titleId}
+        onKeyDown={withinConversation ? (event) => {
+          if (event.key !== 'Tab') return
+          const focusable = event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled])')
+          const first = focusable[0]
+          const last = focusable[focusable.length - 1]
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault()
+            last?.focus()
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault()
+            first?.focus()
+          }
+        } : undefined}
         className={cn(
-          'relative flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl',
+          'relative flex w-full max-w-xl flex-col overflow-hidden rounded-3xl',
+          withinConversation ? 'max-h-full' : 'max-h-[85vh]',
           'border border-line bg-surface shadow-pop',
           className,
         )}

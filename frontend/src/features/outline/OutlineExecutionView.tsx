@@ -1,6 +1,6 @@
 import {
-  ChevronDown, CircleAlert, CircleStop, Clock3, FileText, Info, Layers,
-  Loader2, RefreshCw, Sparkles, WifiOff,
+  ChevronDown, CircleAlert, CircleStop, Clock3, FileText, Info,
+  RefreshCw, Sparkles, WifiOff,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/Button'
@@ -56,7 +56,6 @@ export function OutlineExecutionView({
   cancelPending: boolean
   onContinue: () => void
 }) {
-  const [expanded, setExpanded] = useState(true)
   const [confirmStop, setConfirmStop] = useState(false)
   const status = execution?.status ?? outline?.status
   const running = status === 'generating'
@@ -81,59 +80,20 @@ export function OutlineExecutionView({
             : running ? STAGE_LABELS[current ?? 'queue'] : '准备生成大纲'
   const elapsed = execution ? duration(seconds(execution.started_at, execution.finished_at ? Date.parse(execution.finished_at) : now)) : ''
 
-  return <section id="outline-execution" aria-label="大纲执行过程" className="outline-conversation-execution">
-    <details className="agent-activity group/activity" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary className="activity-heading cursor-pointer list-none">
-        {running ? <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Layers aria-hidden="true" className="size-3.5 shrink-0" />}
-        <span className="min-w-0 truncate">{running ? '正在思考与执行' : '思考与执行'}{stages.length ? ` · ${stages.length} 个阶段` : ''}</span>
-        {elapsed && <span className="activity-inline-status text-ink-muted/75">{elapsed}</span>}
-        <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
-      </summary>
-      {expanded && <div className="activity-body">
-        <div className="outline-execution-summary">
-          <p role="status" aria-live="polite" className={cn('text-[13px] font-medium', failed ? 'text-negative' : 'text-ink-soft')}>{title}</p>
-          <p className="mt-1 text-xs text-ink-muted">
-            {stages.length > 0 && <span>已完成 {complete} / {stages.length} 个阶段</span>}
-            {execution && <span>{stages.length > 0 ? ' · ' : ''}第 {execution.attempt} / {execution.max_attempts} 次尝试</span>}
-          </p>
-          {stages.length > 0 && <div role="progressbar" aria-label="已完成阶段" aria-valuemin={0} aria-valuemax={stages.length} aria-valuenow={complete} className="mt-2 h-1 overflow-hidden rounded-full bg-line">
-            <div className={cn('h-full transition-[width] duration-300', failed ? 'bg-negative' : partial ? 'bg-warning' : success ? 'bg-positive' : 'bg-accent')} style={{ width: `${complete / stages.length * 100}%` }} />
-          </div>}
-        </div>
-        {run && (run.execution_mode === 'multi'
-          ? <AgentActivity key={run.id} projectId={project.id} run={run} />
-          : <AgentEventRows key={run.id} projectId={project.id} run={run} enabled={expanded} showSkill showAgent />)}
-        {stages.length > 0 ? <ol aria-label="执行阶段">
-          {stages.map((step) => <StageRow key={step.stage} step={step} execution={execution!} now={now} />)}
-        </ol> : running && <p className="activity-line text-ink-muted">正在获取阶段记录…</p>}
-        <details className="group/materials mt-2">
-          <summary className="activity-line cursor-pointer list-none text-ink-muted hover:text-ink">
-            <FileText aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>输入材料与参考资料</span>
-            <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/materials:rotate-180" />
-          </summary>
-          <div className="activity-detail">
-            {project.sources.map((source, index) => <div className="mb-3 last:mb-0" key={source.id}>
-              <p className="break-words">{source.filename || (source.kind === 'topic' ? '主题输入' : `输入材料 ${index + 1}`)}</p>
-              <p className="mt-1 text-xs text-ink-muted">已保存 · {source.kind === 'document' ? source.char_count : sourceMessageText(source).length} 字</p>
-              {sourceWebPages(source).map((url) => <p key={url} className="mt-1 break-all text-xs text-ink-muted">已读取网页：{url}</p>)}
-            </div>)}
-            {project.sources.length === 0 && <p>暂无输入材料</p>}
-            {project.report_brief?.scenario === 'travel_plan' && <TravelPanel project={project} locked={running} />}
-          </div>
-        </details>
-        {execution && <details className="group/execution-info">
-          <summary className="activity-line cursor-pointer list-none text-ink-muted hover:text-ink">
-            <Info aria-hidden="true" className="size-3.5 shrink-0" /><span>执行信息</span>
-            <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/execution-info:rotate-180" />
-          </summary>
-          <div className="activity-detail text-[11px] leading-5"><p>最后进展 {time(execution.updated_at)}</p>
-            {run && <><p>{run.agent_role ? `执行角色：${run.agent_role} agent` : run.execution_mode === 'single' ? '执行方式：独立 Skill，未分配角色 Agent' : '执行方式：多智能体协作'}</p>
-              <p>模型请求 {run.usage.model_calls ?? 0} 次 · 工具调用 {run.usage.tool_calls ?? 0} 次</p></>}
-            <p className="break-all">任务编号：{execution.job_id}</p></div>
-        </details>}
+  return <section aria-label="大纲执行过程" className="outline-execution">
+    <div className="outline-execution-summary">
+      <div className="flex items-baseline justify-between gap-2">
+        <p role="status" className={cn('text-[13px] font-medium', failed ? 'text-negative' : 'text-ink-soft')}>{title}</p>
+        {elapsed && <span className="activity-inline-status text-ink-muted">{elapsed}</span>}
+      </div>
+      <p className="mt-1 text-xs text-ink-muted">
+        {stages.length > 0 && <span>已完成 {complete} / {stages.length} 个阶段</span>}
+        {execution && <span>{stages.length > 0 ? ' · ' : ''}第 {execution.attempt} / {execution.max_attempts} 次尝试</span>}
+      </p>
+      {stages.length > 0 && <div role="progressbar" aria-label="已完成阶段" aria-valuemin={0} aria-valuemax={stages.length} aria-valuenow={complete} className="mt-2 h-1 overflow-hidden rounded-full bg-line">
+        <div className={cn('h-full transition-[width] duration-300', failed ? 'bg-negative' : partial ? 'bg-warning' : success ? 'bg-positive' : 'bg-accent')} style={{ width: `${complete / stages.length * 100}%` }} />
       </div>}
-    </details>
+    </div>
 
     {(failure || failed) && <div role="alert" className="outline-execution-notice border-negative/25 bg-negative/5">
       <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-negative" />
@@ -169,6 +129,41 @@ export function OutlineExecutionView({
       </div>
     </div>}
     {requestError && <p role="alert" className="mt-3 text-sm text-negative">{outlineRequestErrorMessage(requestError)}</p>}
+
+    <div className="agent-activity mt-3 border-t border-line pt-2">
+      {run && (run.execution_mode === 'multi'
+        ? <AgentActivity key={run.id} projectId={project.id} run={run} />
+        : <AgentEventRows key={run.id} projectId={project.id} run={run} enabled showSkill showAgent />)}
+      {stages.length > 0 ? <ol aria-label="执行阶段">
+        {stages.map((step) => <StageRow key={step.stage} step={step} execution={execution!} now={now} />)}
+      </ol> : running && <p className="activity-line text-ink-muted">正在获取阶段记录…</p>}
+      <details className="group/materials mt-2">
+        <summary className="activity-line cursor-pointer list-none text-ink-muted hover:text-ink">
+          <FileText aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>输入材料与参考资料</span>
+          <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/materials:rotate-180" />
+        </summary>
+        <div className="activity-detail">
+          {project.sources.map((source, index) => <div className="mb-3 last:mb-0" key={source.id}>
+            <p className="break-words">{source.filename || (source.kind === 'topic' ? '主题输入' : `输入材料 ${index + 1}`)}</p>
+            <p className="mt-1 text-xs text-ink-muted">已保存 · {source.kind === 'document' ? source.char_count : sourceMessageText(source).length} 字</p>
+            {sourceWebPages(source).map((url) => <p key={url} className="mt-1 break-all text-xs text-ink-muted">已读取网页：{url}</p>)}
+          </div>)}
+          {project.sources.length === 0 && <p>暂无输入材料</p>}
+          {project.report_brief?.scenario === 'travel_plan' && <TravelPanel project={project} locked={running} />}
+        </div>
+      </details>
+      {execution && <details className="group/execution-info">
+        <summary className="activity-line cursor-pointer list-none text-ink-muted hover:text-ink">
+          <Info aria-hidden="true" className="size-3.5 shrink-0" /><span>执行信息</span>
+          <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/execution-info:rotate-180" />
+        </summary>
+        <div className="activity-detail text-[11px] leading-5"><p>最后进展 {time(execution.updated_at)}</p>
+          {run && <><p>{run.agent_role ? `执行角色：${run.agent_role} agent` : run.execution_mode === 'single' ? '执行方式：独立 Skill，未分配角色 Agent' : '执行方式：多智能体协作'}</p>
+            <p>模型请求 {run.usage.model_calls ?? 0} 次 · 工具调用 {run.usage.tool_calls ?? 0} 次</p></>}
+          <p className="break-all">任务编号：{execution.job_id}</p></div>
+      </details>}
+    </div>
   </section>
 }
 

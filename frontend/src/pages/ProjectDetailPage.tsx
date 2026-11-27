@@ -7,6 +7,7 @@ import { OutlineConversation } from '@/components/ProjectConversation'
 import { EditorWorkspace } from '@/features/deck/EditorWorkspace'
 import { useOutline } from '@/features/outline/api'
 import { OutlineWorkspace } from '@/features/outline/OutlineWorkspace'
+import { OutlineExecutionActivity } from '@/features/outline/OutlineExecutionActivity'
 import { ProposalConversation } from '@/features/outline/ProposalConversation'
 import { INITIAL_REVIEW_STATUS, type OutlineReviewHandle } from '@/features/outline/review'
 import { useProject } from '@/features/projects/api'
@@ -24,6 +25,7 @@ import { WorkbenchHeader } from '@/components/WorkbenchHeader'
 export default function ProjectDetailPage() {
   const { projectId = '' } = useParams()
   const reviewRef = useRef<OutlineReviewHandle>(null)
+  const proposalRef = useRef<HTMLDivElement>(null)
   const [reviewStatus, setReviewStatus] = useState(INITIAL_REVIEW_STATUS)
   const project = useProject(projectId)
   const automatic = !!project.data && skillSession(project.data)?.delivery?.status === 'generating'
@@ -58,7 +60,7 @@ export default function ProjectDetailPage() {
     )
   }
 
-  if (outline.isError) {
+  if (outline.isError && outline.data === undefined) {
     return (
       <div className="grid h-full place-items-center">
         <button
@@ -89,27 +91,35 @@ export default function ProjectDetailPage() {
   ) : (
     <WorkspaceLayout
       key={projectId}
+      panelActions={
+        <>
+          <OutlineExecutionActivity project={project.data} onContinue={() => proposalRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+          <ActiveTaskStopButton projectId={projectId} active={outline.data?.status === 'generating'} />
+        </>
+      }
       chat={
         <OutlineConversation
           project={project.data}
           outline={outline.data}
           reviewStatus={reviewStatus}
+          proposalRef={proposalRef}
           onConfirm={async () => {
             if (!reviewRef.current) throw new Error('方案尚未就绪，请稍后再确认')
             await reviewRef.current.confirm()
           }}
+          onRegenerate={async () => {
+            if (!reviewRef.current) throw new Error('方案尚未就绪，请稍后重试')
+            await reviewRef.current.regenerate()
+          }}
         />
       }
     >
-      {outline.data?.status === 'draft' && !automatic && <OutlineWorkspace
+      {outline.data?.status === 'draft' && !automatic ? <OutlineWorkspace
         project={project.data}
         reviewRef={reviewRef}
         onReviewStatusChange={setReviewStatus}
-      />}
-      {outline.data?.status !== 'draft' && <>
-        <WorkbenchHeader title={project.data.title}>
-          <ActiveTaskStopButton projectId={projectId} active={outline.data?.status === 'generating'} />
-        </WorkbenchHeader>
+      /> : <>
+        <WorkbenchHeader title={project.data.title} />
         <div className="grid flex-1 place-items-center text-sm text-ink-muted">
           {outline.data?.status === 'generating' ? '正在整理大纲，完成后在这里预览' : '大纲预览会显示在这里'}
         </div>

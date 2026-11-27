@@ -1,16 +1,15 @@
 import { projectTitle } from '@/features/projects/title'
-import { ArrowRight, Check, ChevronDown, FileText, Loader2, Monitor } from 'lucide-react'
+import { ArrowRight, Check, FileText, Monitor } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type Ref, useEffect, useRef, useState } from 'react'
 import { request } from '@/api/client'
 import { AssistantMessage, ConversationHeader } from '@/components/WorkspaceLayout'
-import { Button } from '@/components/ui/Button'
+import { ConversationConfirmation } from '@/components/ConversationConfirmation'
 import type { OutlineReviewStatus } from '@/features/outline/review'
 import type { Outline } from '@/features/outline/types'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
 import { sourceMessageText } from '@/features/projects/sourceMessages'
-import { OutlineExecutionActivity } from '@/features/outline/OutlineExecutionActivity'
 import { SkillTranscript } from '@/features/agents/SkillSessionConversation'
 import { ConversationComposer } from '@/components/ConversationComposer'
 import { skillSession } from '@/features/agents/skillCommands'
@@ -23,7 +22,6 @@ export function ProjectBrief({
   ready = false,
   showAssistant = true,
   planning = false,
-  activity,
   currentJobId,
 }: {
   project: ProjectDetail
@@ -31,7 +29,6 @@ export function ProjectBrief({
   ready?: boolean
   showAssistant?: boolean
   planning?: boolean
-  activity?: ReactNode
   currentJobId?: string | null
 }) {
   const instructions = useQuery({
@@ -50,9 +47,9 @@ export function ProjectBrief({
       : ready
         ? '演示文稿已生成。你可以在右侧预览，或告诉我当前这一页需要怎样调整。'
         : outline.status === 'failed'
-          ? '大纲生成遇到了问题，可以查看上方执行记录中的原因并重试。'
+          ? '大纲生成遇到了问题，可以在右上角的「任务进度」查看原因并重试。'
           : outline.status === 'cancelled'
-            ? '本次生成已取消，输入材料仍然保留。你可以在这里重新生成。'
+            ? '本次生成已取消，输入材料仍然保留。可以在右上角的「任务进度」重新生成。'
             : outline.status === 'confirmed'
               ? '大纲已确认。你可以在右侧查看生成进度和页面，完成后继续修改。'
               : '大纲已经整理好。可以调整标题、要点与顺序，确认后生成 PPT。'
@@ -94,7 +91,6 @@ export function ProjectBrief({
         </div>
       ))}
       <ProjectPlanningHistory projectId={project.id} currentJobId={currentJobId} />
-      {activity}
       {showAssistant && (
         <AssistantMessage>
           <p>{response}</p>
@@ -151,19 +147,22 @@ export function OutlineConversation({
   project,
   outline,
   reviewStatus,
+  proposalRef,
   onConfirm,
+  onRegenerate,
 }: {
   project: ProjectDetail
   outline: Outline | null | undefined
   reviewStatus: OutlineReviewStatus
+  proposalRef: Ref<HTMLDivElement>
   onConfirm: () => Promise<void>
+  onRegenerate: () => Promise<void>
 }) {
   const [draft, setDraft] = useState('')
   const [confirming, setConfirming] = useState(false)
   const [confirmError, setConfirmError] = useState<string | null>(null)
   const confirmingRef = useRef(false)
   const composerRef = useRef<HTMLTextAreaElement>(null)
-  const proposalRef = useRef<HTMLDivElement>(null)
   const [savedSource, setSavedSource] = useState<{
     instruction: string
     id: string
@@ -208,13 +207,13 @@ export function OutlineConversation({
     : savedSource
       ? '补充要求已保存，请先重试生成新方案'
       : reviewStatus.blockedReason
-  const confirm = async () => {
+  const runDecision = async (action: () => Promise<void>) => {
     if (!proposalReady || confirmBlockedReason || confirmingRef.current) return
     confirmingRef.current = true
     setConfirming(true)
     setConfirmError(null)
     try {
-      await onConfirm()
+      await action()
     } catch (error) {
       setConfirmError(errorMessage(error))
     } finally {
@@ -248,70 +247,12 @@ export function OutlineConversation({
         }
       />
       <ConversationLog projectId={project.id}>
-        <ProjectBrief project={project} outline={outline} showAssistant={!proposalReady && !outline?.execution} planning={busy}
-          currentJobId={outline?.job_id}
-          activity={<OutlineExecutionActivity project={project} onContinue={() => proposalRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />} />
+        <ProjectBrief project={project} outline={outline} showAssistant={!proposalReady} planning={busy}
+          currentJobId={outline?.job_id} />
         {proposalReady && (
-          <div ref={proposalRef} data-conversation-entry={outline?.job_id?.startsWith('outline-agent-') ? `run:${outline.job_id.slice('outline-agent-'.length)}` : undefined} className="mt-5">
+          <div ref={proposalRef} data-conversation-entry={outline.job_id?.startsWith('outline-agent-') ? `run:${outline.job_id.slice('outline-agent-'.length)}` : undefined}>
             <AssistantMessage>
-              <section aria-label="大纲方案确认" className="overflow-hidden rounded-xl border border-accent/25 bg-surface">
-                <div className="p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-base font-semibold text-ink">
-                      {project.page_count_mode === 'auto' ? '建议制作' : '已规划'} {outline.pages.length} 页
-                    </h2>
-                    <span role="status" className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">等待你确认</span>
-                  </div>
-                  {outline.blueprint?.page_count_reason && (
-                    <p className="mt-2 text-sm leading-6">{outline.blueprint.page_count_reason}</p>
-                  )}
-                  <p className="mt-3 text-xs text-ink-muted">
-                    {project.generation_method === 'native'
-                      ? '16:9 · 可编辑 PPT'
-                      : `${project.skill_style} · 图片式 PPT`}
-                  </p>
-                </div>
-                <details className="group/plan border-y border-line">
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
-                    查看逐页方案 · {outline.pages.length} 页
-                    <ChevronDown className="size-3.5 shrink-0 text-ink-muted transition-transform group-open/plan:rotate-180" />
-                  </summary>
-                  {outline.blueprint?.core_message && (
-                    <p className="mx-4 mb-3 border-l-2 border-accent/30 pl-3 text-sm leading-6 text-ink">{outline.blueprint.core_message}</p>
-                  )}
-                  <ol aria-label="逐页方案" className="max-h-80 overflow-y-auto overscroll-contain border-t border-line px-4">
-                    {outline.pages.map((page, index) => (
-                      <li key={page.id ?? index} className="border-b border-line last:border-b-0">
-                        <details className="group">
-                          <summary className="flex cursor-pointer list-none items-start gap-2 py-2.5 text-sm leading-6 [&::-webkit-details-marker]:hidden">
-                            <span className="text-xs leading-6 text-ink-muted tabular-nums">{String(index + 1).padStart(2, '0')}</span>
-                            <span className="min-w-0 flex-1 font-medium text-ink">{page.title}</span>
-                            <ChevronDown className="mt-1 size-3.5 shrink-0 text-ink-muted transition-transform group-open:rotate-180" />
-                          </summary>
-                          <div className="pb-3 pl-6 text-sm leading-6">
-                            <p>{page.objective}</p>
-                            <ul className="mt-2 list-disc space-y-1 pl-4 text-ink-muted">
-                              {page.key_points.map((point, pointIndex) => <li key={pointIndex}>{point}</li>)}
-                            </ul>
-                            {page.visual && <p className="mt-2 text-xs text-ink-muted">画面设计：{page.visual}</p>}
-                          </div>
-                        </details>
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-                <div className="space-y-2 p-4">
-                  <Button className="w-full" disabled={!!confirmBlockedReason || launching} onClick={() => void confirm()}>
-                    {launching ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
-                    {launching ? '正在启动…' : project.presentation?.sample_required ? '确认方案并生成样张' : '确认方案并生成 PPT'}
-                  </Button>
-                  <Button variant="ghost" className="w-full" disabled={reviewStatus.busy || launching} onClick={() => composerRef.current?.focus()}>
-                    调整方案
-                  </Button>
-                  {confirmBlockedReason && !launching && <p role="status" className="text-xs leading-5 text-ink-muted">{confirmBlockedReason}</p>}
-                  {confirmError && <p role="alert" className="text-sm leading-6 text-negative">{confirmError}</p>}
-                </div>
-              </section>
+              <p>已整理 {outline.pages.length} 页大纲。可以在预览里查看和修改，也可以在这里告诉我需要怎样调整。</p>
             </AssistantMessage>
           </div>
         )}
@@ -325,6 +266,31 @@ export function OutlineConversation({
           </p>
         )}
       </ConversationLog>
+      {proposalReady && <ConversationConfirmation
+        key={proposalKey}
+        title="确认大纲"
+        description={project.presentation?.sample_required ? '按当前大纲先生成一页代表样张？' : '按当前大纲开始生成演示文稿？'}
+        busy={launching}
+        notice={confirmBlockedReason}
+        error={confirmError}
+        choices={[
+          {
+            label: project.presentation?.sample_required ? '确认大纲并生成样张' : '确认大纲并生成 PPT',
+            disabled: !!confirmBlockedReason,
+            onSelect: () => void runDecision(onConfirm),
+          },
+          {
+            label: '继续调整大纲',
+            dismiss: true,
+            onSelect: () => window.requestAnimationFrame(() => composerRef.current?.focus()),
+          },
+          {
+            label: '按现有要求重新生成大纲',
+            disabled: !!confirmBlockedReason,
+            onSelect: () => void runDecision(onRegenerate),
+          },
+        ]}
+      />}
       <ConversationComposer
         textareaRef={composerRef}
         ariaLabel="补充大纲要求"

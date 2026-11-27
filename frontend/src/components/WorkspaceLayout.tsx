@@ -1,6 +1,5 @@
 import { Check, Circle, CircleAlert, Loader2, Monitor, PanelLeftOpen, PanelRight, Sparkles } from 'lucide-react'
 import {
-  createContext,
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
@@ -12,12 +11,15 @@ import {
 } from 'react'
 import { SidebarToggle } from '@/components/AppShell'
 import { cn } from '@/lib/utils'
+import { WorkspaceContext, type WorkspacePane } from './workspaceContext'
 
 const CHAT_WIDTH_KEY = 'aippt.workspace.chat-width'
 const PREVIEW_OPEN_KEY = 'aippt.workspace.preview-open'
-const WorkspaceContext = createContext<{ previewOpen: boolean; previewAvailable: boolean; togglePreview: () => void } | null>(
-  null,
-)
+const MOBILE_WORKSPACE = '(max-width: 767px)'
+export function WorkspaceHeaderActions({ placement }: { placement: WorkspacePane }) {
+  const workspace = useContext(WorkspaceContext)
+  return workspace?.visibleActionPane === placement ? workspace.panelActions : null
+}
 
 export function PreviewToggle({ placement = 'chat', showLabel = false, onToggle }: { placement?: 'chat' | 'preview'; showLabel?: boolean; onToggle?: () => void }) {
   const workspace = useContext(WorkspaceContext)
@@ -54,6 +56,7 @@ export function WorkspaceLayout({
   chat,
   children,
   header,
+  panelActions,
   initialPane = 'chat',
   chatLabel = '对话',
   paneRequest,
@@ -62,12 +65,23 @@ export function WorkspaceLayout({
   chat: ReactNode
   children: ReactNode
   header?: ReactNode
-  initialPane?: 'chat' | 'preview'
+  panelActions?: ReactNode
+  initialPane?: WorkspacePane
   chatLabel?: string
-  paneRequest?: { pane: 'chat' | 'preview'; key: number }
+  paneRequest?: { pane: WorkspacePane; key: number }
   previewAvailable?: boolean
 }) {
   const [pane, setPane] = useState(initialPane)
+  const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_WORKSPACE).matches)
+  const hasPanelActions = !!panelActions
+  useEffect(() => {
+    if (!hasPanelActions) return
+    const media = window.matchMedia(MOBILE_WORKSPACE)
+    const update = () => setMobile(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [hasPanelActions])
   const [previewOpen, setPreviewOpen] = useState(() => {
     try {
       return localStorage.getItem(PREVIEW_OPEN_KEY) !== 'false'
@@ -205,6 +219,9 @@ export function WorkspaceLayout({
       value={{
         previewOpen: previewAvailable && previewOpen,
         previewAvailable,
+        visibleActionPane: previewAvailable && (mobile ? pane === 'preview' : previewOpen) ? 'preview' : 'chat',
+        panelActions,
+        showChat: () => setPane('chat'),
         togglePreview: () => {
           focusPreviewToggle.current = true
           setPreviewOpen((value) => !value)
@@ -299,6 +316,7 @@ export function ConversationHeader({
         <span className="rounded-md bg-surface-soft px-1.5 py-1 text-[12px] text-ink-muted">
           PPT
         </span>
+        <WorkspaceHeaderActions placement="chat" />
         <PreviewToggle />
       </header>
       {showStatus && <div

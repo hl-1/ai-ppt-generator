@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Loader2, Maximize2, M
 import { useEffect, useRef, useState } from 'react'
 import { request, requestBinary } from '@/api/client'
 import { WorkspaceLayout } from '@/components/WorkspaceLayout'
+import { ConversationConfirmation } from '@/components/ConversationConfirmation'
 import { Dialog } from '@/components/ui/Dialog'
 import { ImageDeckNotes } from './ImageDeckNotes'
 import { ImageDeckFilmstrip } from './ImageDeckFilmstrip'
@@ -212,6 +213,10 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const sampleReady = sampleNeeded && samplePage?.status === 'ready' && !state?.stale && reviewPassed
   const canContinueSample = sampleNeeded && !!state?.sample_candidate_version_id &&
     (pages.some((p) => p.id !== state.sample_id && p.status !== 'ready') || !reviewPassed)
+  const sampleDecision = !active && !starting && !failedRun && !repairCount && (canContinueSample || sampleReady)
+  useEffect(() => {
+    if (sampleDecision) setPaneRequest((previous) => ({ pane: 'chat', key: (previous?.key ?? 0) + 1 }))
+  }, [sampleDecision])
   const resumeSaved = (state?.resume_page_count ?? 0) > 0
   const reviewAvailable = (state?.review_page_count ?? 0) > 0
   const continuationLabel = resumeSaved ? '沿用已有结果继续' : '生成剩余页面'
@@ -248,20 +253,22 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       : canContinueSample
         ? '代表样张已保留，可直接生成剩余页面；未完成的样张审核会先补齐。'
         : sampleReady
-        ? '请检查样张的文字、风格与构图，确认后即可生成其余页面。'
+        ? '请在预览中检查样张，再回到对话确认。'
         : sampleNeeded
           ? '先生成一页代表样张，确认风格后再生成整份 PPT。'
           : null
   const approveSample = () => {
     if (!state || !samplePage) return
-    if (page?.id !== samplePage.id) {
-      setSelected(samplePage.id)
-      return
-    }
     action.mutate({
       path: '/approve-sample',
       body: { revision: state.revision, version_id: samplePage.selected_version },
     })
+  }
+  const viewingSample = !!samplePage && page?.id === samplePage.id
+  const viewSample = () => {
+    if (!samplePage) return
+    setSelected(samplePage.id)
+    showPane('preview')
   }
   let primary: ImageDeckAction | undefined
   let secondary: ImageDeckAction | undefined
@@ -292,20 +299,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       disabled: busy || state?.stale || !state?.local_repair_available,
       onSelect: () => launch('repair'),
     }
-  } else if (canContinueSample) {
-    primary = {
-      label: continuationLabel,
-      disabled: busy || !state?.configured,
-      onSelect: () => launch('all'),
-    }
-  } else if (sampleReady) {
-    primary = {
-      label: page?.id === samplePage?.id ? '确认样张' : '查看样张',
-      disabled: busy,
-      pending: action.isPending,
-      onSelect: approveSample,
-    }
-  } else if (!ready) {
+  } else if (!sampleDecision && !ready) {
     primary = {
       label: sampleNeeded ? '生成代表样张' : hasStarted ? continuationLabel : '生成 PPT',
       disabled: busy || !state?.configured || deck.isPending,
@@ -456,6 +450,19 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           <ImageDeckConversation
             project={project} pages={pages} page={page} runs={runs.data ?? []} now={now}
             recoveryRunId={failedRun?.id} recoveryCard={recoveryCard}
+            confirmation={sampleDecision && <ConversationConfirmation
+              key={state?.sample_candidate_version_id ?? samplePage?.selected_version}
+              title="确认代表样张"
+              description={canContinueSample ? '按样张的风格生成其余页面？' : '检查样张的文字、风格与构图后确认。'}
+              busy={busy}
+              error={error ? errorMessage(error) : null}
+              choices={[
+                ...(canContinueSample
+                  ? [{ label: resumeSaved ? '确认样张并继续生成' : '确认样张并生成剩余页面', disabled: !state?.configured, onSelect: () => launch('all') }]
+                  : viewingSample ? [{ label: '确认样张', onSelect: approveSample }] : []),
+                ...(samplePage ? [{ label: '在预览中检查样张', onSelect: viewSample }] : []),
+              ]}
+            />}
             ready={ready} busy={busy} starting={starting}
             error={selectionError ?? (staleSelections ? '部分选区对应的页面版本已更新，请移除这些选区后重新框选。' : error ? errorMessage(error) : undefined)}
             canRegenerate={(!!selections.length || !!page?.url) && !staleSelections && !busy && !!instruction.trim() && !!state?.text_configured && !state.stale}

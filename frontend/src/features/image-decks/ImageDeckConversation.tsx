@@ -35,6 +35,7 @@ export function ImageDeckConversation({
   onFixPage,
   recoveryRunId,
   recoveryCard,
+  confirmation,
 }: {
   project: ProjectDetail
   pages: ImagePage[]
@@ -57,6 +58,7 @@ export function ImageDeckConversation({
   onFixPage: (id: string) => void
   recoveryRunId?: string
   recoveryCard?: ReactNode
+  confirmation?: ReactNode
 }) {
   const history = runs
     .filter((run) => run.skill_name === project.generation_method && !run.input.workflow_phase)
@@ -107,7 +109,7 @@ export function ImageDeckConversation({
                     : repair
                     ? `已本地修复 ${run.result?.repaired ?? 0} 页。${run.result?.manual?.length ? `第 ${run.result.manual.map((item) => item.position).join('、')} 页未能自动修复，可点击下方按钮框选，再告诉 Agent 如何修改。` : ''}`
                     : sample
-                    ? '代表样张已生成，请在右侧检查并确认。'
+                    ? '代表样张已生成。请在预览中检查，再回到对话确认。'
                     : slide
                       ? '本页新版本已生成，可在右侧预览。'
                       : '本次页面生成已完成。'
@@ -166,6 +168,7 @@ export function ImageDeckConversation({
           </p>
         )}
       </ConversationLog>
+      {confirmation}
       {page && (
         <ConversationComposer
           ariaLabel="页面修改要求"

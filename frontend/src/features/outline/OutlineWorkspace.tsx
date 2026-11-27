@@ -1,5 +1,5 @@
 import { projectTitle } from '@/features/projects/title'
-import { Check, GripVertical, Loader2, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
+import { Check, GripVertical, Loader2, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import {
   type ReactNode,
   type Ref,
@@ -10,8 +10,6 @@ import {
   useState,
 } from 'react'
 import { WorkbenchHeader } from '@/components/WorkbenchHeader'
-import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
-import { Button } from '@/components/ui/Button'
 import {
   useGenerateOutline,
   useOutline,
@@ -176,7 +174,7 @@ function OutlineEditor({
       if (!countValid) {
         await updateProject.mutateAsync({ page_count: pages.length })
       }
-      // 对话和右侧按钮共用此入口，保留本地选择的主题与最新大纲。
+      // 确认时保留本地选择的主题与最新大纲。
       await launch.mutateAsync({
         revision: outline.revision,
         ...(dirty ? { pages: normalizePages(pages, skillMode), blueprint } : {}),
@@ -188,7 +186,15 @@ function OutlineEditor({
     }
   }
 
-  useImperativeHandle(reviewRef, () => ({ confirm: startGeneration }))
+  const regenerateOutline = async () => {
+    if (blockedReason) throw new Error(blockedReason)
+    launch.reset()
+    save.reset()
+    updateProject.reset()
+    await regenerate.mutateAsync()
+  }
+
+  useImperativeHandle(reviewRef, () => ({ confirm: startGeneration, regenerate: regenerateOutline }))
 
   const actionError = launch.error ?? save.error ?? updateProject.error ?? regenerate.error
   const actionErrorMessage = regenerate.error
@@ -210,54 +216,11 @@ function OutlineEditor({
             : `${pages.length} / ${target} 页`}
         </span>
       }
-      actions={
-        <>
-          <ActiveTaskStopButton projectId={project.id} />
-          <span className="workspace-header-meta mr-1 hidden whitespace-nowrap text-sm text-ink-muted sm:inline">
-            {autosave}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="重新生成"
-            title="重新生成大纲"
-            disabled={regenerate.isPending || starting || persisting}
-            onClick={() => {
-              launch.reset()
-              save.reset()
-              updateProject.reset()
-              regenerate.mutate()
-            }}
-          >
-            <RefreshCw className={cn('size-3.5', regenerate.isPending && 'animate-spin')} />
-            <span className="workspace-action-label hidden sm:inline">重新生成</span>
-          </Button>
-          <Button
-            size="sm"
-            disabled={incomplete || draftingPoint || starting || persisting || regenerate.isPending}
-            onClick={() =>
-              void startGeneration().catch(() => {
-                /* actionError 显示具体原因 */
-              })
-            }
-          >
-            {starting ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Sparkles className="size-4" />
-            )}
-            {starting
-              ? '启动中…'
-              : project.presentation?.sample_required
-                ? project.page_count_mode === 'auto'
-                  ? '确认方案并生成样张'
-                  : '生成代表样张'
-                : project.page_count_mode === 'auto'
-                  ? '确认方案并生成 PPT'
-                  : '生成 PPT'}
-          </Button>
-        </>
-      }
+      actions={autosave && (
+        <span className="workspace-header-meta mr-1 hidden whitespace-nowrap text-sm text-ink-muted sm:inline">
+          {autosave}
+        </span>
+      )}
     >
       <div className="outline-editor-grid">
         <div className="min-w-0">

@@ -12,6 +12,7 @@ export function MenuPopover({
   children,
   align = 'right',
   side = 'bottom',
+  rootClassName,
   className,
   label,
   panelRole = 'menu',
@@ -20,6 +21,7 @@ export function MenuPopover({
   children: (props: { close: () => void }) => ReactNode
   align?: 'left' | 'right'
   side?: 'top' | 'bottom'
+  rootClassName?: string
   className?: string
   label?: string
   panelRole?: 'menu' | 'dialog'
@@ -47,7 +49,7 @@ export function MenuPopover({
   }, [open])
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className={cn('relative', rootClassName)}>
       {trigger({ open, toggle: () => setOpen((value) => !value) })}
       {open && (
         <div

@@ -1,7 +1,7 @@
 import { projectTitle } from '@/features/projects/title'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Monitor } from 'lucide-react'
+import { Loader2, Monitor, X } from 'lucide-react'
 import type { components } from '@/api/schema'
 import { request } from '@/api/client'
 import { ProjectBrief } from '@/components/ProjectConversation'
@@ -9,6 +9,7 @@ import {
   AssistantMessage,
   ConversationHeader,
   PreviewToggle,
+  WorkspaceHeaderActions,
   WorkspaceLayout,
 } from '@/components/WorkspaceLayout'
 import { Button } from '@/components/ui/Button'
@@ -22,6 +23,8 @@ import { AgentActivity } from '@/features/agents/AgentActivity'
 import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 import { ConversationLog } from '@/components/ConversationLog'
 import { ConversationComposer } from '@/components/ConversationComposer'
+import { ConversationConfirmation } from '@/components/ConversationConfirmation'
+import { TaskProgressPopover } from './TaskProgressPopover'
 
 type Proposal = components['schemas']['ProposalPublic']
 type ProposalRequest = components['schemas']['ProposalRequest']
@@ -80,11 +83,12 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
   }, [proposal.isSuccess, proposal.data, initialMutate])
   const plan = proposal.data
   const runs = useAgentRuns(project.id)
-  const preparation = runs.data?.find((run) => run.input.workflow_phase === 'outline_proposal' && run.request_key === plan?.job_id)
-  const busy = proposal.isPending || propose.isPending || plan?.status === 'generating'
+  const preparation = plan?.job_id ? runs.data?.find((run) => run.input.workflow_phase === 'outline_proposal' && run.request_key === plan.job_id) : undefined
+  const generating = plan?.status === 'generating'
+  const busy = proposal.isPending || propose.isPending || generating
   const launching = confirm.isPending
   const ready = plan?.status === 'draft' && !plan.stale
-  const error = propose.error || confirm.error || cancel.error || proposal.error
+  const error = propose.error || cancel.error || proposal.error || (!ready && confirm.error)
 
   const submit = (instruction = draft.trim()) => {
     if (busy || launching) return
@@ -108,6 +112,26 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
 
   return (
     <WorkspaceLayout
+      panelActions={
+        <>
+          {preparation && <TaskProgressPopover running={generating} failed={plan?.status === 'failed'}>
+            {() => <AgentActivity projectId={project.id} run={preparation} defaultOpen />}
+          </TaskProgressPopover>}
+          {generating && <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 shrink-0 rounded-md px-2.5 text-xs"
+            aria-label="取消拟定方案"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+          >
+            {cancel.isPending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : <X aria-hidden="true" className="size-3.5" />}
+            取消
+          </Button>}
+          <ActiveTaskStopButton projectId={project.id} active={generating} />
+        </>
+      }
       chat={
         <>
           <ConversationHeader
@@ -134,17 +158,6 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                     <Loader2 className="size-3.5 animate-spin" />
                     正在拟定简短方案…
                   </p>
-                  {plan?.status === 'generating' && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="mt-2"
-                      disabled={cancel.isPending}
-                      onClick={() => cancel.mutate()}
-                    >
-                      取消
-                    </Button>
-                  )}
                 </div>
               ) : plan?.status === 'confirmed' && !plan.stale ? (
                 <>
@@ -181,34 +194,8 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                       ))}
                     </ol>
                   </details>
-                  {plan.stale ? (
+                  {plan.stale && (
                     <p className="mt-3 text-sm text-negative">材料或设置已变化，请重新拟定方案。</p>
-                  ) : (
-                    <p className="mt-3">是否按此方案生成大纲？</p>
-                  )}
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      disabled={!ready || launching || !!draft.trim()}
-                      onClick={() => {
-                        if (!confirming.current) confirm.mutate(plan.revision)
-                      }}
-                    >
-                      确认方案并生成大纲
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={launching}
-                      onClick={() => composer.current?.focus()}
-                    >
-                      调整方案
-                    </Button>
-                  </div>
-                  {!!draft.trim() && (
-                    <p className="mt-2 text-xs text-ink-muted">
-                      先发送补充要求，再确认调整后的方案。
-                    </p>
                   )}
                 </div>
               ) : (
@@ -234,7 +221,6 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                   </Button>
                 )}
             </AssistantMessage>
-            {preparation && <AgentActivity projectId={project.id} run={preparation} />}
             </div>
             {error && (
               <p role="alert" className="rounded-lg bg-negative/8 p-3 text-sm text-negative">
@@ -242,6 +228,18 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
               </p>
             )}
           </ConversationLog>
+          {ready && <ConversationConfirmation
+            key={plan.revision}
+            title="确认制作方案"
+            description={`按当前的 ${plan.pages.length} 页结构建议生成详细大纲？`}
+            busy={launching}
+            notice={draft.trim() ? '请先发送补充要求，或清空输入后确认当前方案。' : null}
+            error={confirm.error ? errorMessage(confirm.error) : null}
+            choices={[
+              { label: '确认方案并生成大纲', disabled: !!draft.trim(), onSelect: () => confirm.mutate(plan.revision) },
+              { label: '继续调整方案', dismiss: true, onSelect: () => window.requestAnimationFrame(() => composer.current?.focus()) },
+            ]}
+          />}
           <ConversationComposer
             textareaRef={composer}
             ariaLabel="调整制作方案"
@@ -258,9 +256,9 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
       }
     >
       <header className="workspace-panel-header">
-        <Monitor className="size-4.5 text-accent" />
-        <h2 className="flex-1 text-base font-semibold">演示文稿预览</h2>
-        <ActiveTaskStopButton projectId={project.id} active={plan?.status === 'generating'} />
+        <Monitor className="size-4.5 shrink-0 text-accent" />
+        <h2 className="min-w-0 flex-1 truncate text-base font-semibold">演示文稿预览</h2>
+        <WorkspaceHeaderActions placement="preview" />
         <PreviewToggle placement="preview" />
       </header>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-8 py-10">
