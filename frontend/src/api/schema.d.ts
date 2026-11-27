@@ -4375,6 +4375,11 @@ export interface components {
              * @default 0
              */
             paused_seconds: number;
+            /**
+             * Pending Image Decisions
+             * @default 0
+             */
+            pending_image_decisions: number;
             /** Failure */
             failure?: {
                 [key: string]: unknown;

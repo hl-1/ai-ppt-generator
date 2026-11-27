@@ -12,6 +12,7 @@ import { ImageDeckProjectHeader } from './ImageDeckProjectHeader'
 import { useAgentRecovery, useAgentRuns } from '@/features/agents/api'
 import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 import { AgentRunDetails } from '@/features/agents/AgentRunDetails'
+import { skillSession } from '@/features/agents/skillCommands'
 import { useOutline, useUnconfirmOutline } from '@/features/outline/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
@@ -59,6 +60,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const [selections, setSelections] = useState<ImageEditSelection[]>([])
   const [selectionError, setSelectionError] = useState<string>()
   const state = deck.data
+  const delivery = skillSession(project)?.delivery
   const pages: ImagePage[] = state?.pages.length
     ? state.pages
     : (outline.data?.pages ?? []).map((item, index) => ({
@@ -69,8 +71,10 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
         speaker_notes: '',
         versions: [],
       }))
-  const page =
-    pages.find((p) => p.id === selected) ?? pages.find((p) => p.id === state?.sample_id) ?? pages[0]
+  const page = pages.find((p) => p.id === selected)
+    ?? (state?.auto_complete && state?.active_run_id ? pages.find((p) => p.status === 'ready') : undefined)
+    ?? pages.find((p) => p.id === state?.sample_id)
+    ?? pages[0]
   const pageIndex = pages.findIndex((item) => item.id === page?.id)
   const currentVersion = currentImageVersion(page)
   const currentSelections = selections.filter((item) => item.pageId === page?.id && item.versionId === currentVersion?.id)
@@ -233,7 +237,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const recoveryCard = failedRun ? <ImageRunRecovery run={failedRun} recovery={recovery.data}
     error={resume.error || recovery.error ? errorMessage(resume.error ?? recovery.error) : undefined}
     onShowDetails={() => void showDialog(setShowRecoveryDetails)} /> : undefined
-  const activeProgress = run ? imageRunProgress(run, now) : '任务已排队，正在生成…'
+  const activeProgress = run ? imageRunProgress(run, now, delivery?.submitted_at) : '任务已排队，正在生成…'
   const statusText = starting
     ? '正在启动图片生成…'
     : active
@@ -262,7 +266,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   }
   let primary: ImageDeckAction | undefined
   let secondary: ImageDeckAction | undefined
-  if (active && run?.status === 'waiting_user') {
+  if (active && run && (run.status === 'waiting_user' || run.pending_image_decisions)) {
     primary = {
       label: '查看待确认请求',
       onSelect: () => void showDialog(() => setConfirmationRunId(run.id)),
@@ -387,7 +391,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     } catch (cause) { setSelectionError(errorMessage(cause)) }
   }
   const pageActionLabels = new Set(['重新生成本页', '生成信息'])
-  const taskNeedsAttention = !!(run?.status === 'waiting_user' || error || runError || repairCount || awaitingReview || state?.stale ||
+  const taskNeedsAttention = !!(run?.status === 'waiting_user' || run?.pending_image_decisions || error || runError || repairCount || awaitingReview || state?.stale ||
     state?.text_configured === false || state?.image_configured === false || !reviewPassed)
   const detail = ready ? `已生成 ${pages.length} 页，可以预览和导出`
     : failedRun ? recoveryTitle(failedRun, recovery.data)
@@ -407,7 +411,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
             runs={(runs.data ?? []).filter((item) => item.skill_name === project.generation_method)}
             taskDetails={<>
               <p className="text-xs leading-6 text-ink-muted">已保存 {saved} / {pages.length || project.page_count} 页 · 已通过 {completed} 页</p>
-              {active && run?.status === 'waiting_user' && <p className="text-xs text-accent">任务已暂停，等待确认</p>}
+              {active && run?.status === 'waiting_user' && <p className="text-xs text-accent">有生图请求等待确认</p>}
               {(page?.error || awaitingReview || previousReviewIssues.length > 0) && <button type="button"
                 className="text-xs text-accent hover:underline" onClick={() => void showDialog(setShowPageInfo)}>查看第 {page?.position} 页审核信息</button>}
               {(error ||
@@ -570,11 +574,11 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           </button>
         </footer>
       </WorkspaceLayout>
-      {confirmationRun?.status === 'waiting_user' && <Dialog title="确认生图重发" description="以下生图请求未能确认结果，请逐项决定是否重发。" onClose={() => setConfirmationRunId(null)}>
+      {confirmationRun && (confirmationRun.status === 'waiting_user' || !!confirmationRun.pending_image_decisions) && <Dialog title="确认生图重发" description="以下生图请求未能确认结果，请逐项决定是否重发。" onClose={() => setConfirmationRunId(null)}>
         <AgentRunDetails key={confirmationRun.id} projectId={project.id} run={confirmationRun} confirmationsOnly
           onDecided={async (updated) => {
             await refresh()
-            if (updated.status !== 'waiting_user') setConfirmationRunId(null)
+            if (updated.status !== 'waiting_user' && !updated.pending_image_decisions) setConfirmationRunId(null)
           }} />
       </Dialog>}
       {showRecoveryDetails && failedRun && <ImageRunRecoveryDialog run={failedRun} recovery={recovery.data}

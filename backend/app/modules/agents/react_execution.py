@@ -447,6 +447,9 @@ class RoleTools:
                 "requirements": "只审核当前候选页；其他页的职责和顺序以完整大纲为准。"
                 "未生成其他页正文不等于页面缺失，不据此判定跨页承诺悬空。",
             }
+            if self.root.input.get("delivery_capacity"):
+                review_context["planning_issues"] = payloads["content_plan_review"]["issues"]
+                review_context["requirements"] += "逐项确认规划审核指出的问题是否仍出现在当前文案。"
             request = {
                 "allowed_page_ids": self.review_page_ids(),
                 "candidates": candidates,
@@ -1074,9 +1077,12 @@ async def perform_react(run, root, refs, worker):
         from app.modules.image_decks import content_center as center
 
         cache_context = root.input["content_context"]
+        contract_version = 4 if run.stage in REVIEW_STAGES else 3
+        if root.input.get("delivery_capacity"):
+            contract_version = 5
         cache_key = fingerprint(
             {
-                "react_contract": 4 if run.stage in REVIEW_STAGES else 3,
+                "react_contract": contract_version,
                 "stage": run.stage,
                 "contract": center.contract(cache_context),
                 "pages": [

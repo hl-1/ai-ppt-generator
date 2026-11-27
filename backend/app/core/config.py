@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     skill_delivery_text_concurrency: int = Field(default=10, ge=1, le=32)
     skill_delivery_image_concurrency: int = Field(default=10, ge=1, le=32)
     skill_delivery_reasoning_effort: str = "medium"
+    # Planning input for the automatic delivery capacity check. Calibrate against live runs.
+    skill_delivery_image_estimate_seconds: int = Field(default=70, ge=1, le=600)
     skill_fixed_image_enabled: bool = True
     redis_prefix: str = "aippt:"
     agent_timeout_seconds: int = 900

@@ -69,6 +69,9 @@ def public_run(run: AgentRun) -> RunPublic:
         datetime.fromisoformat(run.state["paused_at"]) if run.state.get("paused_at") else None
     )
     result.paused_seconds = run.state.get("paused_seconds", 0)
+    result.pending_image_decisions = (
+        run.state.get("pending_image_decisions", 0) if run.status not in TERMINAL else 0
+    )
     result.finished_at = (
         datetime.fromisoformat(run.state["finished_at"]) if run.state.get("finished_at") else None
     )
@@ -216,6 +219,10 @@ async def create_run(session: AsyncSession, project: Project, body: RunCreate) -
     from app.modules.outlines.inputs import project_input_signature
 
     if body.skill == "outline-planning":
+        from app.modules.agents.delivery_policy import automatic
+
+        if automatic(project) and project.skill_session.get("phase") == "receiving":
+            raise HTTPException(409, "请先提交材料并完成自动整稿容量检查")
         if (
             project.page_count_mode == "auto"
             and project.outline is None

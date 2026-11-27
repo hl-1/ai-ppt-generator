@@ -139,7 +139,10 @@ async def start_skill(body: SkillStart, session: SessionDep, current_user: Curre
 
         state = copy.deepcopy(state)
         delivery, envelope = new_delivery(project, body.submitted_at)
-        session.add(delivery)
+        if body.submitted_at is None:
+            envelope.update(submitted_at=None, deadline=None)
+        else:
+            session.add(delivery)
         state.update(delivery=envelope, phase="receiving")
         state["messages"] = []
         message(state, "user", f"/{body.skill} {instruction}")
@@ -156,9 +159,16 @@ async def start_skill(body: SkillStart, session: SessionDep, current_user: Curre
 
 @router.post("/projects/{project_id}/skill-session/submit", response_model=ProjectDetail)
 async def submit_skill(project: OwnedProject, session: SessionDep, queue: QueueDep):
-    from datetime import UTC
+    from datetime import UTC, timedelta
 
-    from app.modules.agents.delivery_policy import automatic
+    from app.modules.agents.delivery_policy import (
+        DEADLINE_SECONDS,
+        automatic,
+        check_capacity,
+        limits,
+        new_delivery,
+    )
+    from app.modules.agents.models import AgentDelivery
     from app.modules.outlines.router import generate_outline
 
     await session.refresh(project, with_for_update=True)
@@ -167,12 +177,31 @@ async def submit_skill(project: OwnedProject, session: SessionDep, queue: QueueD
         raise HTTPException(409, "当前项目未选择自动整稿")
     if state["phase"] != "receiving":
         return project
-    if datetime.now(UTC) >= datetime.fromisoformat(state["delivery"]["deadline"]):
+    envelope = state["delivery"]
+    now = datetime.now(UTC)
+    draft = not envelope.get("deadline")
+    deadline = (
+        now + timedelta(seconds=DEADLINE_SECONDS)
+        if draft
+        else datetime.fromisoformat(envelope["deadline"])
+    )
+    if now >= deadline:
         raise HTTPException(409, "本次交付期限已到，已保存上传材料")
     if not any(s.char_count for s in project.sources):
         raise HTTPException(422, "请先提交可读取的材料")
+    plan = await check_capacity(session, project, deadline)
+    delivery_id = uuid.UUID(envelope["id"])
+    if draft:
+        row, envelope = new_delivery(project, now, delivery_id=delivery_id)
+        state["delivery"] = envelope
+        session.add(row)
+    else:
+        row = await session.get(AgentDelivery, delivery_id, with_for_update=True)
+        if not row or row.project_id != project.id:
+            raise HTTPException(409, "本次交付记录已失效，请重新提交")
+    row.state = {**row.state, "limits": limits(project.page_count), "capacity": plan}
+    envelope.update(status="generating", capacity=plan)
     state.update(phase="started", revision=state["revision"] + 1)
-    state["delivery"]["status"] = "generating"
     project.skill_session = state
     await session.flush()
     await generate_outline(project, session, queue)

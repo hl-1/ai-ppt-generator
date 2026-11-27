@@ -127,6 +127,8 @@ def configure(run, project):
         run.executor_version, use_react = REACT_VERSION, True
     if delivery.get("execution_policy") == POLICY:
         run.input = {**run.input, "execution_policy": POLICY, "delivery_id": delivery["id"]}
+        if delivery.get("capacity"):
+            run.input["delivery_capacity"] = copy.deepcopy(delivery["capacity"])
     if (
         run.skill_name in IMAGE_METHODS
         and (cfg.image_content_pipeline_enabled or delivery.get("execution_policy") == POLICY)
@@ -567,8 +569,16 @@ async def finish_root(session, project, root, status, error=None):
     handoff_error = None
     if automatic(project) and root.input.get("delivery_id"):
         choices = copy.deepcopy(project.skill_session)
+        delivery = choices["delivery"]
         if status != "completed":
-            choices["delivery"].update(status=status, error=error)
+            delivery.update(status=status, error=error)
+            if delivery.get("submitted_at"):
+                delivery["elapsed_seconds"] = round(
+                    (
+                        datetime.now(UTC) - datetime.fromisoformat(delivery["submitted_at"])
+                    ).total_seconds(),
+                    3,
+                )
             project.skill_session = choices
         elif root.input.get("workflow_phase") == "outline_draft":
             from app.modules.agents.schemas import RunCreate
@@ -576,6 +586,11 @@ async def finish_root(session, project, root, status, error=None):
 
             if not project.outline or not 1 <= len(project.outline.pages) <= 20:
                 handoff_error = "自动整稿大纲须在 20 页以内"
+            elif (
+                root.input.get("delivery_capacity")
+                and len(project.outline.pages) != root.input["page_count"]
+            ):
+                handoff_error = "自动整稿大纲页数与提交页数不一致"
             else:
                 project.outline.status = "confirmed"
                 project.status = "outline_ready"
@@ -603,7 +618,19 @@ async def finish_root(session, project, root, status, error=None):
                 root.state = {**root.state, "progress": error}
         elif root.input.get("image_action") == "all":
             artifact = project.image_deck.get("delivery", {})
-            choices["delivery"].update(status="available", available_at=artifact["available_at"])
+            available_at = artifact["available_at"]
+            delivery.update(
+                status="available",
+                available_at=available_at,
+                error=None,
+                elapsed_seconds=round(
+                    (
+                        datetime.fromisoformat(available_at)
+                        - datetime.fromisoformat(delivery["submitted_at"])
+                    ).total_seconds(),
+                    3,
+                ),
+            )
             project.skill_session = choices
     session.add(
         AgentMessage(
@@ -714,7 +741,8 @@ async def advance(root_id):
                 if uncertain:
                     uncertain.status = "external_outcome_unknown"
                     child.status = "waiting_user"
-                    state.setdefault("paused_at", now.isoformat())
+                    if not root.input.get("delivery_capacity"):
+                        state.setdefault("paused_at", now.isoformat())
                     child.error = "生图请求结果不确定，重发可能再次计费"
                 else:
                     child.status = "queued"
@@ -728,7 +756,9 @@ async def advance(root_id):
             )
             await session.commit()
             return
-        if any(c.status == "waiting_user" for c in children):
+        if not root.input.get("delivery_capacity") and any(
+            c.status == "waiting_user" for c in children
+        ):
             root.status = "waiting_user"
             state.setdefault("paused_at", now.isoformat())
             state["progress"] = "有外部请求结果待确认，请查看任务详情"

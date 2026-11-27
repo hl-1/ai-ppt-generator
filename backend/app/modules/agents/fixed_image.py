@@ -25,9 +25,17 @@ def page_passed(report, sid):
 
 
 async def advance(session, project, root, state, children, now):
-    from app.modules.agents.orchestrator import commit_results, finish_root, node, role_progress
+    from app.modules.agents.delivery_policy import MAX_REDRAW_PAGES, PAGE_BATCH_SIZE, call_timeout
+    from app.modules.agents.orchestrator import (
+        block_dependents,
+        commit_results,
+        finish_root,
+        node,
+        role_progress,
+    )
     from app.modules.agents.react_scheduler import required_review_pages, valid_dependency_review
 
+    automatic = bool(root.input.get("delivery_capacity"))
     completed = {str(c.id): c for c in children if c.status == "completed"}
     sample = root.input.get("image_action") == "sample" and not root.input.get("workflow_phase")
     if sample:
@@ -136,9 +144,9 @@ async def advance(session, project, root, state, children, now):
             state["plan_review_task"] = str(planning.id)
         scope = set().union(*(required_review_pages(root, sid) for sid in state["targets"]))
         pages = [p["id"] for p in root.input["pages"] if p["id"] in scope]
-        if done(planning) and done(visual):
-            for offset in range(0, len(pages), 3):
-                ids = pages[offset : offset + 3]
+        if done(visual) and (done(planning) or (automatic and done(baseline))):
+            for offset in range(0, len(pages), PAGE_BATCH_SIZE):
+                ids = pages[offset : offset + PAGE_BATCH_SIZE]
                 if sample and all(sid in state["preflight_tasks"] for sid in ids):
                     continue
                 prefix = "fixed:sample" if sample else "fixed"
@@ -146,16 +154,20 @@ async def advance(session, project, root, state, children, now):
                     "content_batch",
                     f"{prefix}:draft:{offset}",
                     ids,
-                    [baseline, planning, visual],
-                    planning.result.get("issues", []),
+                    [baseline, visual] if automatic else [baseline, planning, visual],
+                    None if automatic else planning.result.get("issues", []),
                 )
                 for sid in ids:
                     state.setdefault("drafts", {}).setdefault(sid, str(draft.id))
-                report = await ensure(
-                    "content_batch_review",
-                    f"{prefix}:copy-review:{offset}",
-                    ids,
-                    [baseline, planning, draft],
+                report = (
+                    await ensure(
+                        "content_batch_review",
+                        f"{prefix}:copy-review:{offset}",
+                        ids,
+                        [baseline, planning, draft],
+                    )
+                    if done(planning)
+                    else None
                 )
                 if report:
                     for sid in ids:
@@ -164,7 +176,8 @@ async def advance(session, project, root, state, children, now):
                 report = by_id.get(state["preflight_tasks"].get(sid))
                 cross = by_id.get(state["dependency_reviews"].get(sid))
                 if (
-                    done(cross)
+                    not automatic
+                    and done(cross)
                     and done(report)
                     and not cross.result.get("acceptable")
                     and cross.input.get("approval_runs", {}).get(sid) == str(report.id)
@@ -196,7 +209,7 @@ async def advance(session, project, root, state, children, now):
                         if i["page_id"] == sid and i["severity"] == "error"
                     )
                     history.append({"hash": digest, "review": str(report.id), "issues": issues})
-                    if repeated or len(history) >= 3:
+                    if repeated or len(history) >= (2 if automatic else 3):
                         state["fixed_failures"][sid] = "文案修复未解决阻断问题"
                 if sid in state["fixed_failures"]:
                     continue
@@ -225,31 +238,35 @@ async def advance(session, project, root, state, children, now):
                 state["drafts"][sid] = str(draft.id)
                 if review:
                     state["preflight_tasks"][sid] = str(review.id)
-        # Only declared relation components form a barrier; unrelated pages flow immediately.
+        # Automatic delivery checks all declared relations in one versioned review.
+        # Pages outside those relations flow independently.
+        groups = set()
         for sid in pages:
             peers = required_review_pages(root, sid)
-            if len(peers) <= 1:
-                continue
-            approvals = [by_id.get(state["preflight_tasks"].get(p)) for p in sorted(peers)]
+            if len(peers) > 1:
+                groups.add(tuple(sorted(peers)))
+        if automatic and groups:
+            groups = {tuple(sorted({sid for group in groups for sid in group}))}
+        for peers in sorted(groups):
+            approvals = [by_id.get(state["preflight_tasks"].get(p)) for p in peers]
             if not all(
-                done(r) and page_passed(r.result, p)
-                for r, p in zip(approvals, sorted(peers), strict=True)
+                done(r) and page_passed(r.result, p) for r, p in zip(approvals, peers, strict=True)
             ):
                 continue
             key = "fixed:relations:" + fingerprint([str(r.id) for r in approvals])[:24]
             cross = await ensure(
                 "dependency_review",
                 key,
-                sorted(peers),
+                peers,
                 [planning, *approvals],
                 extra={
-                    "approval_runs": {
-                        p: str(r.id) for p, r in zip(sorted(peers), approvals, strict=True)
-                    }
+                    "approval_runs": {p: str(r.id) for p, r in zip(peers, approvals, strict=True)}
                 },
             )
             for p in peers:
                 state["dependency_reviews"][p] = str(cross.id)
+                if automatic and done(cross) and not cross.result.get("acceptable"):
+                    state["fixed_failures"][p] = "跨页关系审核未通过，请查看审核意见"
         for sid in state["targets"]:
             if sample_gate and not done(sample_gate):
                 continue
@@ -275,7 +292,7 @@ async def advance(session, project, root, state, children, now):
             if redraw:
                 redraws = state.setdefault("redraw_pages", [])
                 if sid not in redraws:
-                    if len(redraws) >= 4:
+                    if len(redraws) >= MAX_REDRAW_PAGES:
                         state["fixed_failures"][sid] = "已达到整稿重绘预算"
                         continue
                     redraws.append(sid)
@@ -321,10 +338,15 @@ async def advance(session, project, root, state, children, now):
         if (
             child.status == "failed"
             and child.stage != "image"
+            and (not automatic or child.stage != "dependency_review")
             and child.state.get("failure", {}).get("code") == "invalid_output"
             and child.state.get("failure", {}).get("reason") != "review_page_scope"
             and not child.state.get("contract_retry")
-            and (root.deadline - now).total_seconds() > 470
+            and (
+                (call_timeout(child, root) or 0) >= 20
+                if automatic
+                else (root.deadline - now).total_seconds() > 470
+            )
         ):
             child.state = {**child.state, "contract_retry": 1}
             child.state.get("react_candidate", {}).pop("produced", None)
@@ -332,9 +354,16 @@ async def advance(session, project, root, state, children, now):
             child.status, child.error, child.finish_reason = "pending", None, None
             child.attempt += 1
     failed = [c for c in children if c.status in {"failed", "budget_exhausted", "superseded"}]
-    if failed:
-        # Provider/auth/contract failures cannot be repaired by rephrasing a delegation.
-        child = failed[0]
+    fatal = [
+        c
+        for c in failed
+        if not automatic
+        or not c.input.get("page_ids")
+        or c.state.get("failure", {}).get("code")
+        in {"auth_failed", "credits_exhausted", "not_configured"}
+    ]
+    if fatal:
+        child = fatal[0]
         failure = child.state.get("failure", {})
         state["failure"] = {**failure, "stage": child.stage, "child_run_id": str(child.id)}
         await stop(child.error or failure.get("message") or "阶段执行失败，已保留完成产物")
@@ -345,6 +374,9 @@ async def advance(session, project, root, state, children, now):
         "image": cfg.skill_delivery_image_concurrency,
         "text": cfg.skill_delivery_text_concurrency,
     }
+    if automatic:
+        for lane in limits:
+            limits[lane] = min(limits[lane], root.input["delivery_capacity"][f"{lane}_concurrency"])
     deps = list(
         await session.scalars(
             select(AgentDependency).where(
@@ -352,37 +384,68 @@ async def advance(session, project, root, state, children, now):
             )
         )
     )
+    if automatic and failed:
+        await block_dependents(session, root, children, deps)
+    upstream = {}
+    for edge in deps:
+        upstream.setdefault(edge.downstream_id, []).append(edge)
+    lane_use = {
+        lane: sum(("image" if c.stage == "image" else "text") == lane for c in active)
+        for lane in limits
+    }
+    artifacts = {}
     for child in sorted(
         children, key=lambda c: ("review" not in c.stage, c.created_at or now, str(c.id))
     ):
         if child.status != "pending":
             continue
-        edges = [d for d in deps if d.downstream_id == child.id]
+        edges = upstream.get(child.id, ())
         if not all(done(by_id[str(d.upstream_id)]) for d in edges):
             continue
         lane = "image" if child.stage == "image" else "text"
-        if sum(("image" if c.stage == "image" else "text") == lane for c in active) >= limits[lane]:
+        if lane_use[lane] >= limits[lane]:
             continue
         for edge in edges:
-            artifact = await session.scalar(
-                select(AgentArtifact)
-                .where(AgentArtifact.run_id == edge.upstream_id)
-                .order_by(AgentArtifact.created_at.desc())
-                .limit(1)
-            )
+            if edge.upstream_id not in artifacts:
+                artifacts[edge.upstream_id] = await session.scalar(
+                    select(AgentArtifact.id)
+                    .where(AgentArtifact.run_id == edge.upstream_id)
+                    .order_by(AgentArtifact.created_at.desc())
+                    .limit(1)
+                )
+            artifact = artifacts[edge.upstream_id]
             if not artifact:
                 raise ValueError("前序任务缺少版本产物")
-            edge.artifact_id = artifact.id
+            edge.artifact_id = artifact
         child.status = "queued"
         await outbox.enqueue(session, child)
         active.append(child)
-    if not active and (state["fixed_failures"] or not any(c.status == "pending" for c in children)):
+        lane_use[lane] += 1
+    waiting = [c for c in children if c.status == "waiting_user"]
+    state["pending_image_decisions"] = len(waiting)
+    if not active and not waiting:
+        if failed:
+            child = failed[0]
+            failure = child.state.get("failure", {})
+            state["failure"] = {**failure, "stage": child.stage, "child_run_id": str(child.id)}
+            await stop(child.error or failure.get("message") or "阶段执行失败，已保留完成产物")
+            return
+        if state["fixed_failures"]:
+            state["failure"] = {
+                "code": "page_review_failed",
+                "page_ids": list(state["fixed_failures"]),
+            }
         await stop("；".join(state["fixed_failures"].values()) or "任务图无可执行节点")
         return
     state["role_progress"] = role_progress(children)
+    if waiting and not active:
+        root.status, root.stage = "waiting_user", "image"
+        state["progress"] = "其余可执行页面已处理，请确认待处理的生图请求"
+    else:
+        root.status = "waiting_dependencies"
+        root.stage = active[0].stage
+        state["progress"] = "有页面等待确认，其他页面仍在生成" if waiting else "正在逐页生成与审核"
     root.state = copy.deepcopy(state)
-    root.status = "waiting_dependencies"
-    root.stage = active[0].stage if active else "waiting_capacity"
 
 
 def initial_state(state, targets):

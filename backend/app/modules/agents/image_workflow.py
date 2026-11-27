@@ -1,6 +1,7 @@
 """Image roles reuse the current planners, provider, sample policy and visual review."""
 
 import hashlib
+import time
 import uuid
 
 import httpx
@@ -30,7 +31,11 @@ from app.modules.image_decks.planner import (
     plan_visual_system,
     review_visual_slide,
 )
-from app.modules.image_decks.provider import SlideImageProvider, validate_image
+from app.modules.image_decks.provider import (
+    SlideImageProvider,
+    SlideImageRequestRejected,
+    validate_image,
+)
 from app.modules.image_decks.resources import planning_resources
 from app.modules.image_decks.schemas import DeckDesignPlan, VisualSlidePlan
 
@@ -479,7 +484,6 @@ async def generate_image(run, root, plan, worker, feedback=None):
                 await assert_no_uncertain_images(session, root.project_id, [run.input["page_id"]])
             except HTTPException as error:
                 raise ValueError(error.detail) from error
-    call_id = await budgets.reserve(run, "image")
     prompt = plan["prompt"]
     if feedback:
         prompt += "\nFix the following observed problems without changing approved text:\n" + str(
@@ -487,11 +491,20 @@ async def generate_image(run, root, plan, worker, feedback=None):
         )
     prompt = without_internal_refs(prompt)
     refs = references(root.input) if root.input["model_config"].get("references_enabled") else []
+    call_id = await budgets.reserve(run, "image")
     async with httpx.AsyncClient() as client:
         provider = worker.get("skill_image_provider") or SlideImageProvider(
             root.input["model_config"], client
         )
-        data = await provider.generate(prompt, refs or None)
+        started = time.monotonic()
+        try:
+            data = await provider.generate(prompt, refs or None)
+        except SlideImageRequestRejected as error:
+            await budgets.settle(
+                run, call_id, data={"http_status": error.status_code}, status="failed"
+            )
+            raise
+        provider_ms = round((time.monotonic() - started) * 1000, 2)
     width, height = validate_image(data)
     key = store_image(
         user_id=uuid.UUID(root.input["user_id"]),
@@ -523,7 +536,10 @@ async def generate_image(run, root, plan, worker, feedback=None):
         ),
     }
     await budgets.settle(run, call_id, data=result)
-    await execution_context.get().emit("image_saved", {"message": "图片候选已保存，等待独立审核"})
+    await execution_context.get().emit(
+        "image_saved",
+        {"message": "图片候选已保存，等待独立审核", "provider_ms": provider_ms},
+    )
     return result
 
 

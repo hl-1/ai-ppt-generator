@@ -102,7 +102,7 @@ async def test_empty_timeout_keeps_the_failure_reason_and_never_claims_an_artifa
     assert all("超时" in e.data["message"] and "artifact_id" not in e.data for e in events)
 
 
-async def start(client, monkeypatch, pages=5):
+async def start(client, monkeypatch, pages=5, *, admitted=False):
     monkeypatch.setattr(get_settings(), "agent_react_enabled", True)
     monkeypatch.setattr(get_settings(), "image_content_pipeline_enabled", True)
     headers = await _sign_up(client)
@@ -119,6 +119,10 @@ async def start(client, monkeypatch, pages=5):
             for i in range(pages)
         ]
         delivery, envelope = new_delivery(row)
+        if admitted:
+            from app.modules.agents.delivery_policy import capacity_plan
+
+            envelope["capacity"] = capacity_plan(pages)
         row.skill_session = {"id": uuid.uuid4().hex, "phase": "started", "delivery": envelope}
         session.add(delivery)
         await session.commit()
@@ -587,6 +591,7 @@ async def test_submission_to_download_keeps_one_delivery_clock(client, monkeypat
                             **_pages()[i % 5],
                             "id": str(uuid.uuid4()),
                             "title": f"交付页 {i + 1}",
+                            "review_with": {0: [2], 3: [5]}.get(i, []),
                         }
                     )
                     for i in range(payload.page_count)
@@ -619,6 +624,7 @@ async def test_submission_to_download_keeps_one_delivery_clock(client, monkeypat
     base = "/api/v1/projects/" + created.json()["id"]
     submitted = await client.post(base + "/skill-session/submit", headers=headers)
     assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["skill_session"]["delivery"]["capacity"]["eligible"]
     replay = await client.post(base + "/skill-session/submit", headers=headers)
     assert replay.status_code == 200
     async with async_session_factory() as session:
@@ -649,10 +655,182 @@ async def test_submission_to_download_keeps_one_delivery_clock(client, monkeypat
         image_id = str(images.id)
     done = await drain(image_id, worker)
     assert done.status == "completed", (done.error, done.state)
+    async with async_session_factory() as session:
+        children = list(
+            await session.scalars(select(AgentRun).where(AgentRun.root_run_id == done.id))
+        )
+    cross_checks = [c for c in children if c.stage == "dependency_review"]
+    assert len(cross_checks) == 1
+    assert len(cross_checks[0].input["approval_runs"]) == 4
+    assert not any(c.stage in {"sample_review", "sample_bundle"} for c in children)
     project_data = (await client.get(base, headers=headers)).json()
-    assert project_data["skill_session"]["delivery"]["status"] == "available"
+    delivery = project_data["skill_session"]["delivery"]
+    assert delivery["status"] == "available"
+    assert 0 < delivery["elapsed_seconds"] <= 600
     assert (await client.get(base + "/outline", headers=headers)).json()["status"] == "confirmed"
     download = await client.get(base + "/image-deck/export", headers=headers)
     assert download.status_code == 200
     assert len(Presentation(BytesIO(download.content)).slides) == 20
     assert (await client.get(base + "/image-deck/export")).status_code == 401
+
+
+async def test_capacity_rejection_keeps_sources_and_never_enqueues_a_run(client, monkeypatch):
+    from datetime import datetime
+
+    monkeypatch.setattr(get_settings(), "skill_delivery_image_concurrency", 1)
+    headers = await _sign_up(client)
+    created = await client.post(
+        "/api/v1/skill-sessions",
+        headers=headers,
+        json={
+            "skill": "codex-ppt",
+            "request_key": uuid.uuid4().hex,
+            "auto_generate": True,
+            "page_count": 20,
+            "instruction": "项目目标是提高效率。",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["skill_session"]["delivery"]["deadline"] is None
+    base = "/api/v1/projects/" + created.json()["id"]
+    assert (await client.post(base + "/outline/generate", headers=headers)).status_code == 409
+    direct = await client.post(
+        base + "/agent-runs",
+        headers=headers,
+        json={"skill": "outline-planning", "request_key": "bypass-capacity"},
+    )
+    assert direct.status_code == 409
+    rejected = await client.post(base + "/skill-session/submit", headers=headers)
+    assert rejected.status_code == 409
+    assert "当前并发" in rejected.json()["detail"]
+    preserved = (await client.get(base, headers=headers)).json()
+    assert preserved["skill_session"]["phase"] == "receiving"
+    assert len(preserved["sources"]) == 1
+    async with async_session_factory() as session:
+        assert (
+            await session.scalar(
+                select(AgentRun.id).where(AgentRun.project_id == uuid.UUID(created.json()["id"]))
+            )
+            is None
+        )
+    monkeypatch.setattr(get_settings(), "skill_delivery_image_concurrency", 10)
+    response = await client.post(base + "/skill-session/submit", headers=headers)
+    assert response.status_code == 200, response.text
+    delivery = response.json()["skill_session"]["delivery"]
+    assert (
+        datetime.fromisoformat(delivery["deadline"])
+        - datetime.fromisoformat(delivery["submitted_at"])
+    ).total_seconds() == 600
+
+    # The first deck claimed all ten slots. A concurrent submission must not
+    # be evaluated as if those same slots were still idle.
+    other = await client.post(
+        "/api/v1/skill-sessions",
+        headers=headers,
+        json={
+            "skill": "baoyu-slide-deck",
+            "request_key": uuid.uuid4().hex,
+            "page_count": 5,
+            "auto_generate": True,
+            "instruction": "根据材料生成项目目标。",
+        },
+    )
+    assert other.status_code == 201, other.text
+    other_base = f"/api/v1/projects/{other.json()['id']}"
+    busy = await client.post(other_base + "/skill-session/submit", headers=headers)
+    assert busy.status_code == 503, busy.text
+    assert "容量正忙" in busy.json()["detail"]
+
+
+async def test_unknown_image_leaves_independent_pages_running(client, monkeypatch):
+    from app.modules.agents.runtime import execution_context
+
+    headers, base, root_id = await start(client, monkeypatch, admitted=True)
+    # Two image slots ensure some pages still need scheduling after the unknown result.
+    monkeypatch.setattr(get_settings(), "skill_delivery_image_concurrency", 2)
+
+    class OneUnknown(Images):
+        def __init__(self):
+            super().__init__()
+            self.lost = False
+            self.requests = 0
+
+        async def generate(self, *args, **kwargs):
+            self.requests += 1
+            child = execution_context.get().durable_run
+            if child.input["page_position"] == 1 and not self.lost:
+                self.lost = True
+                raise TimeoutError()
+            return await super().generate(*args, **kwargs)
+
+    images = OneUnknown()
+    worker = {"skill_chat_model": FixedModel(), "skill_image_provider": images}
+    run = await drain(root_id, worker)
+    assert run.status == "waiting_user", (run.error, run.state)
+    assert run.state["pending_image_decisions"] == 1
+    assert not run.state.get("paused_at")
+    assert images.requests == 5
+    deck = (await client.get(base + "/image-deck", headers=headers)).json()
+    assert sum(page["status"] == "ready" for page in deck["pages"]) == 4
+    assert (await client.get(base + "/image-deck/export", headers=headers)).status_code == 409
+
+    path = base + f"/agent-runs/{root_id}"
+    children = (await client.get(path + "/children", headers=headers)).json()
+    child = next(row for row in children if row["status"] == "waiting_user")
+    decision = await client.post(
+        path + "/decisions",
+        headers=headers,
+        json={
+            "child_run_id": child["id"],
+            "request_key": "confirm-only-one",
+            "expected_hash": run.input_hash,
+        },
+    )
+    assert decision.status_code == 200, decision.text
+    done = await drain(root_id, worker)
+    assert done.status == "completed", (done.error, done.state)
+    assert done.deadline == run.deadline
+    assert images.requests == 6
+
+
+async def test_automatic_drafts_overlap_planning_review_without_sending_images_early(
+    client, monkeypatch
+):
+    from langchain_core.runnables import RunnableLambda
+
+    from app.modules.agents.runtime import execution_context
+
+    _, _, root_id = await start(client, monkeypatch, admitted=True)
+    release_review, draft_started = asyncio.Event(), asyncio.Event()
+
+    class GatedReview(FixedModel):
+        def with_structured_output(self, schema, **kwargs):
+            original = super().with_structured_output(schema, **kwargs)
+
+            async def invoke(inputs):
+                stage = execution_context.get().durable_run.stage
+                if stage == "content_plan_review":
+                    await release_review.wait()
+                elif stage == "content_batch":
+                    draft_started.set()
+                return await original.ainvoke(inputs)
+
+            return RunnableLambda(invoke)
+
+    images = Images()
+    task = asyncio.create_task(
+        continuous_drain(
+            root_id, {"skill_chat_model": GatedReview(), "skill_image_provider": images}
+        )
+    )
+    try:
+        await asyncio.wait_for(draft_started.wait(), 10)
+        assert not images.calls
+        release_review.set()
+        done = await asyncio.wait_for(task, 20)
+        assert done.status == "completed", (done.error, done.state)
+        assert len(images.calls) == 5
+    finally:
+        release_review.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

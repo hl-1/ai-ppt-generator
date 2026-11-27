@@ -770,9 +770,10 @@ async def finish_child(run, context, refs, kind=None, result=None, error=None, s
             status = "waiting_user"
             error = "生图请求结果不确定，重发可能再次计费"
             result = None
-            state = copy.deepcopy(root.state)
-            state.setdefault("paused_at", datetime.now(UTC).isoformat())
-            root.state = state
+            if not root.input.get("delivery_capacity"):
+                state = copy.deepcopy(root.state)
+                state.setdefault("paused_at", datetime.now(UTC).isoformat())
+                root.state = state
         if status != "completed" and not error:
             error = context.state.get("failure", {}).get("message") or "当前阶段未完成"
         if result is not None:

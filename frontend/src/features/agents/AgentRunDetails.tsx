@@ -28,7 +28,8 @@ export function AgentRunDetails({ projectId, run, compact = false, confirmations
   onDecided?: (run: AgentRun) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
-  const expanded = open || confirmationsOnly || run.status === 'waiting_user'
+  const canConfirm = run.status === 'waiting_user' || !!run.pending_image_decisions
+  const expanded = open || confirmationsOnly || canConfirm
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const requestKeys = useRef<Record<string, string>>({})
@@ -39,7 +40,7 @@ export function AgentRunDetails({ projectId, run, compact = false, confirmations
   const artifacts = useQuery({ queryKey: [...agentRunsKey(projectId), run.id, 'artifacts', run.event_seq], enabled: expanded && !confirmationsOnly,
     queryFn: () => readAll<Artifact>(`/projects/${projectId}/agent-runs/${run.id}/artifacts`), gcTime: 0 })
   const resend = async (child: AgentRun) => {
-    if (pending || run.status !== 'waiting_user' || run.cancel_requested) return
+    if (pending || !canConfirm || run.cancel_requested) return
     setPending(true)
     setError(null)
     try {
@@ -65,7 +66,7 @@ export function AgentRunDetails({ projectId, run, compact = false, confirmations
           <p>{roles[child.agent_role ?? ''] ?? '任务'} · {stages[child.stage ?? ''] ?? child.stage} · {statusLabel(status, child.failure)}</p>
           {child.input.page_id && <p className="text-xs text-ink-muted">{child.input.page_position ? `第 ${child.input.page_position} 页` : '目标页面'}{child.input.page_title ? ` · ${child.input.page_title}` : ''}</p>}
           {(child.error || blocked) && <div className={status === 'blocked' ? 'text-ink-muted' : 'text-negative'}>{reviewReasons([child.error ?? '前序检查失败，本页未执行']).map((reason) => <p key={reason}>{reason}</p>)}</div>}
-          {child.status === 'waiting_user' && <div><p>请求可能已计费，确认重发可能再次计费。</p><button type="button" disabled={pending || run.status !== 'waiting_user' || run.cancel_requested} onClick={() => void resend(child)} className="mt-2 rounded-lg bg-accent px-3 py-2 text-white disabled:opacity-40">{pending ? '正在提交确认…' : '确认重发这次请求'}</button></div>}
+          {child.status === 'waiting_user' && <div><p>请求可能已计费，确认重发可能再次计费。</p><button type="button" disabled={pending || !canConfirm || run.cancel_requested} onClick={() => void resend(child)} className="mt-2 rounded-lg bg-accent px-3 py-2 text-white disabled:opacity-40">{pending ? '正在提交确认…' : '确认重发这次请求'}</button></div>}
         </div>})}
         {!confirmationsOnly && artifacts.data?.filter((a) => ['review', 'content_review', 'content_batch_review', 'content_plan_review', 'dependency_review', 'sample_review', 'saved_review', 'evidence'].includes(a.kind)).map((a) => <div key={a.id}>
           {a.kind === 'content_batch_review' && <p className="font-medium">分片内容审核</p>}

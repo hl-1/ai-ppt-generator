@@ -68,6 +68,7 @@ class RunPublic(BaseModel):
     progress: str = ""
     paused_at: datetime | None = None
     paused_seconds: float = 0
+    pending_image_decisions: int = 0
     failure: dict = Field(default_factory=dict)
 
 

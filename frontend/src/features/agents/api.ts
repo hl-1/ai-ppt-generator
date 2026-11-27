@@ -56,6 +56,7 @@ export interface AgentRun {
   progress: string
   paused_at?: string | null
   paused_seconds?: number
+  pending_image_decisions?: number
   usage: Record<string, number>
   limits: Record<string, number>
   failure?: { code: string; message: string; used?: number; requested?: number; limit?: number; stage?: string }

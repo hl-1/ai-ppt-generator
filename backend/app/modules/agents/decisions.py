@@ -160,10 +160,13 @@ async def decide_resend(session, project, root, body):
             raise HTTPException(409, "请求标识已用于其他决定")
         await session.commit()
         return root
+    parallel = bool(root.input.get("delivery_capacity"))
+    valid_states = {"waiting_user", "waiting_dependencies"} if parallel else {"waiting_user"}
     if (
         root.execution_mode != "multi"
         or root.input_hash != body.expected_hash
-        or root.status != "waiting_user"
+        or root.status not in valid_states
+        or root.cancel_requested
     ):
         raise HTTPException(409, "任务状态或确认版本已变化")
     child = await session.get(AgentRun, body.child_run_id, with_for_update=True)
@@ -186,12 +189,15 @@ async def decide_resend(session, project, root, body):
     descendants = (
         await session.scalars(select(AgentRun).where(AgentRun.root_run_id == root.id))
     ).all()
-    # Resume scheduling after all uncertain operations have an explicit decision.
+    # Resume the confirmed page. Historical roots still pause until all are confirmed.
     child.status = "pending"
     child.error = None
+    child.finish_reason = None
     child.attempt += 1
     remaining = any(row.status == "waiting_user" for row in descendants)
-    if not remaining:
+    if parallel:
+        state["pending_image_decisions"] = sum(row.status == "waiting_user" for row in descendants)
+    elif not remaining:
         paused = state.pop("paused_at", None)
         if paused:
             duration = datetime.now(UTC) - datetime.fromisoformat(paused)
@@ -201,7 +207,7 @@ async def decide_resend(session, project, root, body):
         for descendant in descendants:
             if descendant.status in ACTIVE:
                 descendant.deadline = root.deadline
-    root.status = "waiting_user" if remaining else "waiting_dependencies"
+    root.status = "waiting_user" if remaining and not parallel else "waiting_dependencies"
     root.state = state
     session.add(
         AgentDecision(

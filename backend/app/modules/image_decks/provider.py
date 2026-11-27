@@ -16,6 +16,14 @@ class SlideImageError(ValueError):
     pass
 
 
+class SlideImageRequestRejected(SlideImageError):
+    """An explicit HTTP rejection, as opposed to a lost provider response."""
+
+    def __init__(self, status_code: int):
+        super().__init__(f"整页生图请求被服务商拒绝（HTTP {status_code}）")
+        self.status_code = status_code
+
+
 def api_key() -> str:
     settings = get_settings()
     if settings.skill_image_api_key:
@@ -101,6 +109,8 @@ class SlideImageProvider:
             # The configured endpoint returns base64. Do not fetch arbitrary result URLs.
             data = base64.b64decode(item["b64_json"], validate=True)
         except httpx.HTTPStatusError as error:
+            if error.response.status_code in {400, 401, 402, 403, 404, 413, 415, 422, 429}:
+                raise SlideImageRequestRejected(error.response.status_code) from error
             raise SlideImageError(
                 f"整页生图请求失败（HTTP {error.response.status_code}），请重试"
             ) from error

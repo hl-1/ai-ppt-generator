@@ -35,6 +35,7 @@
 
 - 数据库/队列：`DATABASE_URL`、`REDIS_URL`、`REDIS_PREFIX`；API 与 Worker 必须一致。
 - 任务执行：`AGENT_RUNS_ENABLED=true`、`MULTI_AGENT_ENABLED=true`、`AGENT_REACT_ENABLED=true`、`AGENT_REACT_MAX_ROUNDS=12`、`AGENT_TIMEOUT_SECONDS=900`。ReAct 开关只选择新任务执行器，历史任务继续按冻结版本恢复；每个角色每次执行最多 12 轮模型决策，根预算与原期限继续生效。详见 [ReAct 实施说明](react-multi-agent.md)。
+- 自动图片整稿使用 `SKILL_DELIVERY_TEXT_CONCURRENCY=10`、`SKILL_DELIVERY_IMAGE_CONCURRENCY=10` 和 `SKILL_DELIVERY_IMAGE_ESTIMATE_SECONDS=70` 做容量估算。单图估时以实际供应商延迟校准。详见 [固定图片工作流](fixed-image-delivery.md)。
 - 前端任务面板：`VITE_AGENT_RUNS_ENABLED` 默认开启；`false` 使用旧同步编辑入口。
 - 认证/跨域：`JWT_SECRET`、`JWT_ALGORITHM`、`JWT_EXPIRE_MINUTES`、`CORS_ORIGINS`。
 - 标准模式文本模型：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_TIMEOUT_SECONDS`。

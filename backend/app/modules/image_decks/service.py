@@ -117,6 +117,8 @@ async def create_image_run(session, project, body, *, commit=True):
     from app.modules.agents.registry import load_agent
 
     auto = automatic(project)
+    if auto and project.skill_session.get("phase") == "receiving":
+        raise HTTPException(409, "请先提交材料并完成自动整稿容量检查")
 
     if body.image_action == "review" and (not enabled(body) or body.regenerate_all):
         raise HTTPException(422, "复核需要多智能体模式，且不能同时要求重新生成")

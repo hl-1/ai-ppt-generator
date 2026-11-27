@@ -30,7 +30,7 @@ export default function CreatePage() {
       let project = created.current
       if (!project) {
         project = await request<ProjectDetail>('/skill-sessions', {
-          method: 'POST', body: JSON.stringify({ ...parsed, request_key: pending.current.key, submitted_at: pending.current.submittedAt }),
+          method: 'POST', body: JSON.stringify({ ...parsed, request_key: pending.current.key, submitted_at: parsed.instruction || files.length ? pending.current.submittedAt : undefined }),
         })
         created.current = project
       }
