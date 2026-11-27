@@ -14,6 +14,13 @@ export interface DocumentFile {
   size: number
 }
 
+export interface DocumentTemplate {
+  template_id: string
+  file_id: string
+  name: string
+  version: number
+}
+
 interface VisualReport {
   file_id: string
   page_count: number
@@ -38,6 +45,7 @@ export interface DocumentRun {
   request: {
     mode: DocumentMode; instruction: string; file_ids: string[];
     plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string;
+    template_id?: string; template_version?: number;
   }
   events: { type: string; tool?: string; agent?: string; message?: string; ok?: boolean }[]
   result: {
@@ -63,6 +71,11 @@ const base = '/documents'
 export const documentApi = {
   files: () => request<DocumentFile[]>(`${base}/files`),
   conversations: () => request<WorkspaceConversation[]>(`${base}/conversations`),
+  templates: () => request<DocumentTemplate[]>(`${base}/templates`),
+  saveTemplate: (name: string, file_id: string, revision?: DocumentTemplate) =>
+    request<DocumentTemplate>(revision ? `${base}/templates/${revision.template_id}/versions` : `${base}/templates`, {
+      method: 'POST', body: JSON.stringify({ name, file_id, ...(revision ? { expected_version: revision.version } : {}) }),
+    }),
   conversation: (id: string) => request<DocumentRun[]>(`${base}/runs/${id}/conversation`),
   upload: (file: File) => {
     const body = new FormData()

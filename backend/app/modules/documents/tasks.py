@@ -52,7 +52,7 @@ async def execute_document_run(worker: dict, run_id: str) -> None:
         if len(running) >= MAX_RUNNING:
             raise Retry(defer=15)
         run.status = "running"
-        run.events = [{"type": "started", "message": "正在处理文档"}]
+        run.events = [{"seq": 1, "type": "running", "message": "正在处理任务"}]
         user_id, request = run.user_id, run.request
         await session.commit()
 
@@ -84,6 +84,15 @@ async def _execute(worker, identifier, user_id, request):
             )
         )
         inputs = {row.id: row for row in rows}
+        template_file = None
+        if template_id := request.get("template_file_id"):
+            template_file = await session.get(DocumentFile, uuid.UUID(template_id))
+            if (
+                template_file is None
+                or template_file.user_id != user_id
+                or template_file.format != "docx"
+            ):
+                raise DocumentError("所选 Word 模板已不存在", "missing_template")
         previous = []
         parent_id = request.get("parent_run_id")
         while parent_id and len(previous) < 12:
@@ -141,8 +150,9 @@ async def _execute(worker, identifier, user_id, request):
                 failures.pop(data["tool"], None)
             else:
                 failures[data["tool"]] = data.get("message")
-        if kind not in {"decision", "model_completed"}:
-            await _event(identifier, {"type": kind, **data})
+        if kind in {"model_started", "model_completed"}:
+            data = {**data, "call_id": f"model-{context.usage['model_calls']}"}
+        await _event(identifier, {"type": kind, **data})
 
     context.record = record
     token = execution_context.set(context)
@@ -180,7 +190,12 @@ async def _execute(worker, identifier, user_id, request):
             return
         skill = agent.skills["document-workflow"]
         context.skill = skill
+        await _event(
+            identifier,
+            {"type": "skill_loaded", "skill": "document-workflow", "version": skill.version},
+        )
         work = Workspace(user_id, identifier, mode, inputs, renderer, reviewer)
+        work.template_file = template_file
         work.default_format = ROLE_FORMATS.get(agent.role, "docx")
         if not inputs and mode not in {"create"}:
             raise DocumentError("请先添加需要处理的文件", "missing_input", retryable=True)
@@ -208,6 +223,7 @@ async def _execute(worker, identifier, user_id, request):
                         content=(
                             f"任务类型：{mode}\n默认生成格式：{work.default_format}\n"
                             f"已授权文件，按用户选择顺序：{description}\n"
+                            f"使用固定 Word 样式参考：{bool(template_file)}。\n"
                             f"此前对话仅作背景：{previous[-4:]}\n用户要求：{requirements}"
                         )
                     ),
@@ -236,7 +252,7 @@ async def _event(identifier, event):
         run = await session.get(DocumentRun, identifier, with_for_update=True)
         if run is None or run.status != "running":
             raise RunCancelled
-        run.events = [*run.events, event]
+        run.events = [*run.events, {"seq": len(run.events) + 1, **event}]
         await session.commit()
 
 

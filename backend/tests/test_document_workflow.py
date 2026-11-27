@@ -350,3 +350,78 @@ async def test_document_delivery_repairs_and_rechecks_actual_pdf(monkeypatch):
             assert reviewer.calls == 3
     finally:
         await close_arq_pool()
+
+
+async def test_template_catalog_pins_revision_and_isolates_users():
+    from io import BytesIO
+
+    from docx import Document
+
+    def sample(font):
+        document = Document()
+        document.styles["Normal"].font.name = font
+        output = BytesIO()
+        document.save(output)
+        return output.getvalue()
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            owner, other = await signup(client), await signup(client)
+
+            async def upload_font(font):
+                result = await client.post(
+                    f"{BASE}/files", headers=owner, files={"file": ("style.docx", sample(font))}
+                )
+                assert result.status_code == 201
+                return result.json()["id"]
+
+            first, second = await upload_font("Arial"), await upload_font("Helvetica")
+            result = await client.post(
+                f"{BASE}/templates", headers=owner, json={"name": "Corporate", "file_id": first}
+            )
+            assert result.status_code == 201, result.text
+            template = result.json()["template_id"]
+            assert (await client.get(f"{BASE}/templates", headers=other)).json() == []
+            revision = {"name": "Corporate", "file_id": second, "expected_version": 1}
+            result = await client.post(
+                f"{BASE}/templates/{template}/versions", headers=owner, json=revision
+            )
+            assert result.json()["version"] == 2
+            assert (
+                await client.post(
+                    f"{BASE}/templates/{template}/versions", headers=owner, json=revision
+                )
+            ).status_code == 409
+            request = {
+                "request_key": str(uuid.uuid4()),
+                "mode": "create",
+                "instruction": "按模板制作报告",
+                "template_id": template,
+                "template_version": 1,
+            }
+            assert (
+                await client.post(f"{BASE}/runs", headers=other, json=request)
+            ).status_code == 404
+            result = await client.post(f"{BASE}/runs", headers=owner, json=request)
+            assert result.status_code == 202
+            identifier = result.json()["id"]
+            assert result.json()["request"]["resolved_template_version"] == 1
+
+            def decide(messages):
+                if not messages:
+                    return call(
+                        "create_document",
+                        {
+                            "content": {"blocks": [{"kind": "paragraph", "text": "Report text"}]},
+                            "filename": "report.docx",
+                        },
+                    )
+                return AIMessage(content="已生成。")
+
+            await execute_document_run({"chat_model": Model(decide)}, identifier)
+            run = await fetch(client, owner, identifier)
+            file_id = run["result"]["files"][0]["file_id"]
+            result = await client.get(f"{BASE}/files/{file_id}/download", headers=owner)
+            assert Document(BytesIO(result.content)).styles["Normal"].font.name == "Arial"
+    finally:
+        await close_arq_pool()

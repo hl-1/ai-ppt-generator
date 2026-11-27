@@ -19,10 +19,13 @@ from app.infrastructure.storage import get_storage
 from app.modules.documents.models import DocumentFile, DocumentRun
 from app.modules.documents.schemas import ACTIVE, ConversationInfo, FileInfo, RunInfo, RunRequest
 from app.modules.documents.storage import file_key, preview_key, safe_filename
+from app.modules.documents.templates import find_template
+from app.modules.documents.templates import router as templates_router
 from app.modules.projects.router import CurrentUser, QueueDep, SessionDep
 from app.worker.isolation import stop_key
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+router.include_router(templates_router)
 JOB = "execute_document_run"
 
 
@@ -144,7 +147,13 @@ async def start_run(
     if row is not None:
         # Older runs predate plugin selection and conversation threading.
         previous = {key: value for key, value in row.request.items() if key in request}
-        if {"plugin": "auto", "parent_run_id": None, **previous} != request:
+        defaults = {
+            "plugin": "auto",
+            "parent_run_id": None,
+            "template_id": None,
+            "template_version": None,
+        }
+        if {**defaults, **previous} != request:
             raise HTTPException(409, "该请求标识已用于其他任务")
     else:
         active = await session.scalar(
@@ -178,6 +187,20 @@ async def start_run(
             raise HTTPException(404, "输入文件不存在")
         if sum(item.size for item in files) > 64 * 1024**2:
             raise HTTPException(422, "一次任务的输入总大小不能超过 64 MB")
+        if body.template_id is not None:
+            if body.mode not in {"create", "convert"} or body.plugin not in {
+                "auto",
+                "documents",
+                "pdf",
+            }:
+                raise HTTPException(422, "Word 样式模板用于创建或转换文档")
+            template = await find_template(
+                session, current_user.id, body.template_id, body.template_version
+            )
+            request["template_file_id"] = str(template.file_id)
+            request["resolved_template_version"] = template.version
+        elif body.template_version is not None:
+            raise HTTPException(422, "请同时指定模板 ID")
         identifier = uuid.uuid4()
         parent = None
         if body.parent_run_id is not None:

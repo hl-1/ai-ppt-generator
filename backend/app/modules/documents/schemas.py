@@ -40,6 +40,8 @@ class RunRequest(BaseModel):
     parent_run_id: uuid.UUID | None = None
     instruction: str = Field(max_length=12000)
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=12)
+    template_id: uuid.UUID | None = None
+    template_version: int | None = Field(default=None, ge=1)
 
     @field_validator("instruction")
     @classmethod
@@ -89,6 +91,7 @@ class RunInfo(BaseModel):
     result: dict
     events: list[dict]
     created_at: datetime
+    updated_at: datetime
 
 
 class ConversationInfo(BaseModel):
@@ -97,3 +100,22 @@ class ConversationInfo(BaseModel):
     title: str
     status: Status
     updated_at: datetime
+
+
+class TemplateCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]+$")
+    file_id: uuid.UUID
+
+
+class TemplateRevision(TemplateCreate):
+    expected_version: int = Field(ge=1)
+
+
+class TemplateInfo(TemplateCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    template_id: uuid.UUID
+    version: int
+    created_at: datetime

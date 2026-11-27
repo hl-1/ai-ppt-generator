@@ -80,6 +80,7 @@ class Workspace:
     edits: int = 0
     default_format: str = "docx"
     repair_target: uuid.UUID | None = None
+    template_file: DocumentFile | None = None
 
     def snapshot(self):
         return {
@@ -147,6 +148,15 @@ class Workspace:
             "version": file.version,
             "download": f"/documents/files/{file.id}/download",
         }
+
+    async def _style_template(self, template_id):
+        if self.template_file is not None:
+            if template_id and template_id not in {self.template_file.id}:
+                raise DocumentError("本次指定了固定版本的 Word 样式模板")
+            return await asyncio.to_thread(
+                get_storage().load, file_key(self.user_id, self.template_file.id)
+            )
+        return (await self.load(template_id, "docx"))[1] if template_id else None
 
     async def read_document(
         self,
@@ -226,7 +236,7 @@ class Workspace:
                 data = await asyncio.to_thread(create_slides, content)
                 detail = {"slide_count": len(content.slides)}
             return self.add(filename, kind, data, {"kind": "created", **detail})
-        template = (await self.load(template_id, "docx"))[1] if template_id else None
+        template = await self._style_template(template_id)
         images = {}
         for block in content.blocks:
             if block.kind == "image" and block.file_id:
@@ -315,7 +325,7 @@ class Workspace:
         if template_id and file.format != "md":
             raise DocumentError("样式参考文件仅用于 Markdown 转换")
         if file.format == "md":
-            template = (await self.load(template_id, "docx"))[1] if template_id else None
+            template = await self._style_template(template_id)
             data = await self.renderer.markdown_to_word(data, template)
         if target_format == "pdf":
             data = await self.renderer.office_to_pdf(

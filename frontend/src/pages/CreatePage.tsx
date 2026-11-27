@@ -10,7 +10,8 @@ import { parseSkillCommand } from '@/features/agents/skillCommands'
 import { clearConversationSeed, useConversationSeed } from '@/features/agents/newConversationSeed'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
-import { activeDocumentRun, documentApi } from '@/features/documents/api'
+import { activeDocumentRun, documentApi, type DocumentTemplate } from '@/features/documents/api'
+import { TemplatePicker } from '@/features/documents/TemplatePicker'
 import { WorkspaceRunResult } from '@/features/documents/WorkspaceRunResult'
 import { useWorkspaceConversation } from '@/features/documents/useWorkspaceConversation'
 import { workspaceAgents, workspacePlugins, type WorkspacePlugin } from '@/features/documents/plugins'
@@ -29,6 +30,8 @@ export default function CreatePage() {
   const [files, setFiles] = useState<File[]>(() => seed?.files ?? [])
   const [selectedSkill, setSelectedSkill] = useState(seed?.skill)
   const [plugin, setPlugin] = useState<WorkspacePlugin>()
+  const [template, setTemplate] = useState<DocumentTemplate>()
+  const [templatesOpen, setTemplatesOpen] = useState(false)
   const [picks, setPicks] = useState<{ id: string; name: string }[]>([])
   const [downloadError, setDownloadError] = useState('')
   const draftInput = useRef<HTMLTextAreaElement>(null)
@@ -111,7 +114,9 @@ export default function CreatePage() {
       && skills.some((item) => item.id === 'codex-ppt')) {
       start.mutate({ skill: 'codex-ppt', instruction: draft.trim() })
     } else {
-      workspace.send.mutate({ instruction: draft.trim(), files, picks, plugin })
+      workspace.send.mutate({ instruction: draft.trim(), files, picks, plugin, template }, {
+        onSuccess: () => { setTemplatesOpen(false); setTemplate(undefined) },
+      })
     }
   }
 
@@ -167,10 +172,28 @@ export default function CreatePage() {
     <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy} disabled={running}
       textareaRef={draftInput} maxLength={selectedSkill ? 20100 : 12000}
       placeholder={plugin ? `${workspacePlugins[plugin].label} · 说说你想做什么…` : '输入消息，或添加文件…'}
-      plugin={plugin} onPluginChange={(id) => { setPlugin(id); if (id) { setSelectedSkill(undefined); setChooseSkill(false) } }}
-      selectedSkill={selectedSkill} onSkillChange={(id) => { setSelectedSkill(id); if (id) setChooseSkill(false) }}
+      plugin={plugin} onPluginChange={(id) => {
+        setPlugin(id)
+        if (id) { setSelectedSkill(undefined); setChooseSkill(false) }
+        if (id !== 'documents' && id !== 'pdf') setTemplate(undefined)
+      }}
+      onTemplates={() => setTemplatesOpen((open) => !open)}
+      selectedSkill={selectedSkill} onSkillChange={(id) => {
+        setSelectedSkill(id)
+        if (id) { setChooseSkill(false); setTemplate(undefined) }
+      }}
       onFiles={(incoming) => setFiles((current) => [...current, ...incoming].slice(0, Math.max(0, 12 - picks.length)))}
-      beforeInput={files.length + picks.length > 0 && <div className="mb-2 flex flex-wrap gap-2">
+      beforeInput={<>
+        {templatesOpen && <TemplatePicker onClose={() => { setTemplatesOpen(false); draftInput.current?.focus() }}
+          onPick={(item) => {
+            setTemplate(item); setTemplatesOpen(false); setPlugin('documents'); setSelectedSkill(undefined)
+            setChooseSkill(false); draftInput.current?.focus()
+          }} />}
+        {template && <span className="mb-2 inline-flex max-w-full items-center gap-2 rounded-lg bg-surface-soft px-3 py-1.5 text-xs">
+          <FileText className="size-3.5 shrink-0" /><span className="truncate">{template.name} · v{template.version}</span>
+          <button type="button" aria-label={`移除模板 ${template.name}`} disabled={busy || running} onClick={() => setTemplate(undefined)}><X className="size-3" /></button>
+        </span>}
+        {files.length + picks.length > 0 && <div className="mb-2 flex flex-wrap gap-2">
         {[...files.map((file, index) => ({ key: `local-${index}`, name: file.name, remove: () => setFiles((items) => items.filter((_, i) => i !== index)) })),
           ...picks.map((file) => ({ key: file.id, name: file.name, remove: () => setPicks((items) => items.filter(({ id }) => id !== file.id)) }))].map((file) => (
           <span key={file.key} className="flex max-w-full items-center gap-2 rounded-lg bg-surface-soft px-3 py-1.5 text-xs">
@@ -179,7 +202,8 @@ export default function CreatePage() {
           </span>
         ))}
       </div>}
-      canSend={(!thread || !!workspace.latest) && (!!selectedSkill || !!draft.trim() || files.length > 0 || picks.length > 0)}
+      </>}
+      canSend={(!thread || !!workspace.latest) && (!!selectedSkill || !!draft.trim() || (!template && (files.length > 0 || picks.length > 0)))}
       sendLabel="发送" />
   </>}><></></WorkspaceLayout>
 }
