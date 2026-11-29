@@ -2,7 +2,7 @@ import os
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.paths import BACKEND_DIR, REPO_ROOT, RUNTIME_DIR
@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     unified_llm_selectable_models: list[str] = Field(default_factory=list)
     unified_llm_selection_owner: str = ""
     deepseek_api_key: str = ""
+    embedding_api_key: SecretStr = SecretStr("")
+    embedding_base_url: str = ""
+    embedding_model: str = ""
     # 单份 PPT 同时生成的页数。调高能缩短总时长，但容易触发供应商限流，
     # 且失败会成片出现；3 是延迟与稳定性之间比较稳妥的取值。
     slide_concurrency: int = 3
