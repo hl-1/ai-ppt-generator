@@ -1,11 +1,14 @@
 import asyncio
 import json
+import stat
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict
 from redis.exceptions import RedisError
 from sqlalchemy import String, cast, func, select
 
@@ -20,6 +23,8 @@ from app.engine.documents.render import PANDOC_READERS
 from app.engine.documents.word import WordContent
 from app.infrastructure.storage import get_storage
 from app.modules.documents.artifact_visibility import removed_artifacts
+from app.modules.documents.changes import compare_versions
+from app.modules.documents.inputs import AnswerRequest, PendingInput, validate_answer
 from app.modules.documents.models import DocumentBatch, DocumentFile, DocumentRun
 from app.modules.documents.operations import OPERATION_MODES, operation_arguments, operation_schema
 from app.modules.documents.schemas import (
@@ -45,6 +50,12 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 router.include_router(templates_router)
 JOB = "execute_document_run"
 MAX_PENDING = 10
+
+
+class UndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_key: uuid.UUID
+    expected_file_id: uuid.UUID
 
 
 async def enqueue(queue, identifier: uuid.UUID) -> None:
@@ -137,6 +148,140 @@ async def _owned(session: SessionDep, user_id: uuid.UUID, run_id: uuid.UUID, *, 
     return row
 
 
+def _change(run, change_id):
+    change = next(
+        (
+            item
+            for item in run.result.get("file_changes", [])
+            if item["change_id"] == str(change_id)
+        ),
+        None,
+    )
+    if change is None:
+        raise HTTPException(404, "文件变更不存在")
+    return change
+
+
+@router.get("/runs/{run_id}/file-changes/{change_id}")
+async def file_change_detail(
+    run_id: uuid.UUID,
+    change_id: uuid.UUID,
+    session: SessionDep,
+    current_user: CurrentUser,
+):
+    run = await _owned(session, current_user.id, run_id)
+    change = _change(run, change_id)
+    after_id = uuid.UUID(change["after_file_id"])
+    after = await session.get(DocumentFile, after_id)
+    before_id = change.get("before_file_id")
+    before = await session.get(DocumentFile, uuid.UUID(before_id)) if before_id else None
+    if (
+        after is None
+        or after.user_id != current_user.id
+        or (before_id and (before is None or before.user_id != current_user.id))
+    ):
+        raise HTTPException(404, "文件版本不存在")
+    detail = {**change, "items": [], "mode": "operation", "message": "文件已创建，可查看交付版本。"}
+    if before:
+        left = await _load(file_key(current_user.id, before.id))
+        right = await _load(file_key(current_user.id, after.id))
+        detail.update(
+            await asyncio.to_thread(
+                compare_versions,
+                after.format,
+                left,
+                right,
+                change.get("summary", {}).get("locators", []),
+            )
+        )
+    return detail
+
+
+@router.post(
+    "/runs/{run_id}/file-changes/{change_id}/undo", response_model=RunInfo, status_code=202
+)
+async def undo_file_change(
+    run_id: uuid.UUID,
+    change_id: uuid.UUID,
+    body: UndoRequest,
+    session: SessionDep,
+    current_user: CurrentUser,
+    queue: QueueDep,
+):
+    await session.refresh(current_user, with_for_update=True)
+    original = await _owned(session, current_user.id, run_id, lock=True)
+    change = _change(original, change_id)
+    if str(body.expected_file_id) != change["after_file_id"]:
+        raise HTTPException(409, "文件版本不匹配，请刷新后重试")
+    undo = change.get("undo", {})
+    row = None
+    if undo.get("run_id"):
+        previous = await _owned(session, current_user.id, uuid.UUID(undo["run_id"]))
+        if previous.status in (*ACTIVE, "completed", "partial"):
+            row = previous
+    if row is None:
+        if not undo.get("available") or not change.get("before_file_id"):
+            raise HTTPException(409, "该操作无法撤销")
+        existing = await session.scalar(
+            select(DocumentRun).where(
+                DocumentRun.user_id == current_user.id,
+                DocumentRun.request_key == body.request_key,
+            )
+        )
+        if existing is not None:
+            if existing.request.get("undo_change") == {
+                "run_id": str(run_id),
+                "change_id": str(change_id),
+            }:
+                row = existing
+            else:
+                raise HTTPException(409, "该请求标识已用于其他任务")
+        else:
+            await session.get(DocumentFile, uuid.UUID(change["root_id"]), with_for_update=True)
+            newest = await session.scalar(
+                select(DocumentFile)
+                .where(
+                    DocumentFile.root_id == uuid.UUID(change["root_id"]),
+                    DocumentFile.user_id == current_user.id,
+                )
+                .order_by(DocumentFile.version.desc())
+                .limit(1)
+            )
+            if newest is None or newest.id != body.expected_file_id:
+                raise HTTPException(409, "文件已有更新，请查看最新版本")
+            await _check_pending(session, current_user.id, 1)
+            row = DocumentRun(
+                id=uuid.uuid4(),
+                user_id=current_user.id,
+                request_key=body.request_key,
+                request={
+                    "mode": "edit",
+                    "instruction": f"撤销对 {change['filename']} 的修改",
+                    "file_ids": [change["after_file_id"], change["before_file_id"]],
+                    "input_filenames": [change["filename"], change["filename"]],
+                    "parent_run_id": str(run_id),
+                    "conversation_id": original.request.get("conversation_id") or str(run_id),
+                    "undo_change": {"run_id": str(run_id), "change_id": str(change_id)},
+                },
+            )
+            session.add(row)
+        original.result = {
+            **original.result,
+            "execution_finished_at": original.result.get("execution_finished_at")
+            or original.updated_at.isoformat(),
+            "file_changes": [
+                {**item, "undo": {**undo, "status": "pending", "run_id": str(row.id)}}
+                if item["change_id"] == str(change_id)
+                else item
+                for item in original.result["file_changes"]
+            ],
+        }
+    await session.commit()
+    await session.refresh(row)
+    await _dispatch(queue, [row])
+    return row
+
+
 @router.get("/runs", response_model=list[RunInfo])
 async def list_runs(session: SessionDep, current_user: CurrentUser, offset: int = 0):
     return list(
@@ -203,7 +348,9 @@ async def _prepare_run(session, user_id, body: RunRequest):
         parent = await _owned(session, user_id, body.parent_run_id)
         if parent.request.get("batch_id") or parent.request.get("operation"):
             raise HTTPException(422, "该任务不属于对话")
-        if parent.status in (*ACTIVE, "waiting_user"):
+        if parent.status in (*ACTIVE, "waiting_user") and not (
+            body.reply_to == parent.id and awaiting_delete_path(parent.result)
+        ):
             raise HTTPException(409, "请等上一条任务完成后再继续")
     if body.reply_to is not None:
         if (
@@ -216,7 +363,7 @@ async def _prepare_run(session, user_id, body: RunRequest):
         if (
             parent is None
             or parent.id != body.reply_to
-            or parent.status not in {"completed", "failed"}
+            or parent.status not in {"completed", "failed", "waiting_user"}
             or not awaiting_delete_path(parent.result)
         ):
             raise HTTPException(409, "这条问题已失效，请刷新对话后再继续")
@@ -230,6 +377,20 @@ async def _prepare_run(session, user_id, body: RunRequest):
         )
         if child is not None:
             raise HTTPException(409, "这条问题已有后续消息，请刷新对话后再继续")
+    if parent and body.save_destination is None:
+        ancestor = parent
+        for _ in range(12):
+            if destination := ancestor.request.get("save_destination"):
+                request["save_destination"] = destination
+                if path := ancestor.request.get("destination_path"):
+                    request["destination_path"] = path
+                break
+            if not ancestor.request.get("parent_run_id"):
+                break
+            ancestor = await _owned(session, user_id, uuid.UUID(ancestor.request["parent_run_id"]))
+    if "保存到工作台" in body.instruction or "保存在工作台" in body.instruction:
+        request["save_destination"] = "workspace"
+        request.pop("destination_path", None)
     request["conversation_id"] = (
         str(identifier)
         if parent is None
@@ -285,6 +446,28 @@ async def start_run(
             raise HTTPException(409, "请等当前文档任务完成后再提交")
         row = await _prepare_run(session, current_user.id, body)
         session.add(row)
+        if body.reply_to:
+            original = await _owned(session, current_user.id, body.reply_to, lock=True)
+            question = original.result.get("pending_input") or {
+                "prompt": "请提供本地文件路径",
+                "kind": "local_delete_path",
+            }
+            result = {
+                key: value
+                for key, value in original.result.items()
+                if key not in {"pending_input", "local_clarification"}
+            }
+            original.status = "completed"
+            original.result = {
+                **result,
+                "execution_finished_at": result.get("execution_finished_at")
+                or original.updated_at.isoformat(),
+                "answered_input": {
+                    "question": question,
+                    "text": body.instruction,
+                    "continuation_run_id": str(row.id),
+                },
+            }
     await session.commit()
     await session.refresh(row)
     await _dispatch(queue, [row])
@@ -299,6 +482,104 @@ async def _dispatch(queue, rows):
             except RedisError:
                 # The worker reconciles committed requests if the immediate dispatch fails.
                 return
+
+
+@router.post("/runs/{run_id}/answer", response_model=RunInfo, status_code=202)
+async def answer_run(
+    run_id: uuid.UUID,
+    body: AnswerRequest,
+    session: SessionDep,
+    current_user: CurrentUser,
+    queue: QueueDep,
+):
+    await session.refresh(current_user, with_for_update=True)
+    original = await _owned(session, current_user.id, run_id, lock=True)
+    signature = body.model_dump(mode="json", exclude={"request_key"})
+    answered = original.result.get("answered_input", {})
+    if answered:
+        if answered.get("signature") != signature:
+            raise HTTPException(409, "这条问题已经回答，请刷新对话")
+        row = await _owned(session, current_user.id, uuid.UUID(answered["continuation_run_id"]))
+    else:
+        pending = original.result.get("pending_input") or {}
+        if original.status != "waiting_user" or pending.get("question_id") != str(body.question_id):
+            raise HTTPException(409, "这条问题已失效，请刷新对话")
+        question = PendingInput.model_validate(pending)
+        if question.revision != body.revision:
+            raise HTTPException(409, "这条问题已更新，请刷新对话")
+        try:
+            answer = validate_answer(question, body)
+            request = dict(original.result.get("resume_request") or original.request)
+            if question.kind == "save_destination":
+                request["save_destination"] = answer["option_id"]
+                if answer["option_id"] != "workspace":
+                    from app.modules.documents.local_files import LocalFiles, require_root
+
+                    service = LocalFiles(require_root(current_user.email))
+                    relative = service.relative(answer["text"])
+                    info = service.inspect(relative)
+                    if info is None or not stat.S_ISDIR(info.st_mode):
+                        raise DocumentError("请选择已存在的授权目录", "invalid_path")
+                    request["destination_path"] = str(service.root / relative)
+            elif question.kind == "local_delete_path":
+                from app.modules.documents.local_files import LocalFiles, require_root
+
+                LocalFiles(require_root(current_user.email)).relative(answer["text"])
+                request.update(instruction=answer["text"], reply_to=str(original.id))
+            else:
+                request["input_answers"] = [
+                    *request.get("input_answers", []),
+                    {
+                        "prompt": question.prompt,
+                        **answer,
+                    },
+                ]
+        except DocumentError as error:
+            raise HTTPException(422, str(error)) from error
+        existing = await session.scalar(
+            select(DocumentRun).where(
+                DocumentRun.user_id == current_user.id,
+                DocumentRun.request_key == body.request_key,
+            )
+        )
+        if existing:
+            raise HTTPException(409, "该请求标识已用于其他任务")
+        await _check_pending(session, current_user.id, 1)
+        request.update(
+            parent_run_id=str(original.id),
+            conversation_id=original.request.get("conversation_id") or str(original.id),
+            answered_question_id=str(question.question_id),
+        )
+        row = DocumentRun(
+            id=uuid.uuid4(), user_id=current_user.id, request_key=body.request_key, request=request
+        )
+        session.add(row)
+        if batch_id := original.request.get("batch_id"):
+            batch = await session.get(DocumentBatch, uuid.UUID(batch_id), with_for_update=True)
+            if batch and batch.user_id == current_user.id:
+                batch.run_ids = [*batch.run_ids, str(row.id)]
+        original.status = "completed"
+        result = {
+            key: value
+            for key, value in original.result.items()
+            if key not in {"pending_input", "resume_request", "local_clarification"}
+        }
+        original.result = {
+            **result,
+            "execution_finished_at": result.get("execution_finished_at")
+            or original.updated_at.isoformat(),
+            "answered_input": {
+                **answer,
+                "question": pending,
+                "signature": signature,
+                "continuation_run_id": str(row.id),
+                "answered_at": datetime.now(UTC).isoformat(),
+            },
+        }
+    await session.commit()
+    await session.refresh(row)
+    await _dispatch(queue, [row])
+    return row
 
 
 @router.get("/operations")
@@ -620,7 +901,8 @@ def _mark_cancelled(row):
     action = row.result.get("local_action")
     if action and action.get("state") == "pending":
         row.result = {**row.result, "local_action": {**action, "state": "rejected"}}
-    row.result = {**row.result, "message": "任务已终止", "retryable": True}
+    result = {key: value for key, value in row.result.items() if key != "pending_input"}
+    row.result = {**result, "message": "任务已终止", "retryable": True}
 
 
 @router.post("/batches/{batch_id}/cancel", response_model=BatchInfo)
@@ -632,7 +914,7 @@ async def cancel_batch(
 ):
     batch = await _get_batch(session, current_user.id, batch_id)
     rows = await _batch_rows(session, batch)
-    active = [row.id for row in rows if row.status in ACTIVE]
+    active = [row.id for row in rows if row.status in (*ACTIVE, "waiting_user")]
     for identifier in active:
         await _force_stop_run(session, current_user.id, queue, identifier)
     return _batch_info(batch, await _batch_rows(session, batch))

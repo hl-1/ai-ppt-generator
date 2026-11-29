@@ -217,6 +217,13 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
                 await session.commit()
 
             async def submit(instruction, parent_id, *, file_id=None, execute=True):
+                parent = (await client.get(f"{base}/runs/{parent_id}", headers=headers)).json()
+                reply = (
+                    {"reply_to": parent_id}
+                    if parent["status"] == "waiting_user"
+                    and parent["result"].get("pending_input", {}).get("kind") == "local_delete_path"
+                    else {}
+                )
                 response = await client.post(
                     f"{base}/runs",
                     headers=headers,
@@ -225,6 +232,7 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
                         "mode": "auto",
                         "instruction": instruction,
                         "parent_run_id": parent_id,
+                        **reply,
                         "local_permission": "full",
                         "file_ids": [str(file_id)] if file_id else [],
                     },
@@ -237,19 +245,19 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
                 return (await client.get(f"{base}/runs/{run_id}", headers=headers)).json()
 
             clarification = await submit("你再去把这个文件删掉", edit_id)
-            assert clarification["status"] == "completed", clarification["result"]
+            assert clarification["status"] == "waiting_user", clarification["result"]
             assert clarification["result"]["agent"] == "local-file-agent"
             assert "本地文件路径" in clarification["result"]["message"]
             assert "local_action" not in clarification["result"]
             assert target.read_text() == "local copy"
 
             outside = await submit(str(tmp_path.parent / target.name), clarification["id"])
-            assert outside["status"] == "failed"
+            assert outside["status"] == "waiting_user"
             assert outside["result"]["code"] == "local_access_denied"
 
             formatted_path = f"· {target}"
             copying_two_paths = await submit(f"{formatted_path}\n· {target}", outside["id"])
-            assert copying_two_paths["result"]["pending_input"] == {"kind": "local_delete_path"}
+            assert copying_two_paths["result"]["pending_input"]["kind"] == "local_delete_path"
             assert "local_action" not in copying_two_paths["result"]
 
             # Reproduce a stored failure from the worker that sent the pasted path to text chat.
@@ -263,7 +271,7 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
             missing = await submit(f"本地路径是 {tmp_path / '不存在 (1).docx'}", legacy["id"])
             assert missing["result"]["agent"] == "local-file-agent"
             assert missing["result"]["code"] == "missing_local_file"
-            assert missing["result"]["pending_input"] == {"kind": "local_delete_path"}
+            assert missing["result"]["pending_input"]["kind"] == "local_delete_path"
 
             pending = await submit(formatted_path, missing["id"])
             assert pending["status"] == "waiting_user", pending["result"]
@@ -317,7 +325,7 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
                 await session.commit()
 
             unrelated_reference = await submit("把这个文件删掉", revised["id"], file_id=unrelated)
-            assert unrelated_reference["result"]["pending_input"] == {"kind": "local_delete_path"}
+            assert unrelated_reference["result"]["pending_input"]["kind"] == "local_delete_path"
             assert "local_action" not in unrelated_reference["result"]
             remembered = await submit("把这个文件删掉", revised["id"], file_id=revision)
             assert remembered["status"] == "waiting_user", remembered["result"]

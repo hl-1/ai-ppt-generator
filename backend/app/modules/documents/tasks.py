@@ -25,6 +25,8 @@ from app.modules.agents.runtime import (
     model_reservation,
     tool_loop,
 )
+from app.modules.documents.changes import build_file_changes
+from app.modules.documents.inputs import DocumentInputRequired, destination_question
 from app.modules.documents.local_agent import (
     is_local_request,
     local_followup_result,
@@ -33,10 +35,10 @@ from app.modules.documents.local_agent import (
 from app.modules.documents.models import DocumentFile, DocumentRun
 from app.modules.documents.operations import invoke_operation
 from app.modules.documents.quality import review_outputs
-from app.modules.documents.routing import ROLE_FORMATS, route_request
+from app.modules.documents.routing import ROLE_FORMATS, Route, route_request
 from app.modules.documents.schemas import TOOLS
 from app.modules.documents.storage import file_key, preview_key, remove_pending
-from app.modules.documents.tools import Workspace
+from app.modules.documents.tools import Candidate, Workspace
 
 logger = logging.getLogger(__name__)
 TIMEOUT = 330
@@ -112,7 +114,7 @@ async def _execute(worker, identifier, user_id, request):
             history.append(parent)
             previous.append(
                 {
-                    "instruction": parent.request["instruction"][:6000],
+                    "instruction": parent.request.get("instruction", "文件操作")[:6000],
                     "answer": parent.result.get("message", "")[:7000],
                 }
             )
@@ -146,9 +148,53 @@ async def _execute(worker, identifier, user_id, request):
         fonts_dir=FONTS_DIR,
         workspace=Path(worker["job_workspace"]) if "job_workspace" in worker else None,
     )
+    if undo := request.get("undo_change"):
+        async with async_session_factory() as session:
+            original = await session.get(DocumentRun, uuid.UUID(undo["run_id"]))
+            if original is None or original.user_id != user_id:
+                raise DocumentError("原变更已不存在", "missing_change")
+            change = next(
+                (
+                    item
+                    for item in original.result.get("file_changes", [])
+                    if item["change_id"] == undo["change_id"]
+                ),
+                None,
+            )
+        if change is None:
+            raise DocumentError("原变更已不存在", "missing_change")
+        work = Workspace(user_id, identifier, "edit", inputs, renderer)
+        before, data = await work.load(uuid.UUID(change["before_file_id"]))
+        after = work.lookup(uuid.UUID(change["after_file_id"]))
+        restored = work.add(
+            after.filename,
+            after.format,
+            data,
+            {"kind": "restored", "changes": change.get("summary", {}).get("locators", [])},
+            parent=after,
+        )
+        key = uuid.UUID(restored["file_id"])
+        await _publish(
+            identifier,
+            work,
+            [key],
+            [],
+            {
+                "message": f"已撤销对 {after.filename} 的修改。",
+                "files": [restored],
+                "issues": [],
+                "undo_of": undo,
+            },
+        )
+        return
     if conversion_target:
         work = Workspace(user_id, identifier, "convert", inputs, renderer)
         work.template_file = template_file
+        if not request.get("save_destination"):
+            await _ask_destination(
+                identifier, user_id, work, request, Route(role="document-editor", mode="convert")
+            )
+            return
         await _event(identifier, {"type": "agent_selected", "agent": "pandoc", "mode": "convert"})
         await _event(identifier, {"type": "tool_started", "tool": "convert_document"})
         try:
@@ -239,7 +285,11 @@ async def _execute(worker, identifier, user_id, request):
     context.record = record
     token = execution_context.set(context)
     try:
-        route = await route_request(request, description, previous, (model, api_key))
+        route = (
+            Route.model_validate(request["resolved_route"])
+            if request.get("resolved_route")
+            else await route_request(request, description, previous, (model, api_key))
+        )
         agent = load_agent(route.role)
         mode = route.mode
         context.role_spec = agent
@@ -279,6 +329,13 @@ async def _execute(worker, identifier, user_id, request):
         work = Workspace(user_id, identifier, mode, inputs, renderer, reviewer)
         work.template_file = template_file
         work.default_format = ROLE_FORMATS.get(agent.role, "docx")
+        for checkpoint in request.get("checkpoint_files", []):
+            key = uuid.UUID(checkpoint["file_id"])
+            file, data = await work.load(key)
+            work.candidates[key] = Candidate(file, data, checkpoint["summary"], published=True)
+        if mode in {"create", "edit", "convert", "pdf"} and not request.get("save_destination"):
+            await _ask_destination(identifier, user_id, work, request, route)
+            return
         if not inputs and mode not in {"create"}:
             raise DocumentError("请先添加需要处理的文件", "missing_input", retryable=True)
         if mode == "render" and len(inputs) == 1 and not request["instruction"]:
@@ -306,7 +363,9 @@ async def _execute(worker, identifier, user_id, request):
                             f"任务类型：{mode}\n默认生成格式：{work.default_format}\n"
                             f"已授权文件，按用户选择顺序：{description}\n"
                             f"使用固定 Word 样式参考：{bool(template_file)}。\n"
-                            f"此前对话仅作背景：{previous[-4:]}\n用户要求：{requirements}"
+                            f"此前对话仅作背景：{previous[-4:]}\n用户要求：{requirements}\n"
+                            f"用户已提交的回答：{request.get('input_answers', [])}\n"
+                            "复用已授权的阶段文件；已有回答的事项无需重复提问。"
                         )
                     ),
                 ],
@@ -325,8 +384,55 @@ async def _execute(worker, identifier, user_id, request):
         await _deliver(
             identifier, work, answer, reason, failures, skill, agent.role, model, requirements
         )
+    except DocumentInputRequired as required:
+        await _wait_for_input(identifier, work, required.question, request, route)
     finally:
         execution_context.reset(token)
+
+
+async def _ask_destination(identifier, user_id, work, request, route):
+    from app.modules.auth.models import User
+    from app.modules.documents.local_files import allowed_root
+
+    async with async_session_factory() as session:
+        owner = await session.get(User, user_id)
+        root = allowed_root(owner.email) if owner else None
+    await _wait_for_input(
+        identifier, work, destination_question(str(root) if root else None), request, route
+    )
+
+
+async def _wait_for_input(identifier, work, question, request, route):
+    outputs = [key for key in work.candidates if key not in work.superseded]
+    by_root = {file.root_id: file for file in work.inputs.values()}
+    for key in outputs:
+        file = work.candidates[key].file
+        by_root[file.root_id] = file
+    resume = {
+        **request,
+        "resolved_route": route.model_dump(),
+        "file_ids": [str(file.id) for file in by_root.values()],
+        "input_filenames": [file.filename for file in by_root.values()],
+        "checkpoint_files": [
+            {"file_id": str(key), "summary": work.candidates[key].summary} for key in outputs
+        ],
+    }
+    await _publish(
+        identifier,
+        work,
+        outputs,
+        list(work.previews),
+        {
+            "message": question.prompt,
+            "agent": route.role,
+            "pending_input": question.model_dump(mode="json"),
+            "resume_request": resume,
+            "files": [work.describe(work.candidates[key].file) for key in outputs],
+            "previews": list(work.visuals.values()),
+            "issues": [],
+        },
+        status="waiting_user",
+    )
 
 
 async def _event(identifier, event):
@@ -430,15 +536,23 @@ async def _deliver(
     await _publish(identifier, work, output_ids, preview_ids, result)
 
 
-async def _publish(identifier, work, output_ids, preview_ids, result):
+async def _publish(identifier, work, output_ids, preview_ids, result, *, status=None):
     user_id = work.user_id
+    result = {**result, "execution_finished_at": datetime.now(UTC).isoformat()}
+    if output_ids:
+        result = {**result, "file_changes": build_file_changes(work, output_ids)}
+        if result.get("undo_of"):
+            result["file_changes"] = [
+                {**item, "action": "restored", "undo": {"available": False, "status": "ready"}}
+                for item in result["file_changes"]
+            ]
     keep = set(output_ids)
     for key in output_ids:
         parent_id = work.candidates[key].file.parent_id
         while parent_id in work.candidates:
             keep.add(parent_id)
             parent_id = work.candidates[parent_id].file.parent_id
-    files = [item for key, item in work.candidates.items() if key in keep]
+    files = [item for key, item in work.candidates.items() if key in keep and not item.published]
     blobs = {file_key(user_id, item.file.id): item.data for item in files}
     for key in preview_ids:
         if key in work.visuals:
@@ -467,14 +581,80 @@ async def _publish(identifier, work, output_ids, preview_ids, result):
                 raise DocumentError(
                     "原文已有更新版本，请选择最新版本重新提交", "version_conflict", retryable=True
                 )
+        if undo := result.get("undo_of"):
+            original = await session.get(
+                DocumentRun, uuid.UUID(undo["run_id"]), with_for_update=True
+            )
+            changes = original.result.get("file_changes", [])
+            change = next(item for item in changes if item["change_id"] == undo["change_id"])
+            if change.get("undo", {}).get("run_id") != str(identifier):
+                raise DocumentError("撤销任务已失效", "version_conflict")
+            original.result = {
+                **original.result,
+                "execution_finished_at": original.result.get("execution_finished_at")
+                or original.updated_at.isoformat(),
+                "file_changes": [
+                    {
+                        **item,
+                        "undo": {
+                            "available": False,
+                            "status": "done",
+                            "run_id": str(identifier),
+                            "restored_file_id": str(output_ids[0]),
+                        },
+                    }
+                    if item["change_id"] == undo["change_id"]
+                    else item
+                    for item in changes
+                ],
+            }
+        delivery_runs = []
+        if (
+            status != "waiting_user"
+            and not result.get("undo_of")
+            and output_ids
+            and run.request.get("save_destination") in {"mac", "custom_path"}
+        ):
+            destination = run.request.get("destination_path")
+            if not destination:
+                raise DocumentError("缺少本地保存目录", "invalid_path")
+            for key in output_ids:
+                file = work.candidates[key].file
+                child = DocumentRun(
+                    id=uuid.uuid4(),
+                    user_id=user_id,
+                    request_key=uuid.uuid4(),
+                    request={
+                        "mode": "auto",
+                        "plugin": "local-files",
+                        "instruction": f"保存 {file.filename} 到本地",
+                        "file_ids": [str(file.id)],
+                        "input_filenames": [file.filename],
+                        "parent_run_id": str(identifier),
+                        "conversation_id": run.request.get("conversation_id") or str(identifier),
+                        "local_permission": run.request.get("local_permission", "ask"),
+                        "delivery_save": {
+                            "path": str(Path(destination) / file.filename),
+                            "file_id": str(file.id),
+                        },
+                    },
+                )
+                session.add(child)
+                delivery_runs.append(child)
+            result = {**result, "delivery_run_ids": [str(row.id) for row in delivery_runs]}
         storage = get_storage()
         for key, data in blobs.items():
             await asyncio.to_thread(storage.save, key, data)
         session.add_all([item.file for item in files])
-        run.status = "partial" if result["issues"] else "completed"
+        run.status = status or ("partial" if result["issues"] else "completed")
         run.result = result
         run.pending_keys = []
         await session.commit()
+    if delivery_runs:
+        from app.infrastructure.redis.queue import get_arq_pool
+        from app.modules.documents.router import _dispatch
+
+        await _dispatch(await get_arq_pool(), delivery_runs)
 
 
 async def _fail(identifier, result):

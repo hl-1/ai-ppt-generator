@@ -103,7 +103,7 @@
     "can_commit_project": false
   },
   "document-editor": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "skills": [
       "document-workflow"
     ],
@@ -114,7 +114,8 @@
       "convert_document",
       "process_pdf",
       "render_document",
-      "check_document"
+      "check_document",
+      "request_user_input"
     ]
   },
   "text-assistant": {
@@ -123,7 +124,7 @@
     "allowed_tools": []
   },
   "pdf-editor": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "skills": [
       "document-workflow"
     ],
@@ -134,11 +135,12 @@
       "convert_document",
       "process_pdf",
       "render_document",
-      "check_document"
+      "check_document",
+      "request_user_input"
     ]
   },
   "spreadsheet-editor": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "skills": [
       "document-workflow"
     ],
@@ -149,11 +151,12 @@
       "convert_document",
       "process_pdf",
       "render_document",
-      "check_document"
+      "check_document",
+      "request_user_input"
     ]
   },
   "presentation-editor": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "skills": [
       "document-workflow"
     ],
@@ -164,7 +167,8 @@
       "convert_document",
       "process_pdf",
       "render_document",
-      "check_document"
+      "check_document",
+      "request_user_input"
     ]
   },
   "local-file-agent": {

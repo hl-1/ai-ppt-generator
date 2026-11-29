@@ -31,6 +31,9 @@ TOOLS = {
     "render": {"render_document"},
 }
 
+for _tools in TOOLS.values():
+    _tools.add("request_user_input")
+
 
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -39,6 +42,12 @@ class RunRequest(BaseModel):
     mode: Mode | Literal["auto"]
     plugin: Plugin = "auto"
     local_permission: Literal["ask", "auto", "full"] = "ask"
+    save_destination: Literal["workspace", "mac", "custom_path"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    destination_path: str | None = Field(
+        default=None, max_length=4000, exclude_if=lambda value: value is None
+    )
     parent_run_id: uuid.UUID | None = None
     reply_to: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     instruction: str = Field(max_length=12000)

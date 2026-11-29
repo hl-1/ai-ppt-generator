@@ -78,6 +78,7 @@ async def submit(client, headers, mode, instruction, files, *, key=None):
         json={
             "request_key": key or str(uuid.uuid4()),
             "mode": mode,
+            "save_destination": "workspace",
             "instruction": instruction,
             "file_ids": files,
         },
@@ -126,6 +127,7 @@ async def test_pandoc_conversation_delivers_a_file_and_preview_without_models(
                 "instruction": "",
                 "file_ids": [source["id"]],
                 "conversion_target": target,
+                "save_destination": "workspace",
             }
             invalid = await client.post(
                 f"{BASE}/runs", headers=owner, json={**request, "file_ids": []}
@@ -196,7 +198,7 @@ async def test_document_task_tool_scope_versions_and_result(monkeypatch):
             assert await submit(client, owner, "read", "总结", [file_id], key=key) == reading
             await execute_document_run({"chat_model": model}, reading)
             state = await fetch(client, owner, reading)
-            assert model.tools == {"read_document"}
+            assert model.tools == {"read_document", "request_user_input"}
             assert state["status"] == "completed" and "第 1 段" in state["result"]["message"]
             assert [e["tool"] for e in state["events"] if e["type"] == "tool_completed"] == [
                 "read_document"
@@ -488,6 +490,7 @@ async def test_template_catalog_pins_revision_and_isolates_users():
                 "request_key": str(uuid.uuid4()),
                 "mode": "create",
                 "instruction": "按模板制作报告",
+                "save_destination": "workspace",
                 "template_id": template,
                 "template_version": 1,
             }

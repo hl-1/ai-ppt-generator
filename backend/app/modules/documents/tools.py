@@ -48,6 +48,12 @@ from app.engine.documents.word import (
 from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.storage import get_storage
 from app.modules.agents.runtime import ToolResult
+from app.modules.documents.inputs import (
+    DocumentInputRequired,
+    InputField,
+    InputOption,
+    PendingInput,
+)
 from app.modules.documents.models import DocumentFile
 from app.modules.documents.schemas import CheckOptions
 from app.modules.documents.storage import file_key, safe_filename
@@ -58,6 +64,7 @@ class Candidate:
     file: DocumentFile
     data: bytes
     summary: dict
+    published: bool = False
 
 
 class VisualIssue(BaseModel):
@@ -517,6 +524,22 @@ class Workspace:
             )
         self.visuals[file_id] = result
         return result
+
+    async def request_user_input(
+        self,
+        prompt: str,
+        options: list[InputOption] | None = None,
+        input: InputField | None = None,
+    ):
+        """Ask for missing information. Execution pauses until the user submits an answer."""
+        raise DocumentInputRequired(
+            PendingInput(
+                kind="clarification",
+                prompt=prompt,
+                options=options or [],
+                input=input,
+            )
+        )
 
     def bind_tools(self, allowed: set[str]):
         def bind(name):

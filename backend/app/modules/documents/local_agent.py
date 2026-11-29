@@ -17,6 +17,7 @@ from app.infrastructure.storage import get_storage
 from app.modules.agents.registry import load_agent
 from app.modules.agents.runtime import ExecutionContext, RunCancelled, execution_context
 from app.modules.auth.models import User
+from app.modules.documents.inputs import InputField, PendingInput
 from app.modules.documents.local_files import (
     HISTORY,
     MUTATIONS,
@@ -123,12 +124,16 @@ def local_followup_result(history):
     if parent.status != "failed" or parent.result.get("local_action") or len(history) < 2:
         return None
     grandparent = history[1]
+    previous = grandparent.result
+    answered_question = previous.get("answered_input", {}).get("question", {})
+    if answered_question.get("kind") == LOCAL_DELETE_PATH:
+        previous = {**previous, "pending_input": answered_question}
     if (
         grandparent.status == "completed"
-        and awaiting_delete_path(grandparent.result)
-        and requested_delete(parent.request, grandparent.result) is not None
+        and awaiting_delete_path(previous)
+        and requested_delete(parent.request, previous) is not None
     ):
-        return grandparent.result
+        return previous
     return None
 
 
@@ -309,10 +314,14 @@ async def _request_delete_path(identifier, error=None):
         run = await session.get(DocumentRun, identifier, with_for_update=True)
         if run is None or run.status != "running":
             raise RunCancelled
-        run.status = "failed" if error else "completed"
+        run.status = "waiting_user"
         run.result = result_for(
             message=f"{error}。{DELETE_PATH_PROMPT}" if error else DELETE_PATH_PROMPT,
-            pending_input={"kind": LOCAL_DELETE_PATH},
+            pending_input=PendingInput(
+                kind=LOCAL_DELETE_PATH,
+                prompt=DELETE_PATH_PROMPT,
+                input=InputField(type="path", label="本地文件路径"),
+            ).model_dump(mode="json"),
             **({"code": error.code, "retryable": True} if error else {}),
         )
         await session.commit()
@@ -343,9 +352,18 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key, 
     await record("agent_selected", {"agent": ROLE})
     service = await service_for(user_id)
     await record("skill_loaded", {"skill": SKILL, "version": skill.version})
+    if request.get("input_answers"):
+        request = {
+            **request,
+            "instruction": request["instruction"]
+            + "\n用户补充："
+            + json.dumps(request["input_answers"], ensure_ascii=False),
+        }
     previous = local_followup_result(history)
     delete_target = requested_delete(request, previous)
-    if delete_target is None:
+    if delivery := request.get("delivery_save"):
+        plan = LocalPlan(operation="save", path=delivery["path"], file_id=delivery["file_id"])
+    elif delete_target is None:
         plan = await _plan_with_model(role, skill, service, request, inputs, model, api_key, record)
     else:
         path = delete_target
@@ -360,8 +378,16 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key, 
             run = await session.get(DocumentRun, identifier, with_for_update=True)
             if run is None or run.status != "running":
                 raise RunCancelled
-            run.status = "completed"
-            run.result = result_for(message=plan.message or "请明确要操作的文件及目标路径。")
+            run.status = "waiting_user"
+            prompt = plan.message or "请明确要操作的文件及目标路径。"
+            run.result = result_for(
+                message=prompt,
+                pending_input=PendingInput(
+                    kind="local_path",
+                    prompt=prompt,
+                    input=InputField(type="path", label="文件路径"),
+                ).model_dump(mode="json"),
+            )
             await session.commit()
         return
     if TOOLS[plan.operation] not in role.tools_for(skill):
@@ -596,6 +622,8 @@ async def execute_action(identifier, service, action, inputs, *, rollback=False)
                 old_action = original.result.get("local_action", {})
                 original.result = {
                     **original.result,
+                    "execution_finished_at": original.result.get("execution_finished_at")
+                    or original.updated_at.isoformat(),
                     "local_action": {**old_action, "state": "rolled_back"},
                 }
                 add_event(original, "decision", message="本地文件操作已回滚")
