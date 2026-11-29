@@ -392,11 +392,7 @@ async def advance(session, project, root, state, children, now):
             and child.state.get("failure", {}).get("code") == "invalid_output"
             and child.state.get("failure", {}).get("reason") != "review_page_scope"
             and not child.state.get("contract_retry")
-            and (
-                (call_timeout(child, root) or 0) >= 20
-                if automatic
-                else (root.deadline - now).total_seconds() > 470
-            )
+            and (call_timeout(child, root) or 0) >= 20
         ):
             child.state = {**child.state, "contract_retry": 1}
             child.state.get("react_candidate", {}).pop("produced", None)

@@ -211,13 +211,26 @@ async def test_planning_feedback_brings_its_original_source_without_research(cli
     assert "S1:20" in page["source_refs"]
 
 
-async def test_non_evidence_contract_failure_can_regenerate_the_invalid_draft(client, monkeypatch):
+async def test_overlong_copy_is_corrected_without_regenerating_the_draft(client, monkeypatch):
     _, _, root_id = await start(client, monkeypatch, pages=1)
 
     class LongCopyModel(FixedModel):
-        drafts = 0
+        drafts = corrections = 0
 
         def with_structured_output(self, schema, **kwargs):
+            if schema.__name__ == "PreparedCopyCorrections":
+
+                async def correct(inputs):
+                    self.corrections += 1
+                    payload = json.loads(inputs.to_messages()[-1].content)
+                    page = payload["pages"][0]
+                    return {
+                        "raw": AIMessage(
+                            content=json.dumps({"pages": [{**page, "visible_text": ["精简封面"]}]})
+                        )
+                    }
+
+                return RunnableLambda(correct)
             original = super().with_structured_output(schema, **kwargs)
             if schema is not evidence.SelectedContentBatch:
                 return original
@@ -236,7 +249,7 @@ async def test_non_evidence_contract_failure_can_regenerate_the_invalid_draft(cl
     model = LongCopyModel()
     root = await drain(root_id, {"skill_chat_model": model, "skill_image_provider": Images()})
     assert root.status == "completed", root.error
-    assert model.drafts == 2
+    assert model.drafts == model.corrections == 1
 
 
 @pytest.mark.parametrize("persistent", [False, True])

@@ -27,5 +27,8 @@ export function recoveryError(run: AgentRun) {
     const unknown = run.usage.image_uncertain ?? 0
     return `图片额度已重新核算，已生成 ${completed} / ${limit} 张${unknown ? `，${unknown} 次请求结果待确认` : ''}。`
   }
+  if (run.failure?.code === 'invalid_output' && run.failure.message === '模型输出无法解析' && run.error) {
+    return run.error
+  }
   return run.failure?.message ?? run.error
 }

@@ -21,7 +21,11 @@ from app.engine.content.image_outline import image_outline_page
 from app.engine.content.outline import EvidenceItem
 from app.infrastructure.database.session import async_session_factory, engine
 from app.infrastructure.llm.client import StructuredChatClient
-from app.infrastructure.llm.errors import EvidenceValidationError, InvalidModelOutputError
+from app.infrastructure.llm.errors import (
+    EvidenceValidationError,
+    InvalidModelOutputError,
+    VisibleTextLimitError,
+)
 from app.infrastructure.llm.skill import create_skill_chat_model, skill_api_key, skill_model_config
 from app.modules.agents.budgets import root_limits
 from app.modules.agents.contracts import fingerprint
@@ -39,11 +43,18 @@ class ContentBaseline(DeckVisualSystem):
     facts: list[EvidenceItem] = Field(default_factory=list, max_length=100)
 
 
-class PreparedPage(BaseModel):
+class PreparedCopy(BaseModel):
     page_id: str
     visible_text: list[str] = Field(min_length=1, max_length=20)
     speaker_notes: str = Field(max_length=12000)
     composition: str = Field(min_length=10, max_length=2000)
+
+
+class PreparedCopyCorrections(BaseModel):
+    pages: list[PreparedCopy] = Field(min_length=1, max_length=3)
+
+
+class PreparedPage(PreparedCopy):
     evidence: list[EvidenceItem] = Field(default_factory=list, max_length=30)
     gaps: list[str] = Field(
         default_factory=list,
@@ -533,6 +544,7 @@ def validate_batch(result, pages, sources, context):
     if len(ids) != len(expected) or set(ids) != set(expected):
         raise InvalidModelOutputError("分片必须恰好覆盖指定页面，不得增删或重复")
     positions = {page_id(p): i for i, p in enumerate(context["pages"], 1)}
+    over_limit = []
     for value in result.pages:
         value.visible_text = visible_copy(value.visible_text)
         if not value.visible_text or not any(t.strip() for t in value.visible_text):
@@ -541,11 +553,21 @@ def validate_batch(result, pages, sources, context):
             raise InvalidModelOutputError("分片必须准备完整讲稿")
         value.speaker_notes = without_internal_refs(value.speaker_notes)
         value.composition = without_internal_refs(value.composition)
-        if sum(len("".join(t.split())) for t in value.visible_text) > (
-            120 if positions[value.page_id] == 1 else 360
-        ):
-            raise InvalidModelOutputError("上屏文案超过页面文字限额，请缩短，解释移入讲稿")
+        used = sum(len("".join(t.split())) for t in value.visible_text)
+        limit = 120 if positions[value.page_id] == 1 else 360
+        if used > limit:
+            over_limit.append(
+                {
+                    "page_id": value.page_id,
+                    "page_number": positions[value.page_id],
+                    "title": expected[value.page_id]["title"],
+                    "used": used,
+                    "limit": limit,
+                }
+            )
         validate_evidence(value.evidence, sources, page_id=value.page_id)
+    if over_limit:
+        raise VisibleTextLimitError(over_limit)
 
 
 async def prepare_group(project_id, context, ids, shared, client, checkpoint=None, **kwargs):

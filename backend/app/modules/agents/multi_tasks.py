@@ -977,12 +977,20 @@ async def execute_multi_agent_run(worker, run_id):
             MODEL_ERROR_LABELS,
             EvidenceValidationError,
             ReviewScopeError,
+            VisibleTextLimitError,
             safe_error_details,
         )
 
         details = safe_error_details(error)
         if isinstance(error, BudgetExhausted):
             context.state["failure"] = error.details
+        elif isinstance(error, VisibleTextLimitError):
+            context.state["failure"] = {
+                "code": "visible_text_limit",
+                "message": str(error),
+                "page_ids": [item["page_id"] for item in error.issues],
+                "issues": error.issues,
+            }
         elif isinstance(error, ReviewScopeError):
             context.state["failure"] = {
                 "code": "invalid_output",

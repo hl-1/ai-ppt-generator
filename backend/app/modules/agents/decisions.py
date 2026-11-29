@@ -101,6 +101,9 @@ async def retry_workflow(session, project, root, request_key, *, page_id=None):
     for row in rows:
         if row not in failed and row.status != "blocked" and row.id not in uncertain:
             continue
+        copy_limited = row.state.get("failure", {}).get("code") == "visible_text_limit" or (
+            row.error == "上屏文案超过页面文字限额，请缩短，解释移入讲稿"
+        )
         row.status = "waiting_user" if row.id in uncertain else "pending"
         row.cancel_requested = False
         row.error = "生图请求结果不确定，重发可能再次计费" if row.id in uncertain else None
@@ -120,6 +123,9 @@ async def retry_workflow(session, project, root, request_key, *, page_id=None):
             if draft:
                 # An explicit user retry grants one more local correction, preserving the draft.
                 draft["repair_attempt"] = 0
+                draft["copy_repair_attempt"] = 0
+                if copy_limited:
+                    draft.pop("regenerate", None)
             review = row.state.get("react_candidate", {}).get("review_draft")
             if review:
                 review["repair_attempt"] = 0

@@ -20,6 +20,21 @@ class InvalidModelOutputError(ValueError):
     """模型返回内容无法通过契约校验。"""
 
 
+class VisibleTextLimitError(InvalidModelOutputError):
+    """Page copy exceeded its limit; only location and counts are public."""
+
+    def __init__(self, issues: list[dict]):
+        self.issues = issues
+        super().__init__(
+            "；".join(
+                f"第 {item['page_number']} 页「{item['title']}」上屏文案 {item['used']} 字符，"
+                f"超过 {item['limit']} 字符限额"
+                for item in issues
+            )
+            + "。请缩短文案，将解释移入讲稿。"
+        )
+
+
 class ReviewScopeError(InvalidModelOutputError):
     """Keep the rejected report private while exposing only its invalid page IDs."""
 
@@ -74,6 +89,7 @@ MODEL_ERROR_LABELS = {
     "request_rejected": "模型名称或请求参数不受支持",
     "not_configured": "模型未配置",
     "invalid_output": "模型输出无法解析",
+    "visible_text_limit": "上屏文案超过页面文字限额",
     "unavailable": "模型服务不可用",
 }
 NON_RETRYABLE_MODEL_ERRORS = {
@@ -92,6 +108,7 @@ def safe_error_details(error: Exception) -> dict:
         (LLMTimeoutError, "timeout"),
         (TimeoutError, "timeout"),
         (LLMUnavailableError, "unavailable"),
+        (VisibleTextLimitError, "visible_text_limit"),
         (InvalidModelOutputError, "invalid_output"),
     ):
         if isinstance(error, kind):

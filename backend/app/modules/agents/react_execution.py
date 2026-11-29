@@ -14,7 +14,11 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.core.skill_catalog import is_image_method
 from app.infrastructure.database.session import async_session_factory
-from app.infrastructure.llm.errors import InvalidModelOutputError, ReviewScopeError
+from app.infrastructure.llm.errors import (
+    InvalidModelOutputError,
+    ReviewScopeError,
+    VisibleTextLimitError,
+)
 from app.modules.agents.contracts import EvidenceBundle, PageContentDraft, ReviewReport, fingerprint
 from app.modules.agents.models import AgentRun
 from app.modules.agents.react_capabilities import (
@@ -544,6 +548,10 @@ class RoleTools:
                 )
             try:
                 return await self.validate_submission(value.model_dump(mode="json"))
+            except VisibleTextLimitError as error:
+                if enabled(self.root):
+                    return await self.repair_copy(chat, value, error)
+                raise
             except InvalidModelOutputError:
                 if enabled(self.root):
                     self.candidate["content_draft"]["regenerate"] = True
@@ -744,6 +752,53 @@ class RoleTools:
                 raise
             saved.pop("issues", None)
             return result
+
+    async def repair_copy(self, chat, batch, error):
+        from app.modules.agents.budgets import CapacityDeferred
+        from app.modules.image_decks.content_center import PreparedCopy, PreparedCopyCorrections
+
+        saved = self.candidate["content_draft"]
+        if saved.get("copy_repair_attempt", 0) >= 1:
+            raise error
+        saved["copy_repair_attempt"] = 1
+        ids = {item["page_id"] for item in error.issues}
+        pages = [
+            PreparedCopy.model_validate(p.model_dump()).model_dump()
+            for p in batch.pages
+            if p.page_id in ids
+        ]
+        await self.context.emit("copy_repair_started", {"message": str(error)})
+        try:
+            corrections = await chat.complete(
+                PreparedCopyCorrections,
+                system="只压缩指定超限页面的上屏文案，保留标题、核心观点和必要标签。"
+                "按 issues 的 limit 计算所有 visible_text 非空白字符总数（英文逐字符计数）。"
+                "解释、长代码和细节移入 speaker_notes；保留原讲稿的信息，不直接截断字符串。"
+                "同步调整 composition，确保只使用压缩后的上屏文字，不增加事实。"
+                "只返回指定页面，每个 page_id 恰好一次。来源依据与其他页面由服务端保留。",
+                user=json.dumps({"issues": error.issues, "pages": pages}, ensure_ascii=False),
+                purpose="压缩超限页文案并保留讲稿",
+                max_tokens=12000,
+            )
+        except CapacityDeferred:
+            saved["copy_repair_attempt"] = 0
+            await self.context.emit("copy_repair_deferred", {"message": "等待文案压缩调用槽"})
+            raise
+        corrected_ids = [p.page_id for p in corrections.pages]
+        if len(corrected_ids) != len(ids) or set(corrected_ids) != ids:
+            raise error
+        updated = batch.model_copy(deep=True)
+        by_id = {p.page_id: p for p in updated.pages}
+        drafts = {p["page_id"]: p for p in saved["payload"]["pages"]}
+        for page in corrections.pages:
+            changes = page.model_dump(exclude={"page_id"})
+            for key, value in changes.items():
+                setattr(by_id[page.page_id], key, value)
+            drafts[page.page_id].update(changes)
+        await self.context.emit(
+            "content_candidate_saved", {"message": "超限页压缩结果已保存，正在校验"}
+        )
+        return await self.validate_submission(updated.model_dump(mode="json"))
 
     def stage_tool(self):
         async def execute_capability() -> dict:
