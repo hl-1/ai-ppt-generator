@@ -27,8 +27,11 @@ from app.modules.knowledge.models import (
 from app.modules.outlines.models import ProjectOutline
 from app.modules.projects.models import Project, ProjectSource
 from app.modules.travel.models import TravelResearch
+from app.modules.workbench.models import WorkbenchConversation, WorkbenchTask
 
 __all__ = [
+    "WorkbenchConversation",
+    "WorkbenchTask",
     "KnowledgeChunk",
     "KnowledgeItem",
     "KnowledgeJob",

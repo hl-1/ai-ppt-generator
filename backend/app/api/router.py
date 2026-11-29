@@ -17,6 +17,7 @@ from app.modules.outlines.proposal import router as proposal_router
 from app.modules.outlines.router import router as outlines_router
 from app.modules.projects.router import router as projects_router
 from app.modules.travel.router import router as travel_router
+from app.modules.workbench.router import router as workbench_router
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health_router)
@@ -36,3 +37,4 @@ api_router.include_router(documents_router)
 api_router.include_router(local_files_router)
 api_router.include_router(knowledge_router)
 api_router.include_router(desktop_router)
+api_router.include_router(workbench_router)

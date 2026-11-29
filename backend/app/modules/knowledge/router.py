@@ -413,12 +413,21 @@ async def query(body: QueryInput, session: SessionDep, current_user: CurrentUser
             result={"warnings": warnings},
         )
         session.add(row)
+        from app.modules.workbench.service import bind_source
+
+        await bind_source(
+            session, current_user.id, "knowledge", row, body.workbench_conversation_id
+        )
         await session.commit()
     await dispatch(queue, "execute_rag_query", row.id)
     return await query_info(row, session, current_user.id)
 
 
 async def query_info(row, session, user_id):
+    from sqlalchemy import inspect
+
+    if "updated_at" in inspect(row).unloaded:
+        await session.refresh(row, attribute_names=["updated_at"])
     try:
         await service.resolve_scope(
             session,
@@ -442,6 +451,8 @@ async def query_info(row, session, user_id):
         "result": row.result,
         "evidence": row.evidence,
         "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        "workbench_conversation_id": row.request.get("workbench_conversation_id"),
     }
 
 

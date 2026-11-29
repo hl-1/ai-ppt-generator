@@ -137,6 +137,11 @@ async def _child(session, current_user, original, action, *, rollback=False):
         },
     )
     session.add(row)
+    from app.modules.workbench.service import bind_source
+
+    await bind_source(
+        session, current_user.id, "document", row, original.request.get("workbench_conversation_id")
+    )
     return row
 
 

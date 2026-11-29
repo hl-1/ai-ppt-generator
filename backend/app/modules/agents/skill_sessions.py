@@ -17,6 +17,7 @@ from app.modules.projects.models import Project
 from app.modules.projects.router import CurrentUser, OwnedProject, QueueDep, SessionDep
 from app.modules.projects.schemas import ProjectCreate, ProjectDetail, TextSourceCreate
 from app.modules.projects.sources import add_text_source
+from app.modules.workbench.service import bind_source, context_text
 
 router = APIRouter(tags=["skills"])
 
@@ -29,6 +30,12 @@ class SkillStart(BaseModel):
     page_count: int = Field(default=10, ge=5, le=20)
     style: str | None = None
     submitted_at: datetime | None = None
+    workbench_conversation_id: uuid.UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    context_task_ids: list[uuid.UUID] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda value: not value
+    )
 
 
 class SkillReply(BaseModel):
@@ -136,6 +143,21 @@ async def start_skill(body: SkillStart, session: SessionDep, current_user: Curre
     project.skill_session = state
     session.add(project)
     await session.flush()
+    conversation_id = await bind_source(
+        session, current_user.id, "project", project, body.workbench_conversation_id
+    )
+    if body.context_task_ids:
+        context = await context_text(
+            session, current_user.id, conversation_id, body.context_task_ids
+        )
+        await add_text_source(
+            session,
+            project,
+            TextSourceCreate(
+                kind="text", content="以下是用户选择的先前任务结果，作为参考资料：\n" + context
+            ),
+            commit=False,
+        )
     if auto_generate:
         from app.modules.agents.delivery_policy import new_delivery
 

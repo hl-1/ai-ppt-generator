@@ -44,6 +44,7 @@ from app.modules.documents.storage import file_key, preview_key, safe_filename
 from app.modules.documents.templates import find_template
 from app.modules.documents.templates import router as templates_router
 from app.modules.projects.router import CurrentUser, QueueDep, SessionDep
+from app.modules.workbench.service import bind_source, context_text
 from app.worker.isolation import signal_stop, wait_stopped
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -265,6 +266,13 @@ async def undo_file_change(
                 },
             )
             session.add(row)
+            await bind_source(
+                session,
+                current_user.id,
+                "document",
+                row,
+                original.request.get("workbench_conversation_id"),
+            )
         original.result = {
             **original.result,
             "execution_finished_at": original.result.get("execution_finished_at")
@@ -446,6 +454,14 @@ async def start_run(
             raise HTTPException(409, "请等当前文档任务完成后再提交")
         row = await _prepare_run(session, current_user.id, body)
         session.add(row)
+        await bind_source(session, current_user.id, "document", row, body.workbench_conversation_id)
+        if body.context_task_ids:
+            await context_text(
+                session,
+                current_user.id,
+                uuid.UUID(row.request["workbench_conversation_id"]),
+                body.context_task_ids,
+            )
         if body.reply_to:
             original = await _owned(session, current_user.id, body.reply_to, lock=True)
             question = original.result.get("pending_input") or {
@@ -558,6 +574,13 @@ async def answer_run(
             batch = await session.get(DocumentBatch, uuid.UUID(batch_id), with_for_update=True)
             if batch and batch.user_id == current_user.id:
                 batch.run_ids = [*batch.run_ids, str(row.id)]
+        await bind_source(
+            session,
+            current_user.id,
+            "document",
+            row,
+            original.request.get("workbench_conversation_id"),
+        )
         original.status = "completed"
         result = {
             key: value
@@ -644,6 +667,7 @@ async def start_operation(
         await _check_pending(session, current_user.id, 1)
         row = await _prepare_operation(session, current_user.id, body)
         session.add(row)
+        await bind_source(session, current_user.id, "document", row)
     else:
         expected = body.model_dump(mode="json")
         if row.request.get("batch_id") or any(
@@ -738,6 +762,11 @@ async def start_batch(
             run_ids=[str(row.id) for row in rows],
         )
         session.add_all([batch, *rows])
+        conversation_id = body.workbench_conversation_id
+        for row in rows:
+            conversation_id = await bind_source(
+                session, current_user.id, "document", row, conversation_id
+            )
     else:
         if batch.request != request:
             raise HTTPException(409, "该请求标识已用于其他批量任务")
@@ -902,8 +931,13 @@ def _mark_cancelled(row):
     if action and action.get("state") == "pending":
         row.result = {**row.result, "local_action": {**action, "state": "rejected"}}
     result = {key: value for key, value in row.result.items() if key != "pending_input"}
-    row.result = {**result, "message": "任务已终止", "retryable": True,
-                  "execution_finished_at": result.get("execution_finished_at") or datetime.now(UTC).isoformat()}
+    row.result = {
+        **result,
+        "message": "任务已终止",
+        "retryable": True,
+        "execution_finished_at": result.get("execution_finished_at")
+        or datetime.now(UTC).isoformat(),
+    }
 
 
 @router.post("/batches/{batch_id}/cancel", response_model=BatchInfo)

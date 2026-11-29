@@ -49,6 +49,12 @@ class RunRequest(BaseModel):
         default=None, max_length=4000, exclude_if=lambda value: value is None
     )
     parent_run_id: uuid.UUID | None = None
+    workbench_conversation_id: uuid.UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    context_task_ids: list[uuid.UUID] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda value: not value
+    )
     reply_to: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     instruction: str = Field(max_length=12000)
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=12)
@@ -170,6 +176,9 @@ class BatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_key: uuid.UUID
+    workbench_conversation_id: uuid.UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     items: list[RunRequest | OperationRequest] = Field(min_length=1, max_length=8)
 
 

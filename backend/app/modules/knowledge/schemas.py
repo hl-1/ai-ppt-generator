@@ -56,6 +56,9 @@ class SearchInput(Input):
 class QueryInput(SearchInput):
     request_key: uuid.UUID
     mode: Literal["answer", "summary", "compare"] = "answer"
+    workbench_conversation_id: uuid.UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ReadInput(Input):

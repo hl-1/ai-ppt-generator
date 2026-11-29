@@ -113,6 +113,10 @@ async def create_project(
         **data,
     )
     session.add(project)
+    await session.flush()
+    from app.modules.workbench.service import bind_source
+
+    await bind_source(session, current_user.id, "project", project)
     await session.commit()
     await session.refresh(project)
     return project
