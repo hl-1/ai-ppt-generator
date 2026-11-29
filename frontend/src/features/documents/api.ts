@@ -2,6 +2,7 @@ import { request, requestBinary } from '@/api/client'
 import type { WorkspacePlugin } from './plugins'
 import { filenameFromDisposition, saveBlob } from '@/lib/download'
 import type { ActivityEvent } from '@/features/agents/activity'
+import type { ConversationQuestionSpec, QuestionAnswer } from '@/components/ConversationQuestion'
 
 export type DocumentMode = 'auto' | 'read' | 'create' | 'edit' | 'convert' | 'pdf' | 'render'
 export type PandocTarget = 'docx' | 'pdf'
@@ -40,6 +41,29 @@ interface Output {
   visual?: VisualReport
 }
 
+export interface FileChange {
+  change_id: string
+  action: 'edited' | 'created' | 'converted' | 'restored' | 'saved' | 'mkdir' | 'deleted'
+  filename: string
+  format?: string
+  root_id?: string
+  before_file_id?: string | null
+  after_file_id?: string
+  version?: number
+  path?: string
+  summary?: { modified?: number }
+  undo: { available: boolean; status: 'ready' | 'pending' | 'done'; run_id?: string; restored_file_id?: string }
+  local_action?: LocalAction
+}
+
+export interface FileChangeDetail extends FileChange {
+  mode: 'text' | 'structured' | 'operation'
+  items: { locator: string; label: string; page?: number; before: unknown; after: unknown }[]
+  diff?: string
+  message?: string
+  truncated?: boolean
+}
+
 export type LocalPermission = 'ask' | 'auto' | 'full'
 export interface LocalAction {
   operation: 'list' | 'read' | 'save' | 'mkdir' | 'delete'
@@ -76,9 +100,11 @@ export interface DocumentRun {
     template_id?: string; template_version?: number;
     input_filenames?: string[]; local_permission?: LocalPermission;
     conversion_target?: PandocTarget;
+    save_destination?: 'workspace' | 'mac' | 'custom_path'; destination_path?: string;
   }
   events: (Omit<ActivityEvent, 'seq'> & { seq?: number; agent?: string })[]
   result: {
+    execution_finished_at?: string
     message?: string
     agent?: string
     skill?: string
@@ -87,7 +113,9 @@ export interface DocumentRun {
     files?: Output[]
     previews?: VisualReport[]
     issues?: string[]
-    pending_input?: { kind: 'local_delete_path' }
+    pending_input?: ConversationQuestionSpec & { kind: string }
+    answered_input?: { question: ConversationQuestionSpec; label?: string; text?: string; continuation_run_id: string }
+    file_changes?: FileChange[]
     local_clarification?: 'delete_path'
     local_action?: LocalAction
     local_entries?: { name: string; directory: boolean; size: number }[]
@@ -132,6 +160,14 @@ export const documentApi = {
   start: (body: DocumentRun['request'] & { request_key: string }) =>
     request<DocumentRun>(`${base}/runs`, { method: 'POST', body: JSON.stringify(body) }),
   cancel: (id: string) => request<DocumentRun>(`${base}/runs/${id}/force-stop`, { method: 'POST' }),
+  answer: (id: string, question: ConversationQuestionSpec, answer: QuestionAnswer, key: string) =>
+    request<DocumentRun>(`${base}/runs/${id}/answer`, { method: 'POST', body: JSON.stringify({
+      request_key: key, question_id: question.question_id, revision: question.revision ?? 1, ...answer,
+    }) }),
+  fileChange: (id: string, change: string) => request<FileChangeDetail>(`${base}/runs/${id}/file-changes/${change}`),
+  undo: (id: string, change: FileChange, key: string) => request<DocumentRun>(`${base}/runs/${id}/file-changes/${change.change_id}/undo`, {
+    method: 'POST', body: JSON.stringify({ request_key: key, expected_file_id: change.after_file_id }),
+  }),
   localRecoveries: (offset: number) => request<LocalRecovery[]>(`${base}/local-files/recoveries?offset=${offset}`),
   localCapability: () => request<{ enabled: boolean; root: string | null }>(`${base}/local-files/capability`),
   localDecision: (id: string, approve: boolean) => request<DocumentRun>(`${base}/local-files/runs/${id}/decision`, { method: 'POST', body: JSON.stringify({ approve }) }),

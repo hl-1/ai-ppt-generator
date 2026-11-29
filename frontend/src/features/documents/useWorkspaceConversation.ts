@@ -1,4 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError } from '@/api/client'
+import type { ConversationQuestionSpec, QuestionAnswer } from '@/components/ConversationQuestion'
+import type { FileChange } from './api'
 import { useNavigate } from 'react-router'
 import { useRef } from 'react'
 import { activeDocumentRun, documentApi, type DocumentBatch, type DocumentRun, type DocumentTemplate, type LocalPermission, type PandocTarget } from './api'
@@ -29,14 +32,14 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     queryFn: () => documentApi.conversation(runId!),
     enabled: !!runId,
     refetchInterval: (query) =>
-      query.state.data?.some(activeDocumentRun) ? 1200 : false,
+      query.state.data?.some(activeDocumentRun) ? 1200 : query.state.data?.some((run) => run.status === 'waiting_user') ? 3000 : false,
   })
   const latest = turns.data?.at(-1)
   const batch = useQuery({
     queryKey: ['workspace-batch', batchId],
     queryFn: () => documentApi.batch(batchId!),
     enabled: !!batchId,
-    refetchInterval: (query) => query.state.data?.runs.some(activeDocumentRun) ? 1200 : false,
+    refetchInterval: (query) => query.state.data?.runs.some(activeDocumentRun) ? 1200 : query.state.data?.runs.some((run) => run.status === 'waiting_user') ? 3000 : false,
   })
   const sendBatch = useMutation({
     mutationFn: async ({ instruction, plugin, files, picks, template }: {
@@ -46,7 +49,7 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
       const ids = await collectFiles(files, picks)
       if (ids.length < 2 || ids.length > 8) throw new Error('请选择 2–8 个不同的文件。')
       const items = ids.map((id): DocumentRun['request'] => ({
-        mode: template ? 'create' : 'auto', plugin: plugin ?? 'auto', instruction, file_ids: [id],
+        mode: template ? 'create' : 'auto', plugin: plugin ?? 'auto', instruction, file_ids: [id], save_destination: 'workspace',
         ...(template ? { template_id: template.template_id, template_version: template.version } : {}),
       }))
       const signature = JSON.stringify(items)
@@ -116,6 +119,8 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
       cache.invalidateQueries({ queryKey: ['workspace-conversation'] }),
       cache.invalidateQueries({ queryKey: ['workspace-history'] }),
       cache.invalidateQueries({ queryKey: ['local-recoveries'] }),
+      cache.invalidateQueries({ queryKey: ['workspace-batch'] }),
+      cache.invalidateQueries({ queryKey: ['file-change'] }),
     ])
   }
   const decision = useMutation({
@@ -123,5 +128,25 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     onSuccess: refreshLocal,
   })
   const rollback = useMutation({ mutationFn: documentApi.localRollback, onSuccess: refreshLocal })
-  return { turns, latest, send, cancel, batch, sendBatch, cancelBatch, decision, rollback }
+  const answerKey = useRef<{ signature: string; key: string } | null>(null)
+  const answer = useMutation({
+    mutationFn: ({ id, question, value }: { id: string; question: ConversationQuestionSpec; value: QuestionAnswer }) => {
+      const signature = JSON.stringify({ id, question: question.question_id, value })
+      if (answerKey.current?.signature !== signature) answerKey.current = { signature, key: crypto.randomUUID() }
+      return documentApi.answer(id, question, value, answerKey.current.key)
+    },
+    onSuccess: async () => { answerKey.current = null; await refreshLocal() },
+    onError: async (error) => { if (error instanceof ApiError && error.status === 409) await refreshLocal() },
+  })
+  const undoKey = useRef<{ signature: string; key: string } | null>(null)
+  const undo = useMutation({
+    mutationFn: ({ id, change }: { id: string; change: FileChange }) => {
+      const signature = `${id}:${change.change_id}`
+      if (undoKey.current?.signature !== signature) undoKey.current = { signature, key: crypto.randomUUID() }
+      return documentApi.undo(id, change, undoKey.current.key)
+    },
+    onSuccess: async () => { undoKey.current = null; await refreshLocal() },
+    onError: async () => { await refreshLocal() },
+  })
+  return { turns, latest, send, cancel, batch, sendBatch, cancelBatch, decision, rollback, answer, undo }
 }

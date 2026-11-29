@@ -453,6 +453,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
             recoveryRunId={failedRun?.id} recoveryCard={recoveryCard}
             confirmation={sampleDecision && <ConversationConfirmation
               key={state?.sample_candidate_version_id ?? samplePage?.selected_version}
+              actions={samplePage ? <button type="button" className="text-ink-muted hover:underline" onClick={viewSample}>在预览中检查样张 ↗</button> : undefined}
               title="确认代表样张"
               description={canContinueSample ? '按样张的风格生成其余页面？' : '检查样张的文字、风格与构图后确认。'}
               busy={busy}
@@ -461,7 +462,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
                 ...(canContinueSample
                   ? [{ label: resumeSaved ? '确认样张并继续生成' : '确认样张并生成剩余页面', disabled: !state?.configured, onSelect: () => launch('all') }]
                   : viewingSample ? [{ label: '确认样张', onSelect: approveSample }] : []),
-                ...(samplePage ? [{ label: '在预览中检查样张', onSelect: viewSample }] : []),
               ]}
             />}
             ready={ready} busy={busy} starting={starting}

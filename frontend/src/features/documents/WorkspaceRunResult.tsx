@@ -1,25 +1,25 @@
 import { FileText, PanelRightOpen } from 'lucide-react'
-import { useState, type MouseEvent } from 'react'
+import { type MouseEvent } from 'react'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { TaskStopControl } from '@/features/agents/ForceStopButton'
 import { Button } from '@/components/ui/Button'
-import { activeDocumentRun, type DocumentRun } from './api'
+import { FileChangeCard } from './FileChangeCard'
+import { activeDocumentRun, type DocumentRun, type FileChange } from './api'
 import { DocumentRunActivity } from './DocumentRunActivity'
 import { cn } from '@/lib/utils'
 import { artifactLink, type WorkspaceArtifact } from './workspaceArtifacts'
 import { artifactNames, remarkArtifactNames } from './remarkArtifactNames'
 
-export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, linkableArtifacts, removedArtifacts, artifactHref, onDecision, onReply, onRollback, actionBusy, rollbackRun }: {
+export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, linkableArtifacts, removedArtifacts, artifactHref, onRollback, actionBusy, rollbackRun, onCompare, onUndo, runs, undoPending, undoError }: {
   run: DocumentRun; cancelling: boolean; onCancel: () => void;
-  onDecision: (approve: boolean) => void; onRollback: () => void; actionBusy: boolean; rollbackRun?: DocumentRun;
-  onReply?: (value: string) => void;
+  onRollback: () => void; actionBusy: boolean; rollbackRun?: DocumentRun;
+  onCompare: (change: FileChange) => void; onUndo: (change: FileChange) => void;
+  runs: DocumentRun[]; undoPending?: string; undoError?: { id: string; message: string };
   artifacts: WorkspaceArtifact[]; selectedArtifact?: string; onOpenArtifact: (artifact: WorkspaceArtifact, line?: number) => void;
   linkableArtifacts: WorkspaceArtifact[]; removedArtifacts: WorkspaceArtifact[];
   artifactHref: (artifact: WorkspaceArtifact, line?: number) => string;
 }) {
-  const [reply, setReply] = useState('')
-  const needsPath = run.result.pending_input?.kind === 'local_delete_path' || run.result.local_clarification === 'delete_path'
   const candidates = [...artifacts, ...linkableArtifacts]
   const names = artifactNames(artifacts, linkableArtifacts, removedArtifacts)
   const linkedArtifact = (href: string | undefined) => {
@@ -54,7 +54,7 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
     <div className="mt-3 space-y-3">
       <DocumentRunActivity run={run} />
       {(activeDocumentRun(run) || waiting) && <TaskStopControl pending={cancelling} onStop={onCancel} />}
-      {run.result.message && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm, [remarkArtifactNames, names]]} skipHtml
+      {run.result.message && run.result.message !== run.result.pending_input?.prompt && run.result.message !== run.result.answered_input?.question.prompt && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm, [remarkArtifactNames, names]]} skipHtml
         urlTransform={(url) => linkedArtifact(url) || artifactLink(url, removedArtifacts) ? url : defaultUrlTransform(url)} components={{
         img: ({ alt }) => <span>{alt}</span>,
         a: ({ href, children }) => {
@@ -67,31 +67,12 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
           return href && !/^\/(?:Users|home)\//.test(href) ? <a href={href}>{children}</a> : <span>{children}</span>
         },
       }}>{run.result.message}</Markdown></div>}
-      {needsPath && onReply && <form className="space-y-2 rounded-xl border border-line px-3 py-3 text-sm" onSubmit={(event) => {
-        event.preventDefault()
-        if (!actionBusy && reply.trim()) onReply(reply.trim())
-      }}>
-        <label className="block space-y-2">
-          <span className="font-medium">本地文件路径</span>
-          <input type="text" maxLength={4000} value={reply} onChange={(event) => setReply(event.currentTarget.value)}
-            disabled={actionBusy} className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5" />
-        </label>
-        <Button type="submit" size="sm" disabled={actionBusy || !reply.trim()}>提交路径</Button>
-      </form>}
-      {action && <section className="space-y-2 rounded-xl border border-line px-3 py-3 text-sm" aria-label="本地文件操作">
+      {action && (!['done', 'rolled_back'].includes(action.state) || action.rollback) && <section className="space-y-2 rounded-xl border border-line px-3 py-3 text-sm" aria-label="本地文件操作">
         <p className="font-medium">{action.rollback ? '回滚 · ' : ''}{actionLabel}</p>
         {localArtifact ? <a {...fileLink(localArtifact)} className="workspace-file-reference flex max-w-full items-center gap-2 text-left"
           title={action.path}><FileText aria-hidden="true" className="size-4 shrink-0" />
           <span className="break-all">{localArtifact.filename}</span></a>
           : <p className="break-all rounded-lg bg-surface-soft p-2 font-mono text-xs">{action.path}</p>}
-        {waiting && <>
-          {action.operation === 'delete' && <p className="text-xs text-ink-muted">{action.directory ? '确认后先独立备份整个目录，再移入恢复区，可从本对话回滚。' : '确认后先独立备份，再移入恢复区，可从本对话回滚。'}</p>}
-          {action.operation === 'save' && <p className="text-xs text-ink-muted">创建新文件，保留已有同名文件。</p>}
-          <div className="flex gap-2">
-            <Button type="button" size="sm" disabled={actionBusy || cancelling} onClick={() => onDecision(true)}>允许执行</Button>
-            <Button type="button" size="sm" variant="ghost" disabled={actionBusy || cancelling} onClick={() => onDecision(false)}>拒绝</Button>
-          </div>
-        </>}
         {action.state === 'rolled_back' && <p className="text-xs text-ink-muted">已回滚</p>}
         {canRollback && <div className="space-y-1">
           <p className="text-xs text-ink-muted">{action.state === 'executing' ? '操作可能在中途停止，可检查并回滚。' : '如操作有误，可回滚。'}</p>
@@ -110,7 +91,30 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
         {run.result.local_truncated && <p className="p-1 text-xs text-ink-muted">仅显示前 200 项</p>}
       </div>}
       {run.result.local_preview && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-soft p-3 text-xs">{run.result.local_preview}</pre>}
-      {artifacts.filter((artifact) => !artifact.inputOnly && artifact.key !== localArtifact?.key).map((artifact) => {
+      {run.result.answered_input && <div className="border-l-4 border-line pl-4 text-sm">
+        <p className="font-medium">{run.result.answered_input.question.prompt}</p>
+        <p className="mt-1 whitespace-pre-wrap break-all text-ink-muted">已回答：{[run.result.answered_input.label, run.result.answered_input.text].filter(Boolean).join(' · ')}</p>
+      </div>}
+      {action && !action.rollback && ['save', 'mkdir', 'delete'].includes(action.operation) && ['done', 'rolled_back'].includes(action.state) && <FileChangeCard
+        change={{ change_id: run.id, action: action.operation === 'save' ? 'saved' : action.operation === 'delete' ? 'deleted' : 'mkdir',
+          filename: action.path.split('/').at(-1) || action.path, path: action.path, local_action: action,
+          undo: { available: canRollback === true, status: action.state === 'rolled_back' ? 'done' : 'ready' } }}
+        onPreview={localArtifact ? () => onOpenArtifact(localArtifact) : undefined}
+        onCompare={() => onCompare({ change_id: run.id, action: action.operation === 'save' ? 'saved' : action.operation === 'delete' ? 'deleted' : 'mkdir',
+          filename: action.path.split('/').at(-1) || action.path, path: action.path, local_action: action,
+          undo: { available: !!canRollback, status: action.state === 'rolled_back' ? 'done' : 'ready' } })}
+        onUndo={onRollback} busy={actionBusy || activeDocumentRun(rollbackRun)}
+        error={rollbackRun?.status === 'failed' || rollbackRun?.status === 'cancelled' ? rollbackRun.result.message : undefined} />}
+      {run.result.file_changes?.map((change) => {
+        const artifact = artifacts.find((item) => item.fileId === change.after_file_id)
+        const undoRun = runs.find((item) => item.id === change.undo.run_id)
+        return <FileChangeCard key={change.change_id} change={change}
+          onPreview={artifact ? () => onOpenArtifact(artifact) : undefined} onCompare={() => onCompare(change)}
+          onUndo={() => onUndo(change)} busy={undoPending === change.change_id || activeDocumentRun(undoRun)}
+          status={change.undo.status === 'done' ? '已恢复修改前的内容' : undefined}
+          error={undoError?.id === change.change_id ? undoError.message : undoRun?.status === 'failed' || undoRun?.status === 'cancelled' ? undoRun.result.message : undefined} />
+      })}
+      {artifacts.filter((artifact) => !artifact.inputOnly && artifact.key !== localArtifact?.key && !run.result.file_changes?.some((change) => change.after_file_id === artifact.fileId)).map((artifact) => {
         const file = artifact.output
         const active = artifact.key === selectedArtifact
         return <a key={artifact.key} {...fileLink(artifact)} aria-label={`查看文件 ${artifact.filename}`} aria-controls="workspace-preview"

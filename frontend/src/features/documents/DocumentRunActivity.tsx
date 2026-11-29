@@ -9,8 +9,9 @@ export function DocumentRunActivity({ run }: { run: DocumentRun }) {
   // Historical document events were saved in order without sequence numbers.
   const events: ActivityEvent[] = run.events.map((event, index) => ({ ...event, seq: event.seq ?? index + 1 }))
   const role = run.result.agent ?? run.events.find((event) => event.type === 'agent_selected')?.agent
-  const duration = !active && run.updated_at
-    ? formatActivityDuration(Math.max(0, Math.floor((Date.parse(run.updated_at) - Date.parse(run.created_at)) / 1000)))
+  const finishedAt = run.result.execution_finished_at ?? run.updated_at
+  const duration = !active && finishedAt
+    ? formatActivityDuration(Math.max(0, Math.floor((Date.parse(finishedAt) - Date.parse(run.created_at)) / 1000)))
     : ''
   const failure = run.result.code ? { code: run.result.code } : undefined
 

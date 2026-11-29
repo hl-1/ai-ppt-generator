@@ -40,7 +40,7 @@ function markMarkdownLocation(line?: number) {
   }
 }
 
-export function WorkspaceFilePreview({ artifacts, selected, removed, running, downloadError, onSelect, onDownload, onUseFile, artifactHref, localEnabled, line, onRender }: {
+export function WorkspaceFilePreview({ artifacts, selected, removed, running, downloadError, onSelect, onDownload, onUseFile, artifactHref, localEnabled, line, onRender, onOpenChange }: {
   artifacts: WorkspaceArtifact[]
   selected?: WorkspaceArtifact
   removed: boolean
@@ -50,6 +50,7 @@ export function WorkspaceFilePreview({ artifacts, selected, removed, running, do
   onDownload: (id: string, name: string) => void
   onUseFile: (id: string, name: string) => void
   artifactHref: (artifact: WorkspaceArtifact) => string
+  onOpenChange?: () => void
   localEnabled: boolean
   line?: number
   onRender?: (artifact: WorkspaceArtifact) => void
@@ -149,6 +150,10 @@ export function WorkspaceFilePreview({ artifacts, selected, removed, running, do
         <PreviewToggle placement="preview" />
       </div>
     </header>
+    {onOpenChange && <nav aria-label="文件查看模式" className="flex shrink-0 items-center gap-4 border-b border-line px-4 py-2 text-sm">
+      <span aria-current="page" className="font-medium">文件预览</span>
+      <button type="button" onClick={onOpenChange} className="text-ink-muted hover:text-ink">变更</button>
+    </nav>}
     {selected && <div className="flex min-w-0 items-center gap-1.5 border-b border-line bg-surface px-3 py-1.5">
       <nav aria-label="文件路径" className="ml-auto flex min-w-0 items-center gap-1 text-xs" title={path}>
         <ol ref={pathFolders} className="workspace-file-folders flex min-w-0 items-center gap-1 overflow-x-auto text-ink-muted">
