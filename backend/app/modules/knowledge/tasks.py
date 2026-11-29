@@ -50,9 +50,7 @@ async def admitted(session, user_id):
 
 async def dispatch(queue, kind, identifier):
     try:
-        await queue.enqueue_job(
-            kind, str(identifier), _job_id=f"knowledge:{kind}:{identifier}", _keep_result=0
-        )
+        await queue.enqueue_job(kind, str(identifier), _job_id=f"knowledge:{kind}:{identifier}")
     except Exception as error:
         logger.warning("Knowledge dispatch pending (%s)", type(error).__name__)
 

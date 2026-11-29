@@ -596,3 +596,69 @@ def test_single_long_section_uses_relevant_tail_in_outline_and_unique_tool_refs(
     matches = rank_snapshot([source], "年度预算 380")
     assert len(matches) == 1 and "380" in matches[0]["text"]
     assert all(source["text"][a:b] in matches[0]["text"] for a, b in matches[0]["ranges"])
+
+
+@pytest.mark.asyncio
+async def test_api_dispatch_executes_import_and_query_through_arq(client):
+    from arq.connections import RedisSettings, create_pool
+    from arq.jobs import Job
+    from arq.worker import Worker
+
+    from app.api.deps import get_queue
+    from app.core.config import get_settings
+    from app.infrastructure.redis.namespace import redis_key
+    from app.worker.settings import WorkerSettings
+
+    name = redis_key("knowledge:test:dispatch")
+    pool = await create_pool(
+        RedisSettings.from_dsn(get_settings().redis_url), default_queue_name=name
+    )
+    app.dependency_overrides[get_queue] = lambda: pool
+    worker = Worker(
+        WorkerSettings.functions,
+        redis_pool=pool,
+        queue_name=name,
+        burst=True,
+        poll_delay=0.01,
+        handle_signals=False,
+        log_results=False,
+    )
+    try:
+        owner = await user(client)
+        library = await space(client, owner)
+        response = await client.post(
+            BASE + "/imports",
+            headers=owner,
+            json={
+                "request_key": str(uuid.uuid4()),
+                "space_id": library,
+                "text": "年度预算 380 万元。",
+            },
+        )
+        assert response.status_code == 202, response.text
+        job_id = response.json()["id"]
+        queued = await Job(f"knowledge:execute_knowledge_import:{job_id}", pool).info()
+        assert queued.kwargs == {}
+        await worker.async_run()
+        response = await client.get(BASE + "/jobs/" + job_id, headers=owner)
+        assert response.json()["status"] == "ready", response.text
+        response = await client.post(
+            BASE + "/queries",
+            headers=owner,
+            json={
+                "request_key": str(uuid.uuid4()),
+                "scope": {"space_ids": [library]},
+                "query": "ZEBRA999",
+            },
+        )
+        assert response.status_code == 202, response.text
+        run_id = response.json()["id"]
+        await worker.async_run()
+        response = await client.get(BASE + "/queries/" + run_id, headers=owner)
+        assert response.json()["status"] == "completed", response.text
+        assert response.json()["result"]["gaps"]
+        assert worker.jobs_failed == 0
+    finally:
+        await worker.close()
+        await pool.aclose()
+        app.dependency_overrides[get_queue] = lambda: Queue()
