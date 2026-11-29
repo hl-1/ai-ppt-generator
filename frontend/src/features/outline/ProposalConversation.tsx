@@ -22,9 +22,9 @@ import { useAgentRuns } from '@/features/agents/api'
 import { AgentActivity } from '@/features/agents/AgentActivity'
 import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 import { ConversationLog } from '@/components/ConversationLog'
+import { ConversationTurn } from '@/components/ConversationTurn'
 import { ConversationComposer } from '@/components/ConversationComposer'
 import { ConversationConfirmation } from '@/components/ConversationConfirmation'
-import { TaskProgressPopover } from './TaskProgressPopover'
 
 type Proposal = components['schemas']['ProposalPublic']
 type ProposalRequest = components['schemas']['ProposalRequest']
@@ -114,9 +114,6 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
     <WorkspaceLayout
       panelActions={
         <>
-          {preparation && <TaskProgressPopover running={generating} failed={plan?.status === 'failed'}>
-            {() => <AgentActivity projectId={project.id} run={preparation} defaultOpen />}
-          </TaskProgressPopover>}
           {generating && <Button
             type="button"
             variant="ghost"
@@ -151,6 +148,8 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
             <ProjectBrief project={project} showAssistant={false} currentJobId={plan?.job_id} />
             <div data-conversation-entry={preparation ? `run:${preparation.id}` : undefined}>
             <AssistantMessage>
+              <ConversationTurn status={preparation?.status ?? (busy ? 'running' : 'completed')} progress={preparation?.progress}
+                activity={preparation && <AgentActivity projectId={project.id} run={preparation} />}>
               {busy ? (
                 <div role="status">
                   <p>收到，我先结合材料建议页数与结构。方案出来后，你可以在这里继续调整。</p>
@@ -220,6 +219,7 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
                     {proposal.isError ? '重新加载' : '重新拟定方案'}
                   </Button>
                 )}
+              </ConversationTurn>
             </AssistantMessage>
             </div>
             {error && (

@@ -16,7 +16,7 @@ export function ConversationLog({ projectId, children, className }: { projectId:
     const entries = () => Array.from(body.querySelectorAll<HTMLElement>('[data-conversation-entry]'))
     const restore = () => {
       if (position.follow) node.scrollTop = node.scrollHeight
-      else if (restoring) {
+      else {
         const anchor = entries().find((entry) => entry.dataset.conversationEntry === position.anchor)
         node.scrollTop = anchor
           ? node.scrollTop + anchor.getBoundingClientRect().top - node.getBoundingClientRect().top - (position.offset ?? 0)
@@ -33,7 +33,11 @@ export function ConversationLog({ projectId, children, className }: { projectId:
     const onScroll = () => { if (!restoring) save() }
     const onRead = () => { restoring = false; save() }
     restore()
-    const observer = new ResizeObserver(restore)
+    const observer = new ResizeObserver(() => {
+      restoring = true
+      restore()
+      requestAnimationFrame(() => { restoring = false; save() })
+    })
     observer.observe(body)
     node.addEventListener('scroll', onScroll)
     for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) node.addEventListener(type, onRead)
@@ -44,7 +48,7 @@ export function ConversationLog({ projectId, children, className }: { projectId:
       for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) node.removeEventListener(type, onRead)
     }
   }, [projectId])
-  return <div ref={scroll} role="log" aria-label="项目对话" aria-live="polite" aria-relevant="additions text" className="conversation-scroll">
+  return <div ref={scroll} role="log" aria-label="工作台对话" aria-live="polite" aria-relevant="additions text" className="conversation-scroll">
     <div ref={content} className={cn('space-y-5', className)}>{children}</div>
   </div>
 }

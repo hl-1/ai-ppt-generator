@@ -96,7 +96,7 @@ export interface DocumentRun {
   status: DocumentStatus
   request: {
     mode: DocumentMode; instruction: string; file_ids: string[];
-    plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string; reply_to?: string;
+    plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string; reply_to?: string; conversation_id?: string;
     template_id?: string; template_version?: number;
     input_filenames?: string[]; local_permission?: LocalPermission;
     conversion_target?: PandocTarget;

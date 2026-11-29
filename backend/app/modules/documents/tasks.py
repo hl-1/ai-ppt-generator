@@ -689,7 +689,7 @@ async def _fail(identifier, result):
         row = await session.get(DocumentRun, identifier, with_for_update=True)
         if row is not None and row.status == "running":
             row.status = "failed"
-            row.result = {**row.result, **result}
+            row.result = {**row.result, **result, "execution_finished_at": datetime.now(UTC).isoformat()}
             await session.commit()
 
 

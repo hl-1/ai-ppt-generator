@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { ArrowLeft, FolderOpen, RefreshCw, ShieldCheck, Trash2, Undo2 } from 'lucide-react'
 import { desktopBridge, type DesktopProposal } from './bridge'
 import { ActivityDisclosure, ActivityRows } from '@/features/agents/ExecutionActivity'
+import { useExecutionDisclosure } from '@/features/agents/useExecutionDisclosure'
 import type { ActivityEvent } from '@/features/agents/activity'
 
 interface Grant { id: string; path: string; permissions: string[] }
@@ -152,12 +153,12 @@ function History({ operations, busy, run }: { operations: Operation[]; busy: boo
   </>
 }
 function LocalActivity({ operation }: { operation: Operation }) {
-  const [open, setOpen] = useState(false)
+  const { open, onOpenChange } = useExecutionDisclosure(`local:${operation.id}`)
   const [events, setEvents] = useState<ActivityEvent[]>([])
   useEffect(() => {
     if (!open) return
     void call<{ seq: number; type: string; payload: string }[]>('events', { operation_id: operation.id, after_seq: 0 }).then(rows => setEvents(rows.map(row => ({ seq: row.seq, type: 'tool_completed', tool: row.type === 'staging' ? 'backup_local_file' : operation.action.operation === 'delete' ? 'delete_local_file' : 'save_local_file', call_id: String(row.seq), ok: !['failed', 'needs_review'].includes(row.type), message: states[row.type] + (JSON.parse(row.payload).message ? ` · ${JSON.parse(row.payload).message}` : '') })))).catch(() => {})
   }, [open, operation.id, operation.state, operation.action.operation])
   const status = active(operation) ? 'running' : operation.state === 'committed' ? 'completed' : operation.state === 'cancelled' ? 'cancelled' : 'failed'
-  return <ActivityDisclosure status={status} active={active(operation)} open={open} onOpenChange={setOpen} count={events.length}><ActivityRows events={events} status={status} active={active(operation)} runId={operation.id} /></ActivityDisclosure>
+  return <ActivityDisclosure status={status} active={active(operation)} open={open} onOpenChange={onOpenChange} count={events.length}><ActivityRows events={events} status={status} active={active(operation)} runId={operation.id} /></ActivityDisclosure>
 }

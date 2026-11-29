@@ -1,4 +1,5 @@
 import { DesktopRunActions } from '@/features/desktop/DesktopRunActions'
+import { ConversationTurn } from '@/components/ConversationTurn'
 import { FileText, PanelRightOpen } from 'lucide-react'
 import { type MouseEvent } from 'react'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
@@ -52,8 +53,9 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
     && ['done', 'executing'].includes(action.state) && !activeDocumentRun(run)
   const actionLabel = action && ({ list: '列出目录', read: '读取文件', save: '保存文件', mkdir: '创建目录', delete: '移入恢复区' }[action.operation])
   return (
-    <div className="mt-3 space-y-3">
-      <DocumentRunActivity run={run} />
+    <ConversationTurn status={run.status} progress={run.events.findLast((event) => event.message && !['model_completed', 'tool_completed', 'completed'].includes(event.type))?.message}
+      activity={<DocumentRunActivity run={run} />}>
+    <div className="space-y-3">
       <DesktopRunActions run={run} />
       {(activeDocumentRun(run) || waiting) && <TaskStopControl pending={cancelling} onStop={onCancel} />}
       {run.result.message && run.result.message !== run.result.pending_input?.prompt && run.result.message !== run.result.answered_input?.question.prompt && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm, [remarkArtifactNames, names]]} skipHtml
@@ -138,5 +140,6 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
         </ul>
       )}
     </div>
+    </ConversationTurn>
   )
 }

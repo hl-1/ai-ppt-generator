@@ -1,4 +1,4 @@
-import { ChevronDown, Layers, Loader2, Package, Sparkles } from 'lucide-react'
+import { ChevronDown, ChevronRight, Clock3, Loader2, Package, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ActivityIdentity } from './ActivityIdentity'
 import type { AgentRun } from './api'
@@ -8,12 +8,11 @@ export function ActivityDisclosure({ status, active, open, onOpenChange, duratio
   status: string; active: boolean; open: boolean; onOpenChange: (open: boolean) => void;
   duration?: string; count?: number; failure?: AgentRun['failure']; children: ReactNode;
 }) {
-  return <details className="agent-activity group/activity" open={open} onToggle={(event) => onOpenChange(event.currentTarget.open)}>
-    <summary className="activity-heading cursor-pointer list-none">
-      {active && status !== 'waiting_user' ? <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Layers aria-hidden="true" className="size-3.5 shrink-0" />}
-      <span className="min-w-0 truncate">{active ? status === 'waiting_user' ? '等待确认' : '正在思考与执行' : '思考与执行'}{count ? ` · ${count} 项已执行任务` : ''}</span>
-      {!active && <span className="activity-inline-status text-ink-muted/75">{status === 'completed' && duration ? duration : `${statusLabel(status, failure)}${duration ? ` · ${duration}` : ''}`}</span>}
-      <ChevronDown aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-180" />
+  return <details className="agent-activity group/activity" open={open}>
+    <summary className="activity-heading cursor-pointer list-none" onClick={(event) => { event.preventDefault(); onOpenChange(!open) }}>
+      {active && status !== 'waiting_user' ? <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Clock3 aria-hidden="true" className="size-3.5 shrink-0" />}
+      <span className="min-w-0 break-words">{active ? `${status === 'waiting_user' ? '等待确认' : status === 'queued' ? '排队中' : '正在处理'}${duration ? ` · ${duration}` : ''}` : status === 'completed' ? duration ? `用时 ${duration}` : '执行记录' : `${statusLabel(status, failure)}${duration ? ` · ${duration}` : ''}`}{count ? ` · ${count} 项任务` : ''}</span>
+      <ChevronRight aria-hidden="true" className="activity-row-chevron transition-transform group-open/activity:rotate-90" />
     </summary>
     {open && <div className="activity-body">{children}</div>}
   </details>

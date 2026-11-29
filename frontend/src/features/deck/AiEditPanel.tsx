@@ -309,7 +309,7 @@ export function AiEditPanel({
   return (
     <section aria-labelledby={titleId} className="flex min-h-0 flex-1 flex-col">
       <h3 id={titleId} className="sr-only">
-        与 AI PPT 对话
+        继续对话
       </h3>
       <ConversationLog projectId={projectId}>
         {intro}

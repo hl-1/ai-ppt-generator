@@ -7,6 +7,7 @@ import { AssistantMessage, ConversationHeader, WorkspaceLayout } from '@/compone
 import { ConversationQuestion, type ConversationQuestionSpec } from '@/components/ConversationQuestion'
 import { FileChangePreview } from '@/features/documents/FileChangePreview'
 import { ConversationComposer } from '@/components/ConversationComposer'
+import { ConversationLog } from '@/components/ConversationLog'
 import { useGenerationMethods } from '@/features/image-decks/api'
 import { parseSkillCommand } from '@/features/agents/skillCommands'
 import { clearConversationSeed, useConversationSeed } from '@/features/agents/newConversationSeed'
@@ -57,7 +58,6 @@ export default function CreatePage() {
   const [paneRequest, setPaneRequest] = useState<{ pane: 'preview'; key: number }>()
   const draftInput = useRef<HTMLTextAreaElement>(null)
   const pandocInput = useRef<HTMLInputElement>(null)
-  const transcriptEnd = useRef<HTMLDivElement>(null)
   const [chooseSkill, setChooseSkill] = useState(false)
   const pending = useRef<{ key: string; command: string; submittedAt: string } | null>(null)
   const created = useRef<ProjectDetail | null>(null)
@@ -180,9 +180,6 @@ export default function CreatePage() {
   const conversationTitle = turns[0]?.request.instruction.slice(0, 45)
   const lastStatus = workspace.latest?.status
   useEffect(() => {
-    if (thread || batchId) transcriptEnd.current?.scrollIntoView({ block: 'end' })
-  }, [thread, batchId, lastStatus, batch?.status])
-  useEffect(() => {
     if (thread && lastStatus && !running) void cache.invalidateQueries({ queryKey: ['workspace-history'] })
   }, [cache, lastStatus, running, thread])
 
@@ -269,7 +266,7 @@ export default function CreatePage() {
   return <WorkspaceLayout previewAvailable={previewAvailable} previewLabel="文件工作区" paneRequest={paneRequest ?? linkRequestedPane} chat={<>
     <ConversationHeader title={batchId ? '批量处理文件' : conversationTitle || '新建对话'} showStatus={false} badge={null} busy={busy || running}
       detail={start.isPending ? '正在启动 Skill…' : undefined} error={!!messageError} />
-    <div className="conversation-scroll create-conversation-scroll">
+    <ConversationLog projectId={batchId ?? turns[0]?.request.conversation_id ?? thread ?? 'new'} className="create-conversation-scroll">
       <div className="mx-auto w-full max-w-3xl">
         {showWelcome && <div className="create-conversation-welcome">
           <h2>今天想处理什么？</h2>
@@ -283,7 +280,7 @@ export default function CreatePage() {
             </div>
             {running && <TaskStopControl pending={workspace.cancelBatch.isPending} onStop={() => workspace.cancelBatch.mutate(batch.id)} />}
           </div>}
-          {turns.map((run) => <section key={run.id} className="space-y-4">
+          {turns.map((run) => <section key={run.id} data-conversation-entry={`run:${run.id}`} className="space-y-4">
             <div className="flex justify-end">
               <p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">
                 {run.request.mode === 'render' && !run.request.instruction
@@ -305,7 +302,6 @@ export default function CreatePage() {
                 onRollback={() => workspace.rollback.mutate(run.id)} />
             </AssistantMessage>
           </section>)}
-          <div ref={transcriptEnd} />
         </div>}
         {chooseSkill && <div className="space-y-5 py-6">
           {draft.trim() && <div className="flex justify-end"><p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{draft}</p></div>}
@@ -318,7 +314,7 @@ export default function CreatePage() {
           {created.current && <button type="button" className="mt-3 text-sm text-accent" onClick={() => navigate(`/projects/${created.current!.id}`)}>进入已保存的对话，继续补充材料</button>}
         </div>}
       </div>
-    </div>
+    </ConversationLog>
     {pendingQuestion && waitingRun ? <ConversationQuestion key={`${waitingRun.id}:${pendingQuestion.question_id}`} question={pendingQuestion}
       busy={workspace.answer.isPending || workspace.decision.isPending || workspace.send.isPending || workspace.cancel.isPending}
       error={workspace.answer.error ? errorMessage(workspace.answer.error) : workspace.decision.error ? errorMessage(workspace.decision.error) : workspace.send.error ? errorMessage(workspace.send.error) : null}

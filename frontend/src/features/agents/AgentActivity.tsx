@@ -7,8 +7,10 @@ import { AgentRunDetails } from './AgentRunDetails'
 import { ActivityIdentity } from './ActivityIdentity'
 import { ActivityDisclosure, ActivityRows } from './ExecutionActivity'
 import { agentRunsKey, runIsActive, type AgentRun } from './api'
-import { executionStarted, roleLabels, runDuration, skillLabels, stageLabels, statusLabel } from './activity'
+import { executionStarted, formatActivityDuration, roleLabels, runElapsedSeconds, skillLabels, stageLabels, statusLabel } from './activity'
+import { useActivityClock } from './useActivityClock'
 import { useAgentEvents } from './useAgentEvents'
+import { useExecutionDisclosure } from './useExecutionDisclosure'
 
 export function AgentEventRows({ projectId, run, enabled, showSkill = false, showAgent = false }: { projectId: string; run: AgentRun; enabled: boolean; showSkill?: boolean; showAgent?: boolean }) {
   const { events, error, loading } = useAgentEvents(projectId, run, enabled)
@@ -46,8 +48,8 @@ function AgentRow({ child, root, projectId }: { child: AgentRun; root: AgentRun;
 
 export function AgentActivity({ projectId, run, defaultOpen = false }: { projectId: string; run: AgentRun; defaultOpen?: boolean }) {
   const active = runIsActive(run)
-  const [expanded, setExpanded] = useState(defaultOpen || active)
-  const open = expanded || run.status === 'waiting_user'
+  const now = useActivityClock(active && run.status !== 'waiting_user')
+  const { open, onOpenChange } = useExecutionDisclosure(`agent:${projectId}:${run.id}:${run.attempt ?? 1}`, defaultOpen)
   const children = useQuery({
     queryKey: [...agentRunsKey(projectId), run.id, 'activity-children', run.status],
     enabled: open && run.execution_mode === 'multi',
@@ -63,8 +65,8 @@ export function AgentActivity({ projectId, run, defaultOpen = false }: { project
   })
   const executed = children.data?.filter(executionStarted)
   const total = executed?.length ?? 0
-  const duration = active ? '' : runDuration(run)
-  return <ActivityDisclosure status={run.status} active={active} open={open} onOpenChange={setExpanded}
+  const duration = formatActivityDuration(runElapsedSeconds(run, now))
+  return <ActivityDisclosure status={run.status} active={active} open={open} onOpenChange={onOpenChange}
     duration={duration} count={total} failure={run.failure}>
       {(run.attempt ?? 1) > 1 && <p className="activity-line text-ink-muted">已接续原任务 · 第 {run.attempt} 次执行 · 已保留完成阶段与累计用量</p>}
       {run.execution_mode === 'multi' && <div className="activity-entity-row"><ActivityIdentity kind="skill"

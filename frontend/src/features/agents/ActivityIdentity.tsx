@@ -26,7 +26,7 @@ export function ActivityIdentity({ kind, name, identifier, description, status, 
       {status && <><span className={cn('activity-entity-status', failed && 'text-negative', warning && 'text-warning')}>
         {working && <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />}{status}
       </span>{' '}</>}
-      <span className="activity-entity-name">{identifier || name}{kind !== 'stage' && ` ${kind}`}</span>
+      <span className="activity-entity-name" title={identifier ?? undefined}>{name}{kind !== 'stage' && ` · ${kind}`}</span>
     </span>
   </>
 }

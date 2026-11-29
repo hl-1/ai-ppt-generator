@@ -1,4 +1,4 @@
-import { Check, Circle, CircleAlert, Loader2, Monitor, PanelLeftOpen, PanelRight, Sparkles } from 'lucide-react'
+import { Check, Circle, CircleAlert, Loader2, Monitor, PanelLeftOpen, PanelRight } from 'lucide-react'
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -351,15 +351,9 @@ export function ConversationHeader({
   )
 }
 
-export function AssistantMessage({ children, author = 'AI PPT' }: { children: ReactNode; author?: string }) {
+export function AssistantMessage({ children }: { children: ReactNode; author?: string }) {
   return (
     <div className="text-[15px] leading-7 text-ink-soft">
-      <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">
-        <span className="grid size-6 place-items-center rounded-md bg-ink text-white">
-          <Sparkles className="size-3.5" />
-        </span>
-        {author}
-      </div>
       <div className="pl-0.5">{children}</div>
     </div>
   )

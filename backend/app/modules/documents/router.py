@@ -902,7 +902,8 @@ def _mark_cancelled(row):
     if action and action.get("state") == "pending":
         row.result = {**row.result, "local_action": {**action, "state": "rejected"}}
     result = {key: value for key, value in row.result.items() if key != "pending_input"}
-    row.result = {**result, "message": "任务已终止", "retryable": True}
+    row.result = {**result, "message": "任务已终止", "retryable": True,
+                  "execution_finished_at": result.get("execution_finished_at") or datetime.now(UTC).isoformat()}
 
 
 @router.post("/batches/{batch_id}/cancel", response_model=BatchInfo)

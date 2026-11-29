@@ -1,5 +1,7 @@
 # AI 工作台
 
+统一入口的实现与接入约定见 [统一 AI 工作台](docs/unified-workbench.md)。
+
 在现有「新建对话」中直接处理问答、写作和改写，也可以通过输入框「添加」选择文档、PDF、表格或演示文稿插件。每轮由对应 Agent 处理。对话中显示文件版本、检查结果和页面预览，可以下载成果或带入下一轮。
 
 文本阅读支持 TXT、Markdown、Word、PDF、Excel 和 PPTX。扫描 PDF 使用本地 OCR。Excel 公式保留原式，检查最多读取已保存的计算结果。制作完整演示仍可从对话使用 `/codex-ppt` 或 `/baoyu-slide-deck`。

@@ -1,4 +1,5 @@
 import { AssistantMessage } from '@/components/WorkspaceLayout'
+import { ConversationTurn } from '@/components/ConversationTurn'
 import { errorMessage } from '@/lib/errors'
 import { AgentActivity } from './AgentActivity'
 import { useAgentRuns } from './api'
@@ -11,6 +12,7 @@ export function ProjectPlanningHistory({ projectId, currentJobId }: { projectId:
       const snapshot = planningSnapshot(run)
       return <article key={run.id} data-conversation-entry={`run:${run.id}`} className="space-y-3">
         <div className="flex justify-end"><p className="max-w-[94%] whitespace-pre-wrap break-words rounded-xl rounded-br-sm bg-surface-soft px-3.5 py-2.5 text-sm leading-6">{planningRequest(run)}</p></div>
+        <ConversationTurn status={run.status} progress={run.progress} activity={<AgentActivity projectId={projectId} run={run} />}>
         {snapshot ? <AssistantMessage>
           <p className="font-medium">{run.input.workflow_phase === 'outline_proposal' ? '制作方案' : '详细大纲'} · {snapshot.pages.length} 页</p>
           {snapshot.reason && <p className="mt-2 whitespace-pre-wrap break-words">{snapshot.reason}</p>}
@@ -27,7 +29,7 @@ export function ProjectPlanningHistory({ projectId, currentJobId }: { projectId:
           </details>
         </AssistantMessage> : run.error ? <p className="whitespace-pre-wrap break-words text-sm text-negative">{run.error}</p>
           : run.status === 'cancelled' ? <p className="text-sm text-ink-muted">本次任务已取消，材料和已有结果保留。</p> : null}
-        <AgentActivity projectId={projectId} run={run} />
+        </ConversationTurn>
       </article>
     })}
     {runs.error && <p role="alert" className="text-sm text-negative">历史记录读取失败：{errorMessage(runs.error)}</p>}

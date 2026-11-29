@@ -479,6 +479,11 @@
   padding-block: 5px;
 }
 .activity-heading:hover { color: var(--color-ink-soft); }
+.conversation-turn { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.conversation-progress { font-size: 15px; line-height: 1.85; color: var(--color-ink-soft); overflow-wrap: anywhere; }
+.conversation-result { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.conversation-result:empty { display: none; }
+.activity-heading { width: fit-content; max-width: 100%; }
 .agent-activity summary::-webkit-details-marker,
 .edit-preview-disclosure summary::-webkit-details-marker { display: none; }
 .activity-body {

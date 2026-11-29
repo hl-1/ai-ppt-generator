@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Image as ImageIcon, Loader2, Scan, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ConversationLog } from '@/components/ConversationLog'
+import { ConversationTurn } from '@/components/ConversationTurn'
 import { ProjectBrief } from '@/components/ProjectConversation'
 import { Button } from '@/components/ui/Button'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
@@ -72,10 +73,6 @@ export function ImageDeckConversation({
         <ProjectBrief project={project} showAssistant={false} />
         {recoveryRunId && !history.some((run) => run.id === recoveryRunId) && recoveryCard}
         {!history.length && <div className="text-sm leading-6 text-ink-soft">
-          <p className="mb-2 flex items-center gap-2 font-medium text-ink">
-            <ImageIcon className="size-4 text-accent" />
-            AI PPT
-          </p>
           <p>
             {ready
               ? '页面已生成。选择一页，在下方告诉我需要怎样调整。'
@@ -133,6 +130,7 @@ export function ImageDeckConversation({
                   {!!run.input.edit_targets?.length && <p className="mt-1 text-xs text-ink-muted">附带 {run.input.edit_targets.length} 页 · {run.input.edit_targets.reduce((sum, target) => sum + target.selections.length, 0)} 个选区</p>}
                 </div>
               </div>
+              <ConversationTurn status={run.status} progress={run.progress} activity={<AgentActivity key={run.id} projectId={project.id} run={run} />}>
               {!runIsActive(run) && <p
                 className={cn(
                   'flex items-start gap-2 text-sm leading-6',
@@ -153,7 +151,7 @@ export function ImageDeckConversation({
               </MenuPopover>}
               {edit && <RunEditPreviews run={run} busy={busy} onApply={() => onApplyEdit(run)} onSelectPage={onSelectPage} />}
               {run.id === recoveryRunId && recoveryCard}
-              <AgentActivity key={run.id} projectId={project.id} run={run} />
+              </ConversationTurn>
             </article>
           )
         })}
