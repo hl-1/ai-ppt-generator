@@ -894,6 +894,23 @@ summary.activity-entity-row:hover { background: var(--color-surface-soft); }
 .workspace-markdown ol { list-style: decimal; padding-left: 1.4em; }
 .workspace-markdown blockquote { border-left: 2px solid var(--color-line); padding-left: 0.75em; color: var(--color-ink-soft); }
 .workspace-markdown a { color: var(--color-accent); text-decoration: underline; }
+.workspace-file-reference, .workspace-markdown a.workspace-file-reference, .workspace-file-current {
+  color: #1765c3;
+  font-weight: 600;
+}
+.workspace-markdown a.workspace-file-reference {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+}
+.workspace-file-reference-icon {
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 0.24em;
+  vertical-align: -0.12em;
+}
+.workspace-file-current { background: #eaf3ff; }
+.workspace-file-folders { scrollbar-width: none; }
 .workspace-markdown pre { overflow-x: auto; border-radius: 0.5rem; background: var(--color-surface-soft); padding: 0.7em; }
 .workspace-markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
 .workspace-markdown :is(th, td) { border: 1px solid var(--color-line); padding: 0.35em 0.6em; text-align: start; }

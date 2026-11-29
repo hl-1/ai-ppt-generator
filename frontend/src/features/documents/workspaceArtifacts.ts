@@ -10,6 +10,8 @@ export interface WorkspaceArtifact {
   filename: string
   format: string
   localPath?: string
+  localRunId?: string
+  inputOnly?: boolean
   output?: Output
   preview?: VisualReport
   previewRunId?: string
@@ -24,14 +26,14 @@ export function workspaceArtifactHref(artifact: WorkspaceArtifact, { batch, line
 
 export function artifactLink(href: unknown, artifacts: WorkspaceArtifact[]): { artifact: WorkspaceArtifact; line?: number } | undefined {
   if (typeof href !== 'string') return
-  const download = href.match(/^\/(?:api\/v1\/)?documents\/files\/([\da-f-]+)\/download$/i)
+  const download = href.match(/^\/(?:api\/v1\/)?documents\/files\/([\da-f-]+)\/download(?:#L([1-9]\d{0,7}))?$/i)
   if (download) {
     const artifact = artifacts.find(({ fileId }) => fileId === download[1])
-    return artifact ? { artifact } : undefined
+    return artifact ? { artifact, line: download[2] ? Number(download[2]) : undefined } : undefined
   }
   let path: string
   try { path = decodeURIComponent(href.replace(/^file:\/\/localhost\//i, '/').replace(/^file:\/\//i, '')) } catch { return }
-  const suffix = path.match(/(?:#L|:)([1-9]\d*)$/i)
+  const suffix = path.match(/(?:#L|:)([1-9]\d{0,7})$/i)
   const exact = artifacts.find(({ localPath }) => localPath === path)
   if (exact) return { artifact: exact }
   if (suffix) {
@@ -48,6 +50,14 @@ export function workspaceArtifacts(run: DocumentRun): WorkspaceArtifact[] {
   const local = run.status === 'completed' && action?.state === 'done' && !action.rollback
     && (action.operation === 'read' || action.operation === 'save') ? action : undefined
   if (local?.operation === 'save' && local.file_id) fileIds.add(local.file_id)
+  const produced = new Set(fileIds)
+  const agent = run.result.agent ?? run.events.find((event) => event.agent)?.agent
+  if ((run.status === 'completed' || run.status === 'partial') && !action
+      && (run.request.mode === 'read' || agent?.endsWith('-editor'))) {
+    for (const [index, fileId] of run.request.file_ids.entries()) {
+      if (run.request.input_filenames?.[index]) fileIds.add(fileId)
+    }
+  }
   return Array.from(fileIds, (fileId) => {
     const output = outputs.find((file) => file.file_id === fileId)
     const inputIndex = run.request.file_ids.indexOf(fileId)
@@ -60,6 +70,7 @@ export function workspaceArtifacts(run: DocumentRun): WorkspaceArtifact[] {
       filename,
       format: output?.format ?? filename.split('.').at(-1)?.toLowerCase() ?? '',
       localPath,
+      inputOnly: !produced.has(fileId),
       output,
       preview: previews.find((item) => item.file_id === fileId) ?? output?.visual,
     }

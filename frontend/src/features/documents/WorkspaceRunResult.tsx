@@ -8,6 +8,7 @@ import { activeDocumentRun, type DocumentRun } from './api'
 import { DocumentRunActivity } from './DocumentRunActivity'
 import { cn } from '@/lib/utils'
 import { artifactLink, type WorkspaceArtifact } from './workspaceArtifacts'
+import { artifactNames, remarkArtifactNames } from './remarkArtifactNames'
 
 export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, linkableArtifacts, removedArtifacts, artifactHref, onDecision, onReply, onRollback, actionBusy, rollbackRun }: {
   run: DocumentRun; cancelling: boolean; onCancel: () => void;
@@ -19,9 +20,24 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
 }) {
   const [reply, setReply] = useState('')
   const needsPath = run.result.pending_input?.kind === 'local_delete_path' || run.result.local_clarification === 'delete_path'
-  const linkedArtifact = (href: unknown) => artifactLink(href, [...artifacts, ...linkableArtifacts])
+  const candidates = [...artifacts, ...linkableArtifacts]
+  const names = artifactNames(artifacts, linkableArtifacts, removedArtifacts)
+  const linkedArtifact = (href: string | undefined) => {
+    const link = artifactLink(href, candidates)
+    if (link || !href) return link
+    try {
+      const value = decodeURIComponent(href).replace(/^\.\//, '')
+      const suffix = value.match(/(?:#L|:)([1-9]\d{0,7})$/)
+      const url = names.get(value)
+      const file = suffix && names.get(value.slice(0, suffix.index))
+      return artifactLink(url ?? (file ? file + '#L' + suffix[1] : undefined), candidates)
+    } catch {
+      return undefined
+    }
+  }
   const fileLink = (artifact: WorkspaceArtifact, line?: number) => ({
     href: artifactHref(artifact, line),
+    'aria-controls': 'workspace-preview',
     onClick: (event: MouseEvent<HTMLAnchorElement>) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
       event.preventDefault()
@@ -38,12 +54,15 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
     <div className="mt-3 space-y-3">
       <DocumentRunActivity run={run} />
       {(activeDocumentRun(run) || waiting) && <TaskStopControl pending={cancelling} onStop={onCancel} />}
-      {run.result.message && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml
+      {run.result.message && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm, [remarkArtifactNames, names]]} skipHtml
         urlTransform={(url) => linkedArtifact(url) || artifactLink(url, removedArtifacts) ? url : defaultUrlTransform(url)} components={{
         img: ({ alt }) => <span>{alt}</span>,
         a: ({ href, children }) => {
           const link = linkedArtifact(href)
-          if (link) return <a {...fileLink(link.artifact, link.line)} className="text-accent hover:underline">{children}</a>
+          if (link) return <a {...fileLink(link.artifact, link.line)} className="workspace-file-reference"
+            title={link.artifact.localPath ?? link.artifact.filename}>
+            <FileText aria-hidden="true" className="workspace-file-reference-icon" />{children}
+          </a>
           if (artifactLink(href, removedArtifacts)) return <span title="文件已移入恢复区">{children}</span>
           return href && !/^\/(?:Users|home)\//.test(href) ? <a href={href}>{children}</a> : <span>{children}</span>
         },
@@ -61,8 +80,8 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
       </form>}
       {action && <section className="space-y-2 rounded-xl border border-line px-3 py-3 text-sm" aria-label="本地文件操作">
         <p className="font-medium">{action.rollback ? '回滚 · ' : ''}{actionLabel}</p>
-        {localArtifact ? <a {...fileLink(localArtifact)} className="flex max-w-full items-center gap-2 text-left text-accent hover:underline"
-          title={action.path}><FileText className="size-4 shrink-0" />
+        {localArtifact ? <a {...fileLink(localArtifact)} className="workspace-file-reference flex max-w-full items-center gap-2 text-left"
+          title={action.path}><FileText aria-hidden="true" className="size-4 shrink-0" />
           <span className="break-all">{localArtifact.filename}</span></a>
           : <p className="break-all rounded-lg bg-surface-soft p-2 font-mono text-xs">{action.path}</p>}
         {waiting && <>
@@ -91,15 +110,15 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
         {run.result.local_truncated && <p className="p-1 text-xs text-ink-muted">仅显示前 200 项</p>}
       </div>}
       {run.result.local_preview && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-soft p-3 text-xs">{run.result.local_preview}</pre>}
-      {artifacts.filter((artifact) => artifact.key !== localArtifact?.key).map((artifact) => {
+      {artifacts.filter((artifact) => !artifact.inputOnly && artifact.key !== localArtifact?.key).map((artifact) => {
         const file = artifact.output
         const active = artifact.key === selectedArtifact
         return <a key={artifact.key} {...fileLink(artifact)} aria-label={`查看文件 ${artifact.filename}`} aria-controls="workspace-preview"
           className={cn('flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left hover:bg-surface-soft',
             active ? 'border-accent/40 bg-accent/5' : 'border-line')}>
-          <FileText className="size-4 shrink-0 text-ink-muted" />
+          <FileText aria-hidden="true" className="workspace-file-reference size-4 shrink-0" />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium" title={artifact.filename}>{artifact.filename}</span>
+            <span className="workspace-file-reference block truncate text-sm" title={artifact.filename}>{artifact.filename}</span>
             {file && <span className="block text-xs text-ink-muted">
               v{file.version}{file.check && (file.check.passed ? ' · 结构检查通过' : ' · 结构检查发现问题')}
             </span>}

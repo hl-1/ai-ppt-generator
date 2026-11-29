@@ -382,7 +382,7 @@ async def test_delete_workspace_file_reference_requests_local_path_then_approval
             assert not target.exists()
             assert await preview_visibility() == {
                 saved["id"]: [str(original)],
-                revised["id"]: [str(revision)],
+                revised["id"]: sorted([str(original), str(revision)]),
             }
             restored = await client.post(
                 f"{base}/local-files/runs/{deletion_id}/rollback", headers=headers

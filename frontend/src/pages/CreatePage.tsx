@@ -122,10 +122,22 @@ export default function CreatePage() {
   }))
   const entries = Array.from(artifactsByRun.values()).reverse().flat()
   const previews = new Map(entries.filter((item) => item.preview?.pages.length).map((item) => [item.fileId, item]))
+  const localPaths = new Map<string, Map<string, string>>()
+  for (const { fileId, localPath, runId } of entries) {
+    if (!localPath) continue
+    const paths = localPaths.get(fileId) ?? new Map()
+    if (!paths.has(localPath)) paths.set(localPath, runId)
+    localPaths.set(fileId, paths)
+  }
   const artifacts = entries.map((item) => {
     const source = previews.get(item.fileId)
-    return source && !item.preview?.pages.length
-      ? { ...item, preview: source.preview, previewRunId: source.runId } : item
+    const paths = localPaths.get(item.fileId)
+    const knownPath = !item.localPath && paths?.size === 1 ? paths.entries().next().value : undefined
+    return {
+      ...item,
+      ...(source && !item.preview?.pages.length ? { preview: source.preview, previewRunId: source.runId } : {}),
+      ...(knownPath ? { localPath: knownPath[0], localRunId: knownPath[1] } : {}),
+    }
   })
   const previewScope = batchId ?? turns[0]?.id ?? ''
   const linkedArtifactRemoved = removedArtifacts.some((item) => item.key === linkedArtifactKey)
@@ -134,7 +146,8 @@ export default function CreatePage() {
       ? artifacts.find((item) => item.key === previewSelection.artifactKey)
       : undefined
   ) ?? (linkedArtifactRemoved ? undefined : artifacts.find((item) => item.key === linkedArtifactKey)
-    ?? artifacts.find((item) => item.preview?.pages.length) ?? artifacts[0])
+    ?? artifacts.find((item) => !item.inputOnly && item.preview?.pages.length)
+    ?? artifacts.find((item) => !item.inputOnly) ?? artifacts[0])
   const previewLine = previewSelection?.scope === previewScope && previewSelection.artifactKey === selectedArtifact?.key
     ? previewSelection.line : selectedArtifact?.key === linkedArtifactKey ? linkedLine : undefined
   const linkRequestedPane = useMemo(() => linkedArtifactKey ? { pane: 'preview' as const, key: 0 } : undefined, [linkedArtifactKey])

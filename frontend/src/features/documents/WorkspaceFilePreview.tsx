@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Copy, Download
 import { useContext, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import type { Element, Root } from 'hast'
 import { PreviewToggle } from '@/components/WorkspaceLayout'
 import { WorkspaceContext } from '@/components/workspaceContext'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
@@ -13,6 +14,31 @@ import type { WorkspaceArtifact } from './workspaceArtifacts'
 
 const textFormats = new Set(['md', 'markdown', 'txt', 'html', 'htm', 'tex', 'latex'])
 const nativePreviewFormats = new Set(['pdf', 'png', 'jpg', 'jpeg'])
+
+function markMarkdownLocation(line?: number) {
+  if (!line) return
+  return (tree: Root) => {
+    let target: Element | undefined
+    let distance = Infinity
+    function visit(node: Root | Element) {
+      for (const child of node.children) {
+        if (child.type !== 'element') continue
+        const { position, tagName } = child
+        if (position && /^(?:h[1-6]|p|pre|li|tr|blockquote)$/.test(tagName)) {
+          const offset = line < position.start.line ? position.start.line - line
+            : Math.max(0, line - position.end.line)
+          if (offset <= distance) {
+            target = child
+            distance = offset
+          }
+        }
+        visit(child)
+      }
+    }
+    visit(tree)
+    if (target) target.properties.dataPreviewLine = line
+  }
+}
 
 export function WorkspaceFilePreview({ artifacts, selected, removed, running, downloadError, onSelect, onDownload, onUseFile, artifactHref, localEnabled, line, onRender }: {
   artifacts: WorkspaceArtifact[]
@@ -41,6 +67,14 @@ export function WorkspaceFilePreview({ artifacts, selected, removed, running, do
   const visible = workspace?.visibleActionPane === 'preview'
   const canPreviewOriginal = selected && (textFormats.has(selected.format) || nativePreviewFormats.has(selected.format))
   const reportNotice = notice?.key === selected?.key ? notice : undefined
+  const folders = selected?.localPath ? selected.localPath.split('/').slice(1, -1) : ['工作台']
+  const path = selected?.localPath ?? (selected && `工作台 / ${selected.filename}`)
+  const pathFolders = useRef<HTMLOListElement>(null)
+
+  useEffect(() => {
+    const list = pathFolders.current
+    if (list) list.scrollLeft = list.scrollWidth
+  }, [path, visible])
 
   useEffect(() => {
     const update = () => setFullscreen(document.fullscreenElement === footer.current?.closest('.workspace-preview'))
@@ -77,7 +111,7 @@ export function WorkspaceFilePreview({ artifacts, selected, removed, running, do
   }
   const openLocal = async (artifact: WorkspaceArtifact, target: LocalOpenTarget) => {
     try {
-      await documentApi.openLocal(artifact.runId, target)
+      await documentApi.openLocal(artifact.localRunId ?? artifact.runId, target)
       setNotice(undefined)
     } catch (error) {
       setNotice({ key: artifact.key, message: errorMessage(error, '打开文件失败。') })
@@ -92,7 +126,7 @@ export function WorkspaceFilePreview({ artifacts, selected, removed, running, do
         <button type="button" aria-label="下一页" title="下一页" className="workspace-icon-button disabled:opacity-30"
           disabled={pageIndex < 0 || pageIndex >= pages.length - 1} onClick={() => selectPage(pages[pageIndex + 1])}><ArrowRight className="size-4" /></button>
       </div>
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={selected?.filename}>
+      <h2 className={cn('min-w-0 flex-1 truncate text-sm font-semibold', selected && 'workspace-file-reference')} title={selected?.filename}>
         {selected?.filename ?? '文件预览'}
       </h2>
       <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -116,13 +150,14 @@ export function WorkspaceFilePreview({ artifacts, selected, removed, running, do
       </div>
     </header>
     {selected && <div className="flex min-w-0 items-center gap-1.5 border-b border-line bg-surface px-3 py-1.5">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs" title={selected.localPath ?? selected.filename}>
-        <span className="min-w-0 truncate text-ink-muted" dir={selected.localPath ? 'rtl' : undefined}>
-          {selected.localPath ? selected.localPath.slice(0, selected.localPath.lastIndexOf('/')) || '/' : '工作台'}
-        </span>
-        <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-ink-muted" />
-        <span className="min-w-0 shrink-0 truncate font-medium max-w-[55%]">{selected.filename}</span>
-      </div>
+      <nav aria-label="文件路径" className="ml-auto flex min-w-0 items-center gap-1 text-xs" title={path}>
+        <ol ref={pathFolders} className="workspace-file-folders flex min-w-0 items-center gap-1 overflow-x-auto text-ink-muted">
+          {(folders.length ? folders : ['/']).map((folder, index) => <li key={index} className="flex shrink-0 items-center gap-1">
+            <span>{folder}</span><ChevronRight aria-hidden="true" className="size-3" />
+          </li>)}
+        </ol>
+        <span aria-current="true" className="workspace-file-current max-w-[52%] shrink-0 truncate rounded-md px-2 py-1">{selected.filename}</span>
+      </nav>
       <button type="button" className="workspace-icon-button shrink-0"
         aria-label={selected.localPath ? '复制路径' : '复制文件链接'}
         title={reportNotice?.copied ? '已复制' : selected.localPath ? '复制路径' : '复制文件链接'}
@@ -201,6 +236,7 @@ function OriginalPreview({ artifact, line }: { artifact: WorkspaceArtifact; line
   const [showSource, setShowSource] = useState(false)
   const [url, setUrl] = useState('')
   const highlighted = useRef<HTMLSpanElement>(null)
+  const markdownBody = useRef<HTMLDivElement>(null)
   const query = useQuery({
     queryKey: ['document-original', artifact.fileId, isText],
     queryFn: async ({ signal }) => {
@@ -212,7 +248,7 @@ function OriginalPreview({ artifact, line }: { artifact: WorkspaceArtifact; line
   const file = query.data?.file
   const source = query.data?.source
   const markdown = ['md', 'markdown'].includes(artifact.format)
-  const raw = !markdown || showSource || !!line
+  const raw = !markdown || showSource
   useEffect(() => {
     if (!file) return
     const objectUrl = URL.createObjectURL(file)
@@ -220,19 +256,20 @@ function OriginalPreview({ artifact, line }: { artifact: WorkspaceArtifact; line
     return () => URL.revokeObjectURL(objectUrl)
   }, [file])
   useEffect(() => {
-    highlighted.current?.scrollIntoView({ block: 'center' })
+    const target = raw ? highlighted.current : markdownBody.current?.querySelector('[data-preview-line]')
+    target?.scrollIntoView({ block: 'center' })
   }, [line, raw, source])
   if (query.error) return <div role="alert" className="text-center text-sm">
     <p className="text-negative">{errorMessage(query.error, '文件预览加载失败。')}</p>
     <button type="button" className="mt-3 text-accent hover:underline" onClick={() => void query.refetch()}>重试加载</button>
   </div>
   if (isText && source !== undefined) return <div className="h-full w-full min-w-0 overflow-auto rounded-lg bg-surface p-4">
-    {markdown && !line && <button type="button" className="mb-3 rounded-lg border border-line px-2 py-1 text-xs hover:bg-surface-soft"
+    {markdown && <button type="button" className="mb-3 rounded-lg border border-line px-2 py-1 text-xs hover:bg-surface-soft"
       onClick={() => setShowSource(!showSource)}>{showSource ? '查看渲染' : '查看源文件'}</button>}
     {raw ? <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-6">
       {line ? source.split('\n').map((value, index) => <span key={index} ref={index + 1 === line ? highlighted : undefined}
         className={cn('block', index + 1 === line && 'bg-accent/10')}><span className="mr-3 select-none text-ink-muted">{index + 1}</span>{value}</span>) : source}
-    </pre> : <div className="workspace-markdown"><Markdown skipHtml remarkPlugins={[remarkGfm]}
+    </pre> : <div ref={markdownBody} className="workspace-markdown"><Markdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[[markMarkdownLocation, line]]}
       components={{ img: ({ alt }) => <span>{alt}</span>, a: ({ href, children }) => href && /^https?:\/\//i.test(href)
         ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <span>{children}</span> }}>{source}</Markdown></div>}
     {query.data?.truncated && <p className="mt-3 text-xs text-ink-muted">预览显示文件开头。下载原文件可查看全文。</p>}

@@ -72,6 +72,7 @@ async def removed_artifacts(session, user_id, conversation, turns):
         if binding and action.get("path"):
             local_paths[turn.id] = PurePosixPath(action["path"])
         ids = _file_ids(files) | _file_ids(turn.result.get("previews")) | binding
+        ids.update(uuid.UUID(file_id) for file_id in turn.request.get("file_ids", []))
         candidates[turn.id] = ids
         file_ids.update(ids)
 
