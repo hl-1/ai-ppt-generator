@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.deps import get_current_user
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_settings, model_config_error, refresh_model_settings
 from app.core.model_selection import (
     DEFAULT,
     LEGACY,
@@ -35,6 +35,7 @@ class SelectionState(BaseModel):
     active: str
     reasoning_effort: str | None = None
     options: list[SelectionOption]
+    config_error: str | None = None
 
 
 def _allowed(user: User, settings: Settings) -> bool:
@@ -69,18 +70,21 @@ def _state(settings: Settings, enabled: bool) -> SelectionState:
         ]
         if enabled
         else [],
+        config_error=model_config_error(),
     )
 
 
 @router.get("")
 def get_selection(user: CurrentUser) -> SelectionState:
     settings = get_settings()
+    refresh_model_settings(settings)
     return _state(settings, _allowed(user, settings))
 
 
 @router.put("")
 def update_selection(body: SelectionUpdate, user: CurrentUser) -> SelectionState:
     settings = get_settings()
+    refresh_model_settings(settings)
     if not _allowed(user, settings):
         raise HTTPException(status_code=403, detail="此账号无权切换本地模型")
     try:

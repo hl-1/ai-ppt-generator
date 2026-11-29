@@ -10,6 +10,7 @@ type ModelSelection = {
   active: string
   reasoning_effort: string | null
   options: { id: string; label: string; reasoning_effort: string | null }[]
+  config_error?: string | null
 }
 
 const selectionKey = ['model-selection'] as const
@@ -23,6 +24,8 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
     queryKey: selectionKey,
     queryFn: () => request<ModelSelection>('/model-selection'),
     staleTime: 15_000,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: 'always',
   })
   const update = useMutation({
     mutationKey: selectionKey,
@@ -41,7 +44,7 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
     trigger={({ open, toggle }) => (
       <button type="button" aria-label={`选择模型，当前 ${active?.label} ${effort || ''}`}
         aria-haspopup="menu" aria-expanded={open} disabled={disabled || update.isPending}
-        onClick={() => { update.reset(); toggle() }}
+        onClick={() => { update.reset(); void query.refetch(); toggle() }}
         className={cn(
           'flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface-soft px-2.5 text-xs text-ink hover:bg-line/50 disabled:opacity-45',
           open && 'bg-line/50',
@@ -73,6 +76,7 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
         ))}
       </div>
       {update.isError && <p role="alert" className="px-2.5 py-1.5 text-xs text-negative">{errorMessage(update.error)}</p>}
+      {state.config_error && <p role="alert" className="px-2.5 py-1.5 text-xs text-negative">{state.config_error}</p>}
     </>}
   </MenuPopover>
 }

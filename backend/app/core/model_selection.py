@@ -4,7 +4,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from app.core.config import Settings
+from app.core.config import Settings, refresh_model_settings
 from app.core.paths import RUNTIME_DIR
 
 DEFAULT = "default"
@@ -24,6 +24,7 @@ def choices(settings: Settings) -> list[str]:
 
 
 def read_selection(settings: Settings) -> str:
+    refresh_model_settings(settings)
     if not selector_enabled(settings):
         return DEFAULT
     try:
@@ -51,7 +52,10 @@ def save_selection(settings: Settings, model: str) -> None:
 
 @contextmanager
 def model_selection_scope(settings: Settings) -> Iterator[None]:
-    token = _choice.set(read_selection(settings))
+    selection = read_selection(settings)
+    if selection == DEFAULT:
+        selection = settings.unified_llm_model if settings.unified_llm_enabled else LEGACY
+    token = _choice.set(selection)
     try:
         yield
     finally:

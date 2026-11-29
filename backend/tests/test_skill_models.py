@@ -103,6 +103,7 @@ async def test_worker_and_outline_factories_share_deepseek_settings(monkeypatch)
 
 async def test_unified_model_routes_new_work_and_preserves_frozen_credentials(monkeypatch):
     cfg = get_settings()
+    monkeypatch.setattr(cfg, "unified_llm_model", "gpt-6.2-sol")
     monkeypatch.setattr(cfg, "llm_api_key", "native-legacy-key")
     monkeypatch.setattr(cfg, "skill_llm_api_key", "skill-legacy-key")
     monkeypatch.setattr(cfg, "unified_llm_api_key", "unified-key")

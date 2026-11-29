@@ -1,5 +1,7 @@
 import os
 from functools import lru_cache
+from pathlib import Path
+from threading import RLock
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -159,7 +161,58 @@ class Settings(BaseSettings):
         return self.max_image_mb * 1024 * 1024
 
 
+_model_lock = RLock()
+_model_source: tuple | None = None
+_model_config_error: str | None = None
+_model_fields = tuple(
+    name
+    for name in Settings.model_fields
+    if name.startswith(("unified_llm_", "llm_", "skill_llm_"))
+    or name in {"deepseek_api_key", "skill_delivery_reasoning_effort"}
+)
+
+
+def _model_source_signature() -> tuple:
+    path = Path(Settings.model_config["env_file"])
+    try:
+        info = path.stat()
+        stamp = (info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+    except OSError:
+        stamp = None
+    return (str(path), stamp, tuple(os.environ.get(name.upper()) for name in _model_fields))
+
+
 @lru_cache
 def get_settings() -> Settings:
-    # 缓存避免每个请求重复解析环境变量
-    return Settings()
+    global _model_source, _model_config_error
+    settings = Settings()
+    with _model_lock:
+        _model_source = _model_source_signature()
+        _model_config_error = None
+    return settings
+
+
+def refresh_model_settings(settings: Settings) -> None:
+    """Reload local text-model settings while keeping infrastructure clients stable."""
+    global _model_source, _model_config_error
+    if settings.app_env != "development":
+        return
+    with _model_lock:
+        signature = _model_source_signature()
+        if signature == _model_source:
+            return
+        try:
+            updated = Settings()
+            if not updated.unified_llm_model.strip():
+                raise ValueError("empty model")
+        except (OSError, ValueError):
+            _model_config_error = "模型配置无效，正在使用上一次有效配置。"
+        else:
+            for field in _model_fields:
+                setattr(settings, field, getattr(updated, field))
+            _model_config_error = None
+        _model_source = signature
+
+
+def model_config_error() -> str | None:
+    return _model_config_error
