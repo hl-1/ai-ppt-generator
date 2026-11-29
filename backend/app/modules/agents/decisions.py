@@ -12,7 +12,7 @@ from app.modules.agents.orchestrator import ACTIVE
 from app.modules.agents.service import add_event
 
 
-async def retry_workflow(session, project, root, request_key, *, page_id=None):
+async def retry_workflow(session, project, root, request_key, *, page_id=None, additional_images=0):
     await session.refresh(project, with_for_update=True)
     await session.refresh(root, with_for_update=True)
     old = await session.scalar(
@@ -21,6 +21,8 @@ async def retry_workflow(session, project, root, request_key, *, page_id=None):
         )
     )
     decision = {"kind": "retry", **({"page_id": page_id} if page_id else {})}
+    if additional_images:
+        decision["additional_images"] = additional_images
     if old:
         if old.decision != decision:
             raise HTTPException(409, "请求标识已用于其他决定")
@@ -29,6 +31,17 @@ async def retry_workflow(session, project, root, request_key, *, page_id=None):
     from app.modules.agents.recovery import recovery_plan, retryable_child
 
     assessment, rows, limits = await recovery_plan(session, project, root, page_id=page_id)
+    if additional_images:
+        budget = assessment.get("image_budget")
+        if (
+            assessment["code"] != "quota_exhausted"
+            or not budget
+            or additional_images != budget["additional_images"]
+        ):
+            raise HTTPException(409, "修复所需额度已变化，请刷新任务恢复信息后重新确认")
+        limits["images"] += additional_images
+        assessment.update(eligible=True, code="visual_repair", action="resume")
+        assessment["failure"]["repairable_page_ids"] = budget["page_ids"]
     if not assessment["eligible"]:
         raise HTTPException(409, assessment["message"])
     from app.modules.agents.budgets import (
@@ -182,6 +195,20 @@ async def retry_workflow(session, project, root, request_key, *, page_id=None):
             decision=decision,
         )
     )
+    if additional_images:
+        await add_event(
+            session,
+            root,
+            "image_budget_extended",
+            {
+                "message": (
+                    f"已确认追加 {additional_images} 次生图额度，仅修复 {len(repair_pages)} 页"
+                ),
+                "additional_images": additional_images,
+                "page_ids": sorted(repair_pages),
+                "limit": limits["images"],
+            },
+        )
     await add_event(
         session,
         root,

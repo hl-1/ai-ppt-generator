@@ -116,16 +116,18 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   }, [])
   const refresh = () => refreshImageDeck(cache, project.id)
   const resume = useMutation({
-    mutationFn: async (pageId?: string) => {
-      if (!failedRun || (pageId ? !recovery.data?.failure?.repairable_page_ids?.includes(pageId) : !recovery.data?.eligible)) throw new Error('请先检查任务恢复条件')
-      const key = `${failedRun.id}:${pageId ?? 'all'}`
+    mutationFn: async ({ pageId, additionalImages = 0 }: { pageId?: string; additionalImages?: number } = {}) => {
+      const extension = recovery.data?.image_budget
+      const extending = additionalImages > 0 && additionalImages === extension?.additional_images
+      if (!failedRun || (!extending && (pageId ? !recovery.data?.failure?.repairable_page_ids?.includes(pageId) : !recovery.data?.eligible))) throw new Error('请先检查任务恢复条件')
+      const key = `${failedRun.id}:${pageId ?? 'all'}:${additionalImages}`
       const requestKey = retryKeys.current[key] ??= crypto.randomUUID()
       return request(`/projects/${project.id}/agent-runs/${failedRun.id}/retry`, {
-        method: 'POST', body: JSON.stringify({ request_key: requestKey, ...(pageId ? { page_id: pageId } : {}) }),
+        method: 'POST', body: JSON.stringify({ request_key: requestKey, ...(pageId ? { page_id: pageId } : {}), additional_images: additionalImages }),
       })
     },
-    onSuccess: async (_, pageId) => {
-      if (failedRun) delete retryKeys.current[`${failedRun.id}:${pageId ?? 'all'}`]
+    onSuccess: async (_, options) => {
+      if (failedRun) delete retryKeys.current[`${failedRun.id}:${options?.pageId ?? 'all'}:${options?.additionalImages ?? 0}`]
       setShowRecoveryDetails(false)
       await refresh()
     },
@@ -589,7 +591,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       </Dialog>}
       {showRecoveryDetails && failedRun && <ImageRunRecoveryDialog run={failedRun} recovery={recovery.data}
         onClose={() => setShowRecoveryDetails(false)} onEditOutline={editOutline}
-        onContinue={continueFailed} onRepairPage={(pageId) => resume.mutate(pageId)} continuing={resume.isPending} continueDisabled={busy || recovery.isLoading}
+        onContinue={continueFailed} onRepairPage={(pageId) => resume.mutate({ pageId })} onExtendBudget={(additionalImages) => resume.mutate({ additionalImages })} continuing={resume.isPending} continueDisabled={busy || recovery.isLoading}
         editing={unconfirm.isPending} editDisabled={busy || !outline.data}
         error={resume.error || unconfirm.error || recovery.error ? errorMessage(resume.error ?? unconfirm.error ?? recovery.error) : undefined} />}
       {showVersions && page && <Dialog title="历史版本" description={`第 ${page.position} 页 · ${page.title}`} onClose={() => setShowVersions(false)}>

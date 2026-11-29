@@ -3255,6 +3255,19 @@ export interface components {
              */
             purpose: "cover" | "subject" | "support";
         };
+        /** ImageRepairBudget */
+        ImageRepairBudget: {
+            /** Used */
+            used: number;
+            /** Limit */
+            limit: number;
+            /** Required Images */
+            required_images: number;
+            /** Additional Images */
+            additional_images: number;
+            /** Page Ids */
+            page_ids: string[];
+        };
         /** ImageSearchPublic */
         ImageSearchPublic: {
             /** Search Id */
@@ -4256,6 +4269,11 @@ export interface components {
             request_key: string;
             /** Page Id */
             page_id?: string | null;
+            /**
+             * Additional Images
+             * @default 0
+             */
+            additional_images: number;
         };
         /** RunCreate */
         RunCreate: {
@@ -4434,6 +4452,7 @@ export interface components {
             };
             /** No Images Generated */
             no_images_generated: boolean;
+            image_budget?: components["schemas"]["ImageRepairBudget"] | null;
         };
         /** SelectVersionRequest */
         SelectVersionRequest: {

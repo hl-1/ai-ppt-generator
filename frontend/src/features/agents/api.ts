@@ -75,6 +75,13 @@ export interface AgentRecovery {
   message: string
   failure: AgentRun['failure']
   no_images_generated: boolean
+  image_budget?: {
+    used: number
+    limit: number
+    required_images: number
+    additional_images: number
+    page_ids: string[]
+  } | null
 }
 
 export function useAgentRecovery(projectId: string, run?: AgentRun) {

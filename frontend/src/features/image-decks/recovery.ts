@@ -11,6 +11,7 @@ export function recoveryTitle(run: AgentRun, recovery?: AgentRecovery) {
 
 export function recoveryActionLabel(run: AgentRun, recovery: AgentRecovery) {
   const sample = run.input.image_action === 'sample'
+  if (recovery.image_budget?.additional_images) return '追加额度并修复'
   if (recovery.code === 'visual_repair' && recovery.eligible) return '继续修复图片'
   if (recovery.action === 'resume' && recovery.eligible) return sample ? '继续生成样张' : '继续生成'
   if (recovery.action === 'restart') return sample ? '重试生成样张' : '重试生成'

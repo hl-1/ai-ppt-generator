@@ -74,6 +74,14 @@ class RunPublic(BaseModel):
     failure: dict = Field(default_factory=dict)
 
 
+class ImageRepairBudget(BaseModel):
+    used: int = Field(ge=0)
+    limit: int = Field(ge=0)
+    required_images: int = Field(ge=1)
+    additional_images: int = Field(ge=0)
+    page_ids: list[str]
+
+
 class RunRecovery(BaseModel):
     run_id: str
     eligible: bool
@@ -82,6 +90,7 @@ class RunRecovery(BaseModel):
     message: str
     failure: dict = Field(default_factory=dict)
     no_images_generated: bool
+    image_budget: ImageRepairBudget | None = None
 
 
 class ForceStopResult(BaseModel):

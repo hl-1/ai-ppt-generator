@@ -267,6 +267,14 @@ async def recovery_plan(session, project, root, *, page_id=None):
         "tokens": max(4096 * count, requested),
         **({"images": count} if needs_image or repair_pages else {}),
     }.items():
+        if key == "images" and repair_pages:
+            result["image_budget"] = {
+                "used": usage.get("images", 0),
+                "limit": limits["images"],
+                "required_images": count,
+                "additional_images": max(0, usage.get("images", 0) + count - limits["images"]),
+                "page_ids": repair_pages,
+            }
         if usage.get(key, 0) + required > limits[key]:
             label = {
                 "model_calls": "模型调用",
@@ -281,6 +289,15 @@ async def recovery_plan(session, project, root, *, page_id=None):
                 > limits[key]
             ):
                 result["failure"]["repairable_page_ids"] = []
+            if key == "images" and repair_pages:
+                budget = result["image_budget"]
+                return blocked(
+                    "quota_exhausted",
+                    f"已使用 {budget['used']} / {budget['limit']} 次生图额度；"
+                    f"修复 {count} 页需要 {count} 次，"
+                    f"可追加 {budget['additional_images']} 次额度后修复。"
+                    "已有成果和累计用量保留。",
+                )
             return blocked(
                 "quota_exhausted", f"剩余{label}额度不足，请调整任务预算后再继续；累计用量不会清零"
             )

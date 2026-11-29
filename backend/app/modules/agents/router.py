@@ -151,6 +151,7 @@ async def cancel_run(run_id: uuid.UUID, project: OwnedProject, session: SessionD
 class RetryRequest(BaseModel):
     request_key: str = Field(min_length=1, max_length=100)
     page_id: uuid.UUID | None = None
+    additional_images: int = Field(default=0, ge=0, le=100)
 
 
 @router.get("/agent-runs/{run_id}/recovery", response_model=RunRecovery)
@@ -184,13 +185,14 @@ async def retry_run(
             row,
             body.request_key,
             page_id=str(body.page_id) if body.page_id else None,
+            additional_images=body.additional_images,
         )
         await advance(row.id)
         await flush(queue)
         await session.refresh(row)
         return public_run(row)
-    if body.page_id:
-        raise HTTPException(409, "当前任务不支持单页修复")
+    if body.page_id or body.additional_images:
+        raise HTTPException(409, "当前任务不支持单页修复或追加生图额度")
     if row.status not in TERMINAL:
         raise HTTPException(409, "任务仍在执行")
     slide_id = row.input.get("slide_id")

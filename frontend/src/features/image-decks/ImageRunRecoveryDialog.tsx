@@ -4,12 +4,13 @@ import { Dialog } from '@/components/ui/Dialog'
 import { ImageRunRecovery } from './ImageRunRecovery'
 import { recoveryError, recoveryTitle } from './recovery'
 
-export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, onRepairPage, continuing, continueDisabled, onEditOutline, editing, editDisabled, error }: {
+export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, onRepairPage, onExtendBudget, continuing, continueDisabled, onEditOutline, editing, editDisabled, error }: {
   run: AgentRun
   recovery?: AgentRecovery
   onClose: () => void
   onContinue: () => void
   onRepairPage: (pageId: string) => void
+  onExtendBudget: (additionalImages: number) => void
   continuing: boolean
   continueDisabled: boolean
   onEditOutline: () => void
@@ -22,11 +23,17 @@ export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, onR
   const canRestart = recovery?.action === 'restart'
   const repairable = recovery?.failure?.repairable_page_ids ?? []
   const pageDetails = recovery?.failure?.page_details ?? []
-  return <Dialog title={repairable.length ? '图片审核与修复' : needsChanges ? '调整后继续生成' : '任务中断原因'}
+  const budget = recovery?.image_budget
+  const additionalImages = budget?.additional_images ?? 0
+  return <Dialog title={repairable.length || additionalImages ? '图片审核与修复' : needsChanges ? '调整后继续生成' : '任务中断原因'}
     description={recoveryTitle(run, recovery)} onClose={onClose}
     footer={<>
       <Button variant="ghost" onClick={onClose}>关闭</Button>
-      {(canResume || recovery?.code === 'quota_exhausted' || !recovery) && <Button
+      {additionalImages > 0 && <Button disabled={continueDisabled || continuing}
+        onClick={() => onExtendBudget(additionalImages)}>
+        {continuing ? '正在启动修复…' : `追加 ${additionalImages} 次额度并修复`}
+      </Button>}
+      {!additionalImages && (canResume || recovery?.code === 'quota_exhausted' || !recovery) && <Button
         disabled={continueDisabled || !canResume} onClick={onContinue}>
         {continuing ? '正在继续…' : recovery?.code === 'visual_repair' ? '修复全部失败页面' : '继续生成'}
       </Button>}
@@ -39,6 +46,10 @@ export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, onR
     </>}>
     <div className="space-y-4 text-sm leading-6">
       <ImageRunRecovery run={run} recovery={recovery} />
+      {budget && <section aria-label="图片修复额度" className="space-y-2 rounded-xl bg-surface-soft p-3">
+        <p>已使用 {budget.used} / {budget.limit} 次生图额度，修复 {budget.page_ids.length} 页需要 {budget.required_images} 次。</p>
+        {additionalImages > 0 && <p>确认后追加 {additionalImages} 次额度，仅修复下方未通过的页面，每页最多重绘一次。生图请求可能产生费用，已通过的页面和累计用量保留。</p>}
+      </section>}
       {!pageDetails.length && recoveryError(run) && <section aria-label="具体阻塞原因" className="space-y-2">
         <h3 className="font-medium">具体原因</h3>
         <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-surface-soft p-3 text-ink-soft">{recoveryError(run)}</p>
