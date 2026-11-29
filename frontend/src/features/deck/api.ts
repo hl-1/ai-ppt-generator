@@ -1,3 +1,4 @@
+import { useConversationMutation, useConversationTasks } from '@/components/conversationTaskContext'
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { type AgentRun, AGENT_UI_ENABLED, agentRunsKey, createAgentRun, runIsActive, cancelAgentRun } from '@/features/agents/api'
@@ -56,13 +57,32 @@ export function useDeck(projectId: string, enabled = true) {
   })
 }
 
+export interface PptxPreviewResult {
+  status: 'missing' | 'queued' | 'rendering' | 'ready' | 'failed' | 'unavailable'
+  fingerprint: string
+  page_count: number
+  message?: string
+}
+
+export const pptxPreviewKey = (projectId: string, deck?: Deck) => ['pptx-preview', projectId, deck] as const
+
+/** Mounted in the conversation so closing the export panel cannot stop polling. */
+export function usePptxPreview(projectId: string, deck?: Deck) {
+  return useQuery({
+    queryKey: pptxPreviewKey(projectId, deck),
+    queryFn: () => request<PptxPreviewResult>(`/projects/${projectId}/deck/preview`),
+    enabled: !!deck && ['ready', 'partial'].includes(deck.status),
+    refetchInterval: (query) => ['queued', 'rendering'].includes(query.state.data?.status ?? '') ? 2000 : false,
+  })
+}
+
 /** 写操作共用：路径与请求体由调用方提供，成功后刷新页面列表与项目状态 */
 function useDeckMutation<TVariables>(
   projectId: string,
   toRequest: (variables: TVariables) => { path: string; body?: unknown },
 ) {
   const queryClient = useQueryClient()
-  return useMutation({
+  return useConversationMutation({
     mutationFn: (variables: TVariables) => {
       const { path, body } = toRequest(variables)
       return request<DeckGenerateAccepted | null>(path, {
@@ -74,7 +94,7 @@ function useDeckMutation<TVariables>(
       void queryClient.invalidateQueries({ queryKey: deckKey(projectId) })
       void queryClient.invalidateQueries({ queryKey: projectKey(projectId) })
     },
-  })
+  }, '提交页面任务', '请求已提交，执行进度在对应任务中更新。')
 }
 
 export function useGenerateDeck(projectId: string) {
@@ -105,7 +125,7 @@ interface ReplaceImageInput {
 
 export function useReplaceSlideImage(projectId: string) {
   const queryClient = useQueryClient()
-  return useMutation({
+  return useConversationMutation({
     mutationFn: ({ slideId, blockId, revision, file }: ReplaceImageInput) => {
       const form = new FormData()
       form.append('file', file)
@@ -117,7 +137,7 @@ export function useReplaceSlideImage(projectId: string) {
       )
     },
     onSuccess: (slide) => commitSlideToCache(queryClient, projectId, slide),
-  })
+  }, '替换页面图片')
 }
 
 export interface ImageCandidate {
@@ -141,12 +161,12 @@ interface ImageSearchResult {
 }
 
 export function useImageSearch(projectId: string) {
-  return useMutation({
+  return useConversationMutation({
     mutationFn: (body: { query: string; aspect_ratio: number }) => request<ImageSearchResult>(
       `/projects/${projectId}/deck/images/search`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
-  })
+  }, '检索候选图片', '图片检索完成，可在右侧选择候选图片。')
 }
 
 type ImageAction =
@@ -156,7 +176,7 @@ type ImageAction =
 
 export function useImageAction(projectId: string) {
   const queryClient = useQueryClient()
-  return useMutation({
+  return useConversationMutation({
     mutationFn: ({ slideId, blockId, revision, ...input }:
       ImageAction & { slideId: string; blockId: string; revision: number }) => {
       const { action, ...body } = input
@@ -167,19 +187,19 @@ export function useImageAction(projectId: string) {
     },
     onSuccess: (slide) => commitSlideToCache(queryClient, projectId, slide),
     onError: () => { void queryClient.invalidateQueries({ queryKey: deckKey(projectId) }) },
-  })
+  }, '提交图片操作', '图片操作请求已提交，配图进度会在对话中更新。')
 }
 
 export function useAddSlideImage(projectId: string) {
   const queryClient = useQueryClient()
-  return useMutation({
+  return useConversationMutation({
     mutationFn: ({ slideId, revision, subject }:
       { slideId: string; revision: number; subject: string }) => request<DeckSlide>(
       `/projects/${projectId}/deck/slides/${slideId}/images`,
       { method: 'POST', body: JSON.stringify({ revision, subject }) },
     ),
     onSuccess: (slide) => commitSlideToCache(queryClient, projectId, slide),
-  })
+  }, '添加页面配图', '配图请求已提交，配图进度会在对话中更新。')
 }
 
 export function updateSlideBlock(
@@ -308,7 +328,7 @@ export function useSlideLayouts(projectId: string, slideId: string, enabled: boo
 
 export function useSwitchSlideLayout(projectId: string, slideId: string) {
   const queryClient = useQueryClient()
-  return useMutation({
+  return useConversationMutation({
     mutationFn: (body: { layout_id: string; revision: number }) =>
       request<DeckSlide>(`/projects/${projectId}/deck/slides/${slideId}/layout`, {
         method: 'PUT',
@@ -318,7 +338,7 @@ export function useSwitchSlideLayout(projectId: string, slideId: string) {
       commitSlideToCache(queryClient, projectId, slide)
       void queryClient.invalidateQueries({ queryKey: slideLayoutsKey(projectId, slideId) })
     },
-  })
+  }, '切换页面版式')
 }
 
 export function createSlideBlock(
@@ -388,23 +408,23 @@ export function unlockSlideFlex(
 
 export function useUnlockSlideFlex(projectId: string, slideId: string) {
   const queryClient = useQueryClient()
-  return useMutation({
+  return useConversationMutation({
     mutationFn: (body: { revision: number }) => unlockSlideFlex(projectId, slideId, body),
     onSuccess: (slide) => {
       commitSlideToCache(queryClient, projectId, slide)
       void queryClient.invalidateQueries({ queryKey: slideLayoutsKey(projectId, slideId) })
     },
-  })
+  }, '转换为自由编辑页面')
 }
 
 export function useProposeRelayout(projectId: string, slideId: string) {
-  return useMutation({
+  return useConversationMutation({
     mutationFn: (body: { revision: number }) =>
       request<RelayoutProposal>(`/projects/${projectId}/deck/slides/${slideId}/relayout`, {
         method: 'POST',
         body: JSON.stringify(body),
       }),
-  })
+  }, '生成页面排布', '排布方案已生成，可在右侧预览候选方案。')
 }
 
 export function useProposeAiEdit(projectId: string, slideId: string) {
@@ -472,15 +492,16 @@ export function useApplyAiEdit(projectId: string, slideId: string) {
 
 /** 仅在页面生成结束后拉取；生成中不请求，避免刷接口 */
 export function useDeckQuality(projectId: string, enabled: boolean) {
+  const { track } = useConversationTasks()
   return useQuery({
     queryKey: deckQualityKey(projectId),
-    queryFn: () => request<ExportCheckReport>(`/projects/${projectId}/deck/quality`),
+    queryFn: () => track({ title: '检查演示文稿导出条件', completed: '检查完成，可查看导出检查结果。' }, () => request<ExportCheckReport>(`/projects/${projectId}/deck/quality`)),
     enabled,
   })
 }
 
 export function useExportDeck(projectId: string, fallbackName = 'export.pptx') {
-  return useMutation({
+  return useConversationMutation({
     mutationFn: async () => {
       const response = await requestBinary(`/projects/${projectId}/deck/export`)
       const blob = await response.blob()
@@ -490,5 +511,5 @@ export function useExportDeck(projectId: string, fallbackName = 'export.pptx') {
       )
       saveBlob(blob, filename)
     },
-  })
+  }, '导出演示文稿', '文件已生成，已开始下载。')
 }

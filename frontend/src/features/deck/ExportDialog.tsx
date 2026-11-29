@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, Download, Loader2, RotateCcw, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/Button'
-import { Dialog } from '@/components/ui/Dialog'
+import { ConversationProcessPanel as Dialog } from '@/components/ConversationTasks'
 import { useDeckQuality, useExportDeck } from '@/features/deck/api'
 import { classifyExportError, type ExportFailure } from '@/features/deck/exportErrors'
 import type { Deck, DeckSlide, ExportCheckReport, StructureIssue } from '@/features/deck/types'
@@ -103,19 +103,15 @@ export function ExportDialog({
               exporter.mutate(undefined, { onSuccess: () => setDone(true) })
             }}
           >
-            {exporter.isPending ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Download className="size-4" />
-            )}
-            {exporter.isPending ? '正在导出…' : done ? '再导出一次' : '导出 PPTX'}
+            <Download className="size-4" />
+            {done ? '再导出一次' : '导出 PPTX'}
           </Button>
         </>
       }
     >
       {quality.isPending && quality.isFetching ? (
         <p className="py-6 text-center text-sm text-ink-muted" aria-live="polite">
-          正在检查…
+          检查结果会在对话中更新。
         </p>
       ) : (
         <div className="flex flex-col gap-4">

@@ -11,6 +11,10 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { WorkspaceLayout, ConversationHeader, PreviewToggle } from '@/components/WorkspaceLayout'
+import { ConversationLog } from '@/components/ConversationLog'
+import { ConversationTurn } from '@/components/ConversationTurn'
+import { ActivityDisclosure } from '@/features/agents/ExecutionActivity'
+import { useExecutionDisclosure } from '@/features/agents/useExecutionDisclosure'
 import { ProjectBrief } from '@/components/ProjectConversation'
 import { AiEditPanel } from '@/features/deck/AiEditPanel'
 import { useOutline } from '@/features/outline/api'
@@ -32,6 +36,7 @@ import type { BlockSelection, RailTab } from '@/features/deck/editorTypes'
 import { ZOOM_STEPS } from '@/features/deck/editorTypes'
 import { EmptyStage } from '@/features/deck/EmptyStage'
 import { ExportDialog } from '@/features/deck/ExportDialog'
+import { PptxPreviewActivity } from '@/features/deck/PptxPreview'
 import { Filmstrip } from '@/features/deck/Filmstrip'
 import { PresentMode } from '@/features/deck/PresentMode'
 import { RelayoutDock } from '@/features/deck/RelayoutPanel'
@@ -146,129 +151,22 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
     duplicateSlide.error ??
     deleteSlide.error
 
-  return (
-    <WorkspaceLayout
-      initialPane="preview"
-      chat={
-        <>
-          <ConversationHeader
-            title={projectTitle(project)}
-            stage={generating ? 2 : deck?.status === 'ready' ? 3 : 2}
-            busy={generating || generate.isPending}
-            error={!generating && failed > 0}
-            detail={
-              generating
-                ? `已生成 ${ready} / ${total} 页`
-                : failed > 0
-                  ? `${failed} 页生成失败，可重试`
-                  : deck?.status === 'ready'
-                    ? `已生成 ${total} 页，可以编辑和导出`
-                    : '等待生成页面'
-            }
-          />
-          {active ? (
-            <AiEditPanel
-              projectId={project.id}
-              slide={active}
-              locked={generating}
-              onSelectSlide={focusSlide}
-              intro={
-                <ProjectBrief
-                  project={project}
-                  outline={outline.data}
-                  ready={!generating && deck?.status === 'ready'}
-                />
-              }
-            />
-          ) : (
-            <div className="conversation-scroll">
-              <ProjectBrief project={project} outline={outline.data} />
-              <p className="mt-6 text-sm leading-6 text-ink-muted">
-                页面生成后，可以在这里继续修改。
-              </p>
-            </div>
-          )}
-        </>
-      }
-    >
-      <header className="workspace-panel-header">
-        <Monitor className="size-4 shrink-0 text-accent" />
-        <h2 className="min-w-0 flex-1 truncate text-base font-semibold">演示文稿预览</h2>
-        {generating ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={cancel.isPending}
-            onClick={() => cancel.mutate()}
-          >
-            {cancel.isPending ? '正在取消…' : '取消生成'}
-          </Button>
-        ) : (
-          <EditorHeaderActions
-            slides={slides}
-            failed={failed}
-            deckStatus={deck?.status}
-            generatePending={generate.isPending}
-            onContinueGenerate={() => generate.mutate({ regenerateAll: false })}
-            onPresent={() => setPresenting(true)}
-            onExport={() => setExporting(true)}
-            onRegenerateAll={() => generate.mutate({ regenerateAll: true })}
-          />
-        )}
-        <ActiveTaskStopButton projectId={project.id} active={generating} />
-        <PreviewToggle placement="preview" />
-      </header>
-      <div className="flex h-11 shrink-0 items-center gap-4 border-b border-line bg-white px-4 text-sm">
-        {(['preview', 'outline'] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={view === value}
-            onClick={() => setView(value)}
-            className={`h-full border-b-2 px-1 ${view === value ? 'border-ink font-medium' : 'border-transparent text-ink-muted'}`}
-          >
-            {value === 'preview' ? '预览' : '大纲'}
-          </button>
-        ))}
-        <div className="ml-auto flex items-center gap-1">
-          {(
-            [
-              { tab: 'theme', icon: Palette, label: '主题' },
-              { tab: 'layout', icon: LayoutTemplate, label: '版式' },
-              { tab: 'image', icon: ImageIcon, label: '图片' },
-            ] as const
-          ).map(({ tab, icon: Icon, label }) => (
-            <button
-              key={tab}
-              type="button"
-              aria-label={label}
-              title={label}
-              aria-pressed={rail === tab}
-              disabled={!active}
-              onClick={() => {
-                setView('preview')
-                setRelayoutOpen(false)
-                setRail((current) => (current === tab ? null : tab))
-              }}
-              className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 ${rail === tab ? 'bg-surface-soft text-ink' : 'text-ink-muted hover:text-ink'}`}
-            >
-              <Icon className="size-3.5" />
-              <span className="workspace-tool-label">{label}</span>
-            </button>
-          ))}
-          {rail && (
-            <button
-              type="button"
-              className="workspace-icon-button"
-              aria-label="关闭编辑面板"
-              onClick={() => setRail(null)}
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
-      {!generating && images && total > 0 && project.report_brief?.scenario !== 'travel_plan' && (
+  const activity = useExecutionDisclosure(`deck:${project.id}`)
+  const state = generating || generate.isPending ? 'running' : deck?.status === 'ready' ? 'completed' : failed ? 'failed' : deck?.status ?? 'waiting_user'
+  const execution = <ConversationTurn status={state} progress={`正在生成页面，已完成 ${ready} / ${total} 页。`}
+    activity={<ActivityDisclosure status={state} active={generating} open={activity.open} onOpenChange={activity.onOpenChange}>
+      <ol className="space-y-2 text-xs text-ink-muted">{slides.map((slide, index) => <li key={slide.id}>
+        第 {index + 1} 页 · {slide.title} · {slide.status === 'ready' ? '已完成' : slide.status === 'failed' ? '未完成' : slide.status === 'generating' ? '生成中' : '等待生成'}
+        {slide.blocks.flatMap((block) => block.type === 'image' && (block.image_error || block.image_status === 'queued')
+          ? <p key={block.id} className={block.image_error ? 'mt-1 text-negative' : 'mt-1'}>配图：{block.image_error || '任务已提交，等待配图结果。'}</p> : [])}
+      </li>)}</ol>
+    </ActivityDisclosure>}>
+    {generating && <div className="flex flex-wrap items-center gap-3">
+      <Button variant="ghost" size="sm" disabled={cancel.isPending} onClick={() => cancel.mutate()}>{cancel.isPending ? '正在取消…' : '取消生成'}</Button>
+      <ActiveTaskStopButton projectId={project.id} active />
+    </div>}
+    {!generating && (failed > 0 || deck?.status === 'partial') && <Button variant="ghost" size="sm" disabled={generate.isPending} onClick={() => generate.mutate({ regenerateAll: false })}>继续生成未完成页面</Button>}
+    {!generating && images && total > 0 && project.report_brief?.scenario !== 'travel_plan' && (
         <div
           role="status"
           className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-surface px-5 py-1.5 text-sm text-ink-muted"
@@ -330,7 +228,118 @@ export function EditorWorkspace({ project }: { project: ProjectDetail }) {
           {errorMessage(actionError)}
         </p>
       )}
+  </ConversationTurn>
 
+  return (
+    <WorkspaceLayout
+      initialPane="chat"
+      chat={
+        <>
+          <ConversationHeader
+            title={projectTitle(project)}
+            showStatus={false}
+            stage={generating ? 2 : deck?.status === 'ready' ? 3 : 2}
+            busy={generating || generate.isPending}
+            error={!generating && failed > 0}
+            detail={
+              generating
+                ? `已生成 ${ready} / ${total} 页`
+                : failed > 0
+                  ? `${failed} 页生成失败，可重试`
+                  : deck?.status === 'ready'
+                    ? `已生成 ${total} 页，可以编辑和导出`
+                    : '等待生成页面'
+            }
+          />
+          {active ? (
+            <AiEditPanel
+              projectId={project.id}
+              slide={active}
+              locked={generating}
+              onSelectSlide={focusSlide}
+              intro={
+                <>
+                  <ProjectBrief
+                    project={project}
+                    outline={outline.data}
+                    ready={!generating && deck?.status === 'ready'}
+                  />
+                  {execution}
+                  <PptxPreviewActivity projectId={project.id} deck={deck} />
+                </>
+              }
+            />
+          ) : (
+            <ConversationLog projectId={project.id}>
+              <ProjectBrief project={project} outline={outline.data} />
+              {execution}
+              <PptxPreviewActivity projectId={project.id} deck={deck} />
+              <p className="mt-6 text-sm leading-6 text-ink-muted">
+                页面生成后，可以在这里继续修改。
+              </p>
+            </ConversationLog>
+          )}
+        </>
+      }
+    >
+      <header className="workspace-panel-header">
+        <Monitor className="size-4 shrink-0 text-accent" />
+        <h2 className="min-w-0 flex-1 truncate text-base font-semibold">演示文稿预览</h2>
+        <EditorHeaderActions slides={slides} generatePending={generating || generate.isPending}
+          onPresent={() => setPresenting(true)} onExport={() => setExporting(true)}
+          onRegenerateAll={() => generate.mutate({ regenerateAll: true })} />
+        <PreviewToggle placement="preview" />
+      </header>
+      <div className="flex h-11 shrink-0 items-center gap-4 border-b border-line bg-white px-4 text-sm">
+        {(['preview', 'outline'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={view === value}
+            onClick={() => setView(value)}
+            className={`h-full border-b-2 px-1 ${view === value ? 'border-ink font-medium' : 'border-transparent text-ink-muted'}`}
+          >
+            {value === 'preview' ? '预览' : '大纲'}
+          </button>
+        ))}
+        <div className="ml-auto flex items-center gap-1">
+          {(
+            [
+              { tab: 'theme', icon: Palette, label: '主题' },
+              { tab: 'layout', icon: LayoutTemplate, label: '版式' },
+              { tab: 'image', icon: ImageIcon, label: '图片' },
+            ] as const
+          ).map(({ tab, icon: Icon, label }) => (
+            <button
+              key={tab}
+              type="button"
+              aria-label={label}
+              title={label}
+              aria-pressed={rail === tab}
+              disabled={!active}
+              onClick={() => {
+                setView('preview')
+                setRelayoutOpen(false)
+                setRail((current) => (current === tab ? null : tab))
+              }}
+              className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 ${rail === tab ? 'bg-surface-soft text-ink' : 'text-ink-muted hover:text-ink'}`}
+            >
+              <Icon className="size-3.5" />
+              <span className="workspace-tool-label">{label}</span>
+            </button>
+          ))}
+          {rail && (
+            <button
+              type="button"
+              className="workspace-icon-button"
+              aria-label="关闭编辑面板"
+              onClick={() => setRail(null)}
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
       {view === 'outline' && (
         <div className="conversation-scroll space-y-3">
           <h3 className="mb-5 text-lg font-semibold">演示大纲</h3>

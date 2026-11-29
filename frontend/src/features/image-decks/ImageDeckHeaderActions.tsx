@@ -1,4 +1,4 @@
-import { Download, FileText, History, Info, Loader2, MoreHorizontal, Presentation, StickyNote } from 'lucide-react'
+import { Download, FileText, History, Info, MoreHorizontal, Presentation, StickyNote } from 'lucide-react'
 import { PreviewToggle } from '@/components/WorkspaceLayout'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
 
@@ -12,7 +12,7 @@ export interface ImageDeckAction {
 }
 
 export function ImageDeckHeaderActions({
-  exportDisabled, exporting, onExport, moreActions, notesOpen, notesDisabled, onToggleNotes, versionLabel, versionsDisabled, onShowVersions, onShowPageInfo,
+  exportDisabled, onExport, moreActions, notesOpen, notesDisabled, onToggleNotes, versionLabel, versionsDisabled, onShowVersions, onShowPageInfo,
 }: {
   exportDisabled: boolean
   exporting: boolean
@@ -31,7 +31,7 @@ export function ImageDeckHeaderActions({
       <MenuPopover label="导出演示文稿" className="image-deck-export-menu w-64"
         trigger={({ open, toggle }) => <button type="button" aria-label="导出演示文稿" title="导出演示文稿" aria-haspopup="menu" aria-expanded={open}
           disabled={exportDisabled} onClick={toggle} className="workspace-icon-button disabled:opacity-35">
-          {exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+          <Download className="size-4" />
         </button>}>
         {({ close }) => <>
           <MenuItem icon={Presentation} disabled={exportDisabled} hint="包含页面图片与演讲备注" onSelect={() => { close(); onExport('pptx') }}>PowerPoint（.pptx）</MenuItem>

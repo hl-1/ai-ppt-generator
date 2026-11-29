@@ -7,14 +7,12 @@ import { OutlineConversation } from '@/components/ProjectConversation'
 import { EditorWorkspace } from '@/features/deck/EditorWorkspace'
 import { useOutline } from '@/features/outline/api'
 import { OutlineWorkspace } from '@/features/outline/OutlineWorkspace'
-import { OutlineExecutionActivity } from '@/features/outline/OutlineExecutionActivity'
 import { ProposalConversation } from '@/features/outline/ProposalConversation'
 import { INITIAL_REVIEW_STATUS, type OutlineReviewHandle } from '@/features/outline/review'
 import { useProject } from '@/features/projects/api'
 import { ImageDeckWorkspace } from '@/features/image-decks/ImageDeckWorkspace'
 import { SkillSessionConversation } from '@/features/agents/SkillSessionConversation'
 import { skillSession } from '@/features/agents/skillCommands'
-import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 import { WorkbenchHeader } from '@/components/WorkbenchHeader'
 
 /**
@@ -91,12 +89,6 @@ export default function ProjectDetailPage() {
   ) : (
     <WorkspaceLayout
       key={projectId}
-      panelActions={
-        <>
-          <OutlineExecutionActivity project={project.data} onContinue={() => proposalRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
-          <ActiveTaskStopButton projectId={projectId} active={outline.data?.status === 'generating'} />
-        </>
-      }
       chat={
         <OutlineConversation
           project={project.data}
@@ -121,7 +113,7 @@ export default function ProjectDetailPage() {
       /> : <>
         <WorkbenchHeader title={project.data.title} />
         <div className="grid flex-1 place-items-center text-sm text-ink-muted">
-          {outline.data?.status === 'generating' ? '正在整理大纲，完成后在这里预览' : '大纲预览会显示在这里'}
+          大纲预览会显示在这里
         </div>
       </>}
     </WorkspaceLayout>

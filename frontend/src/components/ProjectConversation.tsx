@@ -15,6 +15,7 @@ import { ConversationComposer } from '@/components/ConversationComposer'
 import { skillSession } from '@/features/agents/skillCommands'
 import { ProjectPlanningHistory } from '@/features/agents/ProjectPlanningHistory'
 import { ConversationLog } from '@/components/ConversationLog'
+import { OutlineExecutionActivity } from '@/features/outline/OutlineExecutionActivity'
 
 export function ProjectBrief({
   project,
@@ -47,11 +48,11 @@ export function ProjectBrief({
       : ready
         ? '演示文稿已生成。你可以在右侧预览，或告诉我当前这一页需要怎样调整。'
         : outline.status === 'failed'
-          ? '大纲生成遇到了问题，可以在右上角的「任务进度」查看原因并重试。'
+          ? '大纲生成遇到了问题，可以在对话中的执行记录查看原因并重试。'
           : outline.status === 'cancelled'
-            ? '本次生成已取消，输入材料仍然保留。可以在右上角的「任务进度」重新生成。'
+            ? '本次生成已取消，输入材料仍然保留。可以在对话中重新生成。'
             : outline.status === 'confirmed'
-              ? '大纲已确认。你可以在右侧查看生成进度和页面，完成后继续修改。'
+              ? '大纲已确认。生成进度会在对话中更新，右侧展示页面。'
               : '大纲已经整理好。可以调整标题、要点与顺序，确认后生成 PPT。'
   return (
     <div className="space-y-5">
@@ -226,6 +227,7 @@ export function OutlineConversation({
       <ConversationHeader
         title={projectTitle(project)}
         stage={1}
+        showStatus={false}
         busy={busy || launching}
         error={outline?.status === 'failed' || update.isError || !!confirmError}
         detail={
@@ -247,10 +249,11 @@ export function OutlineConversation({
         }
       />
       <ConversationLog projectId={project.id}>
-        <ProjectBrief project={project} outline={outline} showAssistant={!proposalReady} planning={busy}
+        <ProjectBrief project={project} outline={outline} showAssistant={false} planning={busy}
           currentJobId={outline?.job_id} />
+        <OutlineExecutionActivity project={project} onContinue={() => document.getElementById('current-outline-proposal')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
         {proposalReady && (
-          <div ref={proposalRef} data-conversation-entry={outline.job_id?.startsWith('outline-agent-') ? `run:${outline.job_id.slice('outline-agent-'.length)}` : undefined}>
+          <div id="current-outline-proposal" ref={proposalRef} data-conversation-entry={outline.job_id?.startsWith('outline-agent-') ? `run:${outline.job_id.slice('outline-agent-'.length)}` : undefined}>
             <AssistantMessage>
               <p>已整理 {outline.pages.length} 页大纲。可以在预览里查看和修改，也可以在这里告诉我需要怎样调整。</p>
             </AssistantMessage>

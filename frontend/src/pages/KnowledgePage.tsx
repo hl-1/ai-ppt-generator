@@ -1,3 +1,6 @@
+import { ConversationLog } from '@/components/ConversationLog'
+import { KnowledgeImportActivity } from '@/features/knowledge/KnowledgeImportActivity'
+import { useConversationMutation } from '@/components/conversationTaskContext'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -30,15 +33,7 @@ import {
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 
-const statusLabel: Record<string, string> = {
-  queued: '等待处理',
-  parsing: '正在解析',
-  indexing: '建立索引',
-  ready: '可检索',
-  partial: '部分可检索',
-  failed: '处理失败',
-  cancelled: '已取消',
-}
+
 const supported =
   '.txt,.md,.markdown,.docx,.pdf,.xlsx,.pptx,.html,.htm,.tex,.latex'
 const field =
@@ -71,6 +66,20 @@ export default function KnowledgePage() {
       )
         ? 2000
         : false,
+  })
+  const processing = useQuery({
+    queryKey: ['knowledge-processing', activeSpace], enabled: !!activeSpace,
+    queryFn: async () => {
+      const records: KnowledgeItem[] = []
+      let next: number | undefined | null = 0
+      while (next !== undefined && next !== null) {
+        const page = await knowledgeApi.items(activeSpace, '', '', '', next)
+        records.push(...page.items)
+        next = page.next_offset
+      }
+      return records.filter((item) => !!item.job_id)
+    },
+    refetchInterval: (query) => query.state.data?.some((item) => ['queued', 'parsing', 'indexing'].includes(item.status)) ? 2000 : false,
   })
   const [selected, setSelected] = useState<string[]>([])
   const [newSpace, setNewSpace] = useState('')
@@ -144,7 +153,7 @@ export default function KnowledgePage() {
       void cache.invalidateQueries({ queryKey: ['knowledge-spaces'] })
     },
   })
-  const ingest = useMutation({
+  const ingest = useConversationMutation({
     mutationFn: async (files: File[] | string) => {
       setImportError('')
       setNotice('')
@@ -181,6 +190,7 @@ export default function KnowledgePage() {
       return failures.length === 0
     },
     onSuccess: (success) => {
+      void cache.invalidateQueries({ queryKey: ['knowledge-processing'] })
       void refresh()
       if (success) {
         setText('')
@@ -188,7 +198,7 @@ export default function KnowledgePage() {
       }
     },
     onError: (e) => setImportError(errorMessage(e)),
-  })
+  }, '提交知识资料', '资料提交已处理，解析与索引状态见资料处理记录。')
   const edit = useMutation({
     mutationFn: () =>
       knowledgeApi.edit(editing!.id, {
@@ -230,6 +240,7 @@ export default function KnowledgePage() {
       kind: string
     }) => {
       if (kind === 'retry') await knowledgeApi.retry(item.job_id!)
+      void cache.invalidateQueries({ queryKey: ['knowledge-processing'] })
       if (kind === 'remove')
         await knowledgeApi.removeFromSpace(activeSpace, item.id)
       if (kind === 'delete') await knowledgeApi.remove(item.id)
@@ -390,6 +401,13 @@ export default function KnowledgePage() {
               </p>
             </div>
           )}
+          {!!activeSpace && <section aria-label="资料处理对话" className="flex max-h-96 flex-col rounded-xl border border-line bg-surface">
+            <ConversationLog projectId={`knowledge-imports:${activeSpace}`}>
+              <h2 className="text-sm font-medium">资料处理记录</h2>
+              {processing.data?.map((item) => <KnowledgeImportActivity key={item.job_id} item={item} disabled={action.isPending} onRetry={() => action.mutate({ item, kind: 'retry' })} />)}
+              {processing.error && <p role="alert" className="text-sm text-negative">{errorMessage(processing.error)}</p>}
+            </ConversationLog>
+          </section>}
           {!!activeSpace && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -713,7 +731,7 @@ export default function KnowledgePage() {
                                     : 'text-positive'
                               }
                             >
-                              {statusLabel[item.status] || item.status}
+                              {item.published_version_id ? '可检索' : '未发布'}
                             </span>
                             {item.published_version &&
                               item.published_version !==
@@ -726,11 +744,6 @@ export default function KnowledgePage() {
                               <span key={t}>#{t}</span>
                             ))}
                           </div>
-                          {item.error && (
-                            <p className="mt-2 text-xs text-negative">
-                              {item.error}
-                            </p>
-                          )}
                           {item.warnings.length > 0 && (
                             <details className="mt-2 text-xs text-ink-muted">
                               <summary className="cursor-pointer">
@@ -782,16 +795,6 @@ export default function KnowledgePage() {
                           <FilePlus2 className="size-3.5" />
                           更新版本
                         </button>
-                        {item.status === 'failed' && (
-                          <button
-                            className={button}
-                            onClick={() =>
-                              action.mutate({ item, kind: 'retry' })
-                            }
-                          >
-                            重试
-                          </button>
-                        )}
                         <button
                           className={button}
                           onClick={() => setConfirm({ item, kind: 'remove' })}

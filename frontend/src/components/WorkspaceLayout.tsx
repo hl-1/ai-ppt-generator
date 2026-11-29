@@ -13,15 +13,11 @@ import {
 import { SidebarToggle } from '@/components/AppShell'
 import { cn } from '@/lib/utils'
 import { WorkspaceContext, type WorkspacePane } from './workspaceContext'
+import { useConversationTasks } from './conversationTaskContext'
 
 const CHAT_WIDTH_KEY = 'aippt.workspace.chat-width'
 const PREVIEW_OPEN_KEY = 'aippt.workspace.preview-open'
 const MOBILE_WORKSPACE = '(max-width: 767px)'
-export function WorkspaceHeaderActions({ placement }: { placement: WorkspacePane }) {
-  const workspace = useContext(WorkspaceContext)
-  return workspace?.visibleActionPane === placement ? workspace.panelActions : null
-}
-
 export function PreviewToggle({ placement = 'chat', showLabel = false, onToggle }: { placement?: 'chat' | 'preview'; showLabel?: boolean; onToggle?: () => void }) {
   const workspace = useContext(WorkspaceContext)
   if (!workspace || !workspace.previewAvailable || (placement === 'chat' && workspace.previewOpen)) return null
@@ -57,7 +53,6 @@ export function WorkspaceLayout({
   chat,
   children,
   header,
-  panelActions,
   initialPane = 'chat',
   chatLabel = '对话',
   paneRequest,
@@ -67,7 +62,6 @@ export function WorkspaceLayout({
   chat: ReactNode
   children: ReactNode
   header?: ReactNode
-  panelActions?: ReactNode
   initialPane?: WorkspacePane
   chatLabel?: string
   paneRequest?: { pane: WorkspacePane; key: number }
@@ -75,6 +69,8 @@ export function WorkspaceLayout({
   previewLabel?: string
 }) {
   const [pane, setPane] = useState(initialPane)
+  const { revision } = useConversationTasks()
+  useEffect(() => { if (revision) setPane('chat') }, [revision])
   const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_WORKSPACE).matches)
   useEffect(() => {
     const media = window.matchMedia(MOBILE_WORKSPACE)
@@ -221,7 +217,6 @@ export function WorkspaceLayout({
         previewOpen: previewAvailable && previewOpen,
         previewAvailable,
         visibleActionPane: previewAvailable && (mobile ? pane === 'preview' : previewOpen) ? 'preview' : 'chat',
-        panelActions,
         showChat: () => setPane('chat'),
         togglePreview: () => {
           focusPreviewToggle.current = true
@@ -319,7 +314,6 @@ export function ConversationHeader({
         {badge && <span className="rounded-md bg-surface-soft px-1.5 py-1 text-[12px] text-ink-muted">
           {badge}
         </span>}
-        <WorkspaceHeaderActions placement="chat" />
         <WorkbenchReturn />
         <PreviewToggle />
       </header>

@@ -195,9 +195,9 @@ export function WorkspaceFilePreview({ artifacts, selected, removed, running, do
         <OriginalPreview key={selected.key} artifact={selected} line={line} />
       ) : (
         <div className="flex max-w-sm flex-col items-center gap-3 p-5 text-center text-ink-muted">
-          {!selected && running && !removed ? <Loader2 aria-hidden="true" className="size-6 animate-spin" /> : <FileText aria-hidden="true" className="size-8 opacity-35" />}
+          <FileText aria-hidden="true" className="size-8 opacity-35" />
           <p className="text-sm">
-            {selected ? '此文件还没有页面预览。' : removed ? '文件已移入恢复区。' : running ? '正在处理文件，结果将在这里显示。' : '文件结果将在这里显示。'}
+            {selected ? '此文件还没有页面预览。' : removed ? '文件已移入恢复区。' : '文件结果将在这里显示。'}
           </p>
           {selected && onRender && ['docx', 'pptx', 'xlsx'].includes(selected.format) &&
             <button type="button" disabled={running} className="rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface-soft disabled:opacity-40"

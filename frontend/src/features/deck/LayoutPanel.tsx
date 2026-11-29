@@ -1,4 +1,5 @@
-import { Check, Loader2, Unlock } from 'lucide-react'
+import { Check, Unlock } from 'lucide-react'
+import { ConversationProcessPortal } from '@/components/ConversationTasks'
 import {
   useSlideLayouts,
   useSwitchSlideLayout,
@@ -41,11 +42,7 @@ export function LayoutPanel({
           onClick={() => unlockFlex.mutate({ revision: slide.revision })}
           className="flex items-center gap-2 rounded-xl border border-dashed border-accent/40 bg-accent-soft/40 px-3.5 py-3 text-left transition-colors hover:border-accent hover:bg-accent-soft disabled:opacity-50"
         >
-          {unlockFlex.isPending ? (
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-accent" />
-          ) : (
-            <Unlock className="size-3.5 shrink-0 text-accent" />
-          )}
+          <Unlock className="size-3.5 shrink-0 text-accent" />
           <span>
             <span className="block text-[13px] font-medium text-accent">自由编辑此页</span>
             <span className="mt-0.5 block text-xs leading-relaxed text-ink-muted">
@@ -71,15 +68,11 @@ export function LayoutPanel({
         />
       )}
 
-      {layouts.isPending && (
-        <p className="flex items-center gap-2 text-[13px] text-ink-muted">
-          <Loader2 className="size-3.5 animate-spin" />
-          正在读取可用版式…
-        </p>
-      )}
+      <ConversationProcessPortal>
       {layouts.isError && (
         <p className="text-[13px] text-negative">{errorMessage(layouts.error, '版式列表加载失败')}</p>
       )}
+      </ConversationProcessPortal>
 
       {!isFlex &&
         options.map((candidate) => {
@@ -113,16 +106,6 @@ export function LayoutPanel({
           )
         })}
 
-      {switchLayout.isError && (
-        <p role="alert" className="text-xs text-negative">
-          {errorMessage(switchLayout.error, '切换失败')}
-        </p>
-      )}
-      {unlockFlex.isError && (
-        <p role="alert" className="text-xs text-negative">
-          {errorMessage(unlockFlex.error, '解锁失败')}
-        </p>
-      )}
     </div>
   )
 }

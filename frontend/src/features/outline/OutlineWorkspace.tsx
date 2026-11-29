@@ -1,3 +1,4 @@
+import { ConversationProcessPortal } from '@/components/ConversationTasks'
 import { projectTitle } from '@/features/projects/title'
 import { Check, GripVertical, Loader2, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import {
@@ -250,14 +251,14 @@ function OutlineEditor({
             </section>
           )}
 
-          {actionError && (
+          {actionError && <ConversationProcessPortal>
             <p
               role="alert"
               className="mb-4 rounded-xl bg-negative/8 px-4 py-3 text-[15px] text-negative"
             >
               {actionErrorMessage}
             </p>
-          )}
+          </ConversationProcessPortal>}
 
           {blueprint && (
             <section className="mb-5 rounded-2xl border border-line bg-surface p-5">
@@ -299,7 +300,7 @@ function OutlineEditor({
             </section>
           )}
 
-          {skillMode && outline.content_preparation?.status && (
+          {skillMode && outline.content_preparation?.status && <ConversationProcessPortal>
             <p role="status" className="mb-3 text-sm text-ink-muted">
               {dirty
                 ? '大纲已修改，保存后会重新检查相关文案。'
@@ -309,7 +310,7 @@ function OutlineEditor({
                     ? `正在准备文案与讲稿，已通过分组审核 ${outline.content_preparation.prepared_pages}/${pages.length} 页，随后核对跨页关系。`
                     : '文案与讲稿仍待检查，生成图片前会继续审核。'}
             </p>
-          )}
+          </ConversationProcessPortal>}
 
           <ol className="flex flex-col gap-3">
             {pages.map((page, index) => (

@@ -1,4 +1,4 @@
-import { Loader2, Sparkles } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 
 export function EmptyStage({ pending, onGenerate }: { pending: boolean; onGenerate: () => void }) {
@@ -11,7 +11,7 @@ export function EmptyStage({ pending, onGenerate }: { pending: boolean; onGenera
           生成过程中就能编辑，完成一页显示一页。
         </p>
         <Button className="mt-5" disabled={pending} onClick={onGenerate}>
-          {pending ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+          <Sparkles className="size-4" />
           生成 PPT
         </Button>
       </div>

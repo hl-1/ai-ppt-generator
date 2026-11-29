@@ -1,36 +1,23 @@
-import { Download, MoreHorizontal, Play, RefreshCw } from 'lucide-react'
+import { Download, MoreHorizontal, Play } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
-import { cn } from '@/lib/utils'
 import type { DeckSlide } from '@/features/deck/types'
 
 export function EditorHeaderActions({
   slides,
-  failed,
-  deckStatus,
   generatePending,
-  onContinueGenerate,
   onPresent,
   onExport,
   onRegenerateAll,
 }: {
   slides: DeckSlide[]
-  failed: number
-  deckStatus: string | undefined
   generatePending: boolean
-  onContinueGenerate: () => void
   onPresent: () => void
   onExport: () => void
   onRegenerateAll: () => void
 }) {
   return (
     <>
-      {(deckStatus === 'partial' || failed > 0) && (
-        <Button variant="ghost" size="sm" disabled={generatePending} onClick={onContinueGenerate}>
-          <RefreshCw className={cn('size-3.5', generatePending && 'animate-spin')} />
-          继续生成
-        </Button>
-      )}
       <Button
         variant="ghost"
         size="sm"

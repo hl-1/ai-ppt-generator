@@ -1,10 +1,9 @@
-import { Loader2, RefreshCw, Undo2, X } from 'lucide-react'
+import { RefreshCw, Undo2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useProposeRelayout } from '@/features/deck/api'
 import { getSlideSaveHandlers } from '@/features/deck/slideSaveBridge'
 import type { DeckSlide, RelayoutCandidate, RelayoutProposal } from '@/features/deck/types'
 import { toRenderSlide } from '@/features/deck/types'
-import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import type { FlexContainer } from '@/render/flexLayout'
 import { SlideThumbnail } from '@/render/SlideView'
@@ -119,17 +118,6 @@ export function RelayoutDock({
       </div>
 
       <div className="scrollbar-slim flex-1 space-y-3 overflow-y-auto p-3">
-        {propose.isPending && !proposal && (
-          <p className="flex items-center gap-2 px-1 py-6 text-[13px] text-ink-muted">
-            <Loader2 className="size-3.5 animate-spin" />
-            正在生成排布…
-          </p>
-        )}
-        {propose.isError && (
-          <p role="alert" className="text-xs text-negative">
-            {errorMessage(propose.error, '生成排布失败')}
-          </p>
-        )}
         {originalTree && (
           <CandidateCard
             label="当前"
@@ -163,11 +151,7 @@ export function RelayoutDock({
           onClick={showMore}
           className="flex w-full items-center justify-center gap-2 rounded-xl border border-line px-3 py-2.5 text-[13px] text-ink-soft transition-colors hover:bg-surface-soft disabled:opacity-50"
         >
-          {propose.isPending ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <RefreshCw className="size-3.5" />
-          )}
+          <RefreshCw className="size-3.5" />
           显示更多
         </button>
       </div>

@@ -9,7 +9,6 @@ import {
   AssistantMessage,
   ConversationHeader,
   PreviewToggle,
-  WorkspaceHeaderActions,
   WorkspaceLayout,
 } from '@/components/WorkspaceLayout'
 import { Button } from '@/components/ui/Button'
@@ -112,23 +111,6 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
 
   return (
     <WorkspaceLayout
-      panelActions={
-        <>
-          {generating && <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-8 shrink-0 rounded-md px-2.5 text-xs"
-            aria-label="取消拟定方案"
-            disabled={cancel.isPending}
-            onClick={() => cancel.mutate()}
-          >
-            {cancel.isPending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : <X aria-hidden="true" className="size-3.5" />}
-            取消
-          </Button>}
-          <ActiveTaskStopButton projectId={project.id} active={generating} />
-        </>
-      }
       chat={
         <>
           <ConversationHeader
@@ -150,6 +132,21 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
             <AssistantMessage>
               <ConversationTurn status={preparation?.status ?? (busy ? 'running' : 'completed')} progress={preparation?.progress}
                 activity={preparation && <AgentActivity projectId={project.id} run={preparation} />}>
+        <>
+          {generating && <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 shrink-0 rounded-md px-2.5 text-xs"
+            aria-label="取消拟定方案"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+          >
+            {cancel.isPending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : <X aria-hidden="true" className="size-3.5" />}
+            取消
+          </Button>}
+          <ActiveTaskStopButton projectId={project.id} active={generating} />
+        </>
               {busy ? (
                 <div role="status">
                   <p>收到，我先结合材料建议页数与结构。方案出来后，你可以在这里继续调整。</p>
@@ -258,7 +255,6 @@ export function ProposalConversation({ project }: { project: ProjectDetail }) {
       <header className="workspace-panel-header">
         <Monitor className="size-4.5 shrink-0 text-accent" />
         <h2 className="min-w-0 flex-1 truncate text-base font-semibold">演示文稿预览</h2>
-        <WorkspaceHeaderActions placement="preview" />
         <PreviewToggle placement="preview" />
       </header>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-8 py-10">

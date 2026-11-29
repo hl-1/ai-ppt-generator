@@ -1,6 +1,6 @@
 import { ListTree } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { PreviewToggle, WorkspaceHeaderActions } from '@/components/WorkspaceLayout'
+import { PreviewToggle } from '@/components/WorkspaceLayout'
 
 /** 大纲预览顶栏，项目切换由外层历史导航负责。 */
 export function WorkbenchHeader({
@@ -24,7 +24,6 @@ export function WorkbenchHeader({
       </div>
 
       <div className="ml-auto flex items-center gap-2">{children}</div>
-      <WorkspaceHeaderActions placement="preview" />
       <PreviewToggle placement="preview" />
     </header>
   )

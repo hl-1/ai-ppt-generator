@@ -5,6 +5,7 @@ import { ConversationTurn } from '@/components/ConversationTurn'
 import { ProjectBrief } from '@/components/ProjectConversation'
 import { Button } from '@/components/ui/Button'
 import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
+import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 import { AgentActivity } from '@/features/agents/AgentActivity'
 import { ConversationComposer } from '@/components/ConversationComposer'
 import { runIsActive, type AgentRun } from '@/features/agents/api'
@@ -38,8 +39,10 @@ export function ImageDeckConversation({
   recoveryRunId,
   recoveryCard,
   confirmation,
+  taskDetails,
 }: {
   project: ProjectDetail
+  taskDetails?: ReactNode
   pages: ImagePage[]
   page?: ImagePage
   runs: AgentRun[]
@@ -131,7 +134,7 @@ export function ImageDeckConversation({
                 </div>
               </div>
               <ConversationTurn status={run.status} progress={run.progress} activity={<AgentActivity key={run.id} projectId={project.id} run={run} />}>
-              {!runIsActive(run) && <p
+              {!runIsActive(run) && !(run.id === recoveryRunId && recoveryCard) && <p
                 className={cn(
                   'flex items-start gap-2 text-sm leading-6',
                   run.error ? 'text-negative' : 'text-ink-soft',
@@ -139,7 +142,7 @@ export function ImageDeckConversation({
               >
                 <span className="min-w-0 whitespace-pre-wrap break-words">{response}</span>
               </p>}
-              {run.error && run.error.length > 100 && <details className="text-xs leading-6 text-ink-muted">
+              {run.error && run.error.length > 100 && !(run.id === recoveryRunId && recoveryCard) && <details className="text-xs leading-6 text-ink-muted">
                 <summary className="cursor-pointer">查看详细原因</summary>
                 <div className="max-h-48 overflow-auto break-words">{reviewReasons([run.error]).map((reason) => <p key={reason}>{reason}</p>)}</div>
               </details>}
@@ -166,6 +169,8 @@ export function ImageDeckConversation({
             {error}
           </p>
         )}
+        {taskDetails}
+        <ActiveTaskStopButton projectId={project.id} />
       </ConversationLog>
       {confirmation}
       {page && (

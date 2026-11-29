@@ -1,3 +1,5 @@
+import { ConversationProcessPortal } from '@/components/ConversationTasks'
+import { useConversationMutation } from '@/components/conversationTaskContext'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Loader2, RefreshCw, Settings2 } from 'lucide-react'
 import { useState } from 'react'
@@ -67,10 +69,10 @@ export function TravelPanel({ project, locked = false }: { project: ProjectDetai
     queryFn: () => request<Research | null>(`/projects/${project.id}/travel/research`),
     refetchInterval: (result) => ['queued', 'researching'].includes(result.state.data?.status ?? '') ? 1500 : false,
   })
-  const refresh = useMutation({
+  const refresh = useConversationMutation({
     mutationFn: () => request(`/projects/${project.id}/travel/refresh`, { method: 'POST' }),
     onSuccess: () => { void client.invalidateQueries({ queryKey: key }) },
-  })
+  }, '提交旅行资料查询', '查询已提交，资料处理进度会在对话中更新。')
   const booking = useMutation({
     mutationFn: ({ id, status }: { id: string; status: 'pending' | 'completed' | 'failed' }) => request<Research>(`/projects/${project.id}/travel/bookings/${id}`, {
       method: 'PATCH', body: JSON.stringify({ user_status: status }),
@@ -95,7 +97,7 @@ export function TravelPanel({ project, locked = false }: { project: ProjectDetai
           <Settings2 className="size-4" />调整条件
         </Button>}
         {!locked && <Button size="sm" variant="ghost" disabled={running || refresh.isPending || editing} onClick={() => refresh.mutate()}>
-          <RefreshCw className={`size-4 ${running || refresh.isPending ? 'animate-spin' : ''}`} />刷新资料
+          <RefreshCw className="size-4" />刷新资料
         </Button>}
       </div>
       {editing && <>
@@ -104,10 +106,11 @@ export function TravelPanel({ project, locked = false }: { project: ProjectDetai
           onSuccess: () => { setEditing(false); void client.invalidateQueries({ queryKey: key }) },
         })}><Check className="size-4" />保存条件</Button>
       </>}
-      {running && <div className="mt-4" aria-live="polite">
+      {running && <ConversationProcessPortal><div className="mt-4" aria-live="polite">
         <p className="flex items-center gap-2 text-sm text-ink-muted"><Loader2 className="size-4 animate-spin" />{research.stage}</p>
         <progress className="mt-2 h-2 w-full accent-accent" value={research.progress} max={100} />
-      </div>}
+      </div></ConversationProcessPortal>}
+      <ConversationProcessPortal>
       {research?.stale && <p role="status" className="mt-3 text-sm text-warning">资料已失效，请刷新资料并重新生成大纲。</p>}
       {research?.status === 'failed' && <p role="alert" className="mt-3 text-sm text-negative">查询未完成：{research.stage}</p>}
       {error && <p role="alert" className="mt-3 text-sm text-negative">{errorMessage(error)}</p>}
@@ -121,6 +124,7 @@ export function TravelPanel({ project, locked = false }: { project: ProjectDetai
       {!!research?.data.issues?.length && <div role="status" className="mt-4 space-y-2 border-l-2 border-warning pl-3">
         {research.data.issues.map((issue, index) => <div key={`${issue.code}-${index}`}><p className="text-xs text-warning">{issue.stage}：{issue.message}</p><p className="mt-1 text-xs text-ink-muted">{issue.action}</p></div>)}
       </div>}
+      </ConversationProcessPortal>
       {research && !research.stale && !!research.data.videos?.length && <details className="mt-4 text-sm" open>
         <summary className="cursor-pointer font-medium">视频攻略 · {videos.length} 条候选 · {eligibleVideos} 条达标 · {adviceVideos} 条提取到建议</summary>
         <ul className="mt-3 divide-y divide-line">

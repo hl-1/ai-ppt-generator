@@ -1,30 +1,33 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useConversationMutation } from '@/components/conversationTaskContext'
+import { ConversationTurn } from '@/components/ConversationTurn'
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { request, requestBinary } from '@/api/client'
 import { Button } from '@/components/ui/Button'
 import { errorMessage } from '@/lib/errors'
 import type { Deck } from './types'
+import { pptxPreviewKey, usePptxPreview, type PptxPreviewResult } from './api'
 
-type Preview = {
-  status: 'missing' | 'queued' | 'rendering' | 'ready' | 'failed' | 'unavailable'
-  fingerprint: string
-  page_count: number
-  message?: string
+export function PptxPreviewActivity({ projectId, deck }: { projectId: string; deck?: Deck }) {
+  const query = usePptxPreview(projectId, deck)
+  const result = query.data
+  if (!result || ['missing', 'unavailable'].includes(result.status)) return null
+  const active = ['queued', 'rendering'].includes(result.status)
+  return <ConversationTurn status={active ? 'running' : result.status === 'ready' ? 'completed' : 'failed'} progress="正在生成实际 PPTX 页面预览。">
+    {!active && <p className="text-sm text-ink-soft">{result.status === 'ready' ? `PPTX 预览已完成，共 ${result.page_count} 页。` : result.message || 'PPTX 预览生成失败，可重新打开导出面板重试。'}</p>}
+    {query.error && <p role="alert" className="text-sm text-negative">{errorMessage(query.error)}</p>}
+  </ConversationTurn>
 }
 
 export function PptxPreview({ projectId, deck }: { projectId: string; deck: Deck }) {
   const client = useQueryClient()
-  const key = ['pptx-preview', projectId, deck] as const
+  const key = pptxPreviewKey(projectId, deck)
   const [page, setPage] = useState(1)
-  const query = useQuery({
-    queryKey: key,
-    queryFn: () => request<Preview>(`/projects/${projectId}/deck/preview`),
-    refetchInterval: (q) => ['queued', 'rendering'].includes(q.state.data?.status ?? '') ? 2000 : false,
-  })
-  const generate = useMutation({
-    mutationFn: () => request<Preview>(`/projects/${projectId}/deck/preview`, { method: 'POST' }),
+  const query = usePptxPreview(projectId, deck)
+  const generate = useConversationMutation({
+    mutationFn: () => request<PptxPreviewResult>(`/projects/${projectId}/deck/preview`, { method: 'POST' }),
     onSuccess: (result) => { client.setQueryData(key, result); setPage(1) },
-  })
+  }, '提交 PPTX 预览任务', '预览任务已提交，处理进度会在对话中更新。')
   const result = query.data
   const busy = generate.isPending || result?.status === 'queued' || result?.status === 'rendering'
   const count = result?.page_count ?? 0
@@ -34,7 +37,7 @@ export function PptxPreview({ projectId, deck }: { projectId: string; deck: Deck
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold">实际 PPTX 预览</h3>
         <Button size="sm" disabled={busy || result?.status === 'unavailable'} onClick={() => generate.mutate()}>
-          {busy ? '正在生成…' : result?.status === 'ready' ? '检查当前版本' : '生成预览'}
+          {result?.status === 'ready' ? '检查当前版本' : '生成预览'}
         </Button>
       </div>
       <p className="mt-2 text-xs text-ink-muted">

@@ -1,3 +1,5 @@
+import { ConversationLog } from '@/components/ConversationLog'
+import { ConversationTurn } from '@/components/ConversationTurn'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowLeft, FolderOpen, RefreshCw, ShieldCheck, Trash2, Undo2 } from 'lucide-react'
@@ -80,7 +82,7 @@ export default function LocalFilesPage() {
     </header>
     {error && <p role="alert" className="border-b border-line bg-negative/8 px-6 py-3 text-sm text-negative">{error}</p>}
     {notice && <p role="status" className="border-b border-line px-6 py-3 text-sm text-accent">{notice}</p>}
-    <div className="grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)_340px] max-[1100px]:grid-cols-[220px_minmax(0,1fr)]">
+    <div className="grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)] max-[1100px]:grid-cols-[220px_minmax(0,1fr)]">
       <aside className="overflow-y-auto border-r border-line bg-surface p-4">
         <h2 className="mb-3 font-medium">授权目录</h2>
         <div className="mb-4 space-y-2 text-sm">
@@ -127,9 +129,8 @@ export default function LocalFilesPage() {
         {preview && <div className="mt-6 rounded-xl border border-line bg-surface p-4"><div className="mb-4 flex justify-between gap-4"><h3 className="font-medium">{preview.name}</h3><button type="button" onClick={() => setPreview(undefined)} className="text-sm text-ink-muted">关闭</button></div>
           {preview.text !== undefined ? <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words text-sm">{preview.text}</pre> : preview.mime === 'application/pdf' ? <iframe sandbox="" title={preview.name} src={preview.url} className="h-[60vh] w-full" /> : <img src={preview.url} alt={preview.name} className="max-h-[60vh] max-w-full object-contain" />}
         </div>}
-        <div className="mt-8 hidden max-[1100px]:block"><History operations={operations} busy={busy} run={act} /></div>
+        <div className="mt-8"><ConversationLog projectId="local-file-operations"><History operations={operations} busy={busy} run={act} /></ConversationLog></div>
       </section>
-      <aside className="overflow-y-auto border-l border-line bg-surface p-4 max-[1100px]:hidden"><History operations={operations} busy={busy} run={act} /></aside>
     </div>
   </main>
 }
@@ -137,7 +138,7 @@ export default function LocalFilesPage() {
 function History({ operations, busy, run }: { operations: Operation[]; busy: boolean; run: (action: () => Promise<unknown>) => Promise<void> }) {
   return <><h2 className="mb-2 font-medium">本地恢复与执行记录</h2><p className="mb-5 text-xs leading-5 text-ink-muted">当前设备的记录可在离线时核对和恢复。恢复前需重新确认目录，已有文件会保留。</p>
     {operations.length === 0 && <p className="text-sm text-ink-muted">暂无文件操作</p>}
-    {operations.map(op => <article key={op.id} className="mb-4 rounded-lg border border-line p-3">
+    {operations.map(op => <article key={op.id} data-conversation-entry={`local:${op.id}`} className="mb-4 rounded-lg border border-line p-3"><ConversationTurn status={op.state === 'awaiting_approval' ? 'waiting_user' : active(op) ? 'running' : op.state === 'committed' ? 'completed' : op.state} progress={states[op.state]}>
       <p className="text-sm font-medium">{op.action.restore_of || op.action.restores ? '恢复文件' : op.action.operation === 'delete' ? '移入恢复区' : '保存文件'} · {states[op.state] ?? op.state}</p>
       <p className="my-2 break-all text-xs text-ink-soft">{op.action.path}</p>
       <p className="text-xs text-ink-muted">{new Date(op.created * 1000).toLocaleString()}</p>
@@ -150,7 +151,7 @@ function History({ operations, busy, run }: { operations: Operation[]; busy: boo
         </>}
       </div>
       <LocalActivity operation={op} />
-    </article>)}
+    </ConversationTurn></article>)}
   </>
 }
 function LocalActivity({ operation }: { operation: Operation }) {

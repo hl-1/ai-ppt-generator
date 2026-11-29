@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   Copy,
-  Loader2,
   Lock,
   MoreVertical,
   Plus,
@@ -181,7 +180,6 @@ function FilmstripItem({
         <span className="min-w-0 flex-1 truncate text-[13px] text-ink-soft">
           {slideDisplayTitle(slide)}
         </span>
-        {slide.status === 'generating' && <Loader2 className="size-3 animate-spin text-accent" />}
         {edited && (
           <span title="已人工修改，AI 不会覆盖" className="text-ink-muted">
             <Lock className="size-3" />
@@ -202,8 +200,8 @@ function FilmstripItem({
           onClick={() => retry.mutate(slide.id)}
           className="mt-1 flex w-full items-center justify-center gap-1 rounded-md bg-negative/8 py-1 text-[13px] text-negative transition-colors hover:bg-negative/15 disabled:opacity-50"
         >
-          <RotateCw className={cn('size-3', retry.isPending && 'animate-spin')} />
-          {retry.isPending ? '重试中…' : '重试这一页'}
+          <RotateCw className="size-3" />
+          重试这一页
         </button>
       )}
     </div>
@@ -295,17 +293,16 @@ function Placeholder({ status }: { status: DeckSlide['status'] }) {
     )
   }
 
-  const pulse = status === 'generating'
   return (
     <div className="flex h-full flex-col justify-end gap-1.5 bg-surface-soft p-3">
       <span
         className={cn(
           'h-1.5 w-1/2 rounded-full',
-          pulse ? 'animate-pulse bg-accent/40' : 'bg-line-strong',
+          'bg-line-strong',
         )}
       />
-      <span className={cn('h-1 w-4/5 rounded-full bg-line', pulse && 'animate-pulse')} />
-      <span className={cn('h-1 w-3/5 rounded-full bg-line', pulse && 'animate-pulse')} />
+      <span className="h-1 w-4/5 rounded-full bg-line" />
+      <span className="h-1 w-3/5 rounded-full bg-line" />
     </div>
   )
 }

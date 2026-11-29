@@ -1,3 +1,6 @@
+import { ConversationProcessPanel, ConversationProcessPortal } from '@/components/ConversationTasks'
+import { Button } from '@/components/ui/Button'
+import { useConversationMutation } from '@/components/conversationTaskContext'
 import { projectTitle } from '@/features/projects/title'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Loader2, Maximize2, Minimize2, Scan, StickyNote } from 'lucide-react'
@@ -10,7 +13,6 @@ import { ImageDeckNotes } from './ImageDeckNotes'
 import { ImageDeckFilmstrip } from './ImageDeckFilmstrip'
 import { ImageDeckProjectHeader } from './ImageDeckProjectHeader'
 import { useAgentRecovery, useAgentRuns } from '@/features/agents/api'
-import { ActiveTaskStopButton } from '@/features/agents/ForceStopButton'
 import { AgentRunDetails } from '@/features/agents/AgentRunDetails'
 import { skillSession } from '@/features/agents/skillCommands'
 import { useOutline, useUnconfirmOutline } from '@/features/outline/api'
@@ -50,6 +52,9 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const [showPageInfo, setShowPageInfo] = useState(false)
   const [showRecoveryDetails, setShowRecoveryDetails] = useState(false)
   const [confirmationRunId, setConfirmationRunId] = useState<string | null>(null)
+  useEffect(() => {
+    if (showRecoveryDetails || confirmationRunId) setPaneRequest((previous) => ({ pane: 'chat', key: (previous?.key ?? 0) + 1 }))
+  }, [showRecoveryDetails, confirmationRunId])
   const [fullscreen, setFullscreen] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [notesDrafts, setNotesDrafts] = useState<Record<string, string>>({})
@@ -150,6 +155,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     onSuccess: refresh,
   })
   const launch = (mode: 'sample' | 'all' | 'slide' | 'repair' | 'edit' | 'review', regenerateAll = false, samplePlanning: 'standard' | 'combined' = mode === 'sample' && state?.fast_sample_available ? 'combined' : 'standard', reviewAll = false, targetPageId?: string) => {
+    showPane('chat')
     const slideId = targetPageId ?? page?.id
     generate.mutate(
       {
@@ -177,7 +183,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       },
     )
   }
-  const exporter = useMutation({
+  const exporter = useConversationMutation({
     mutationFn: async (format: 'pptx' | 'pdf') => {
       const response = await requestBinary(
         `/projects/${project.id}/image-deck/export?format=${format}`,
@@ -189,7 +195,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       anchor.click()
       setTimeout(() => URL.revokeObjectURL(url), 10000)
     },
-  })
+  }, '导出演示文稿', '文件已生成，已开始下载。')
   const busy = active || starting || action.isPending || unconfirm.isPending || resume.isPending || generate.isPending
   const sampleNeeded =
     project.presentation?.sample_required && !state?.auto_complete && (!state?.sample_approved || state.stale)
@@ -243,7 +249,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   }
   const recoveryCard = failedRun ? <ImageRunRecovery run={failedRun} recovery={recovery.data}
     error={resume.error || recovery.error ? errorMessage(resume.error ?? recovery.error) : undefined}
-    onShowDetails={() => void showDialog(setShowRecoveryDetails)} /> : undefined
+    onShowDetails={recoveryDetailsOnly ? undefined : () => void showDialog(setShowRecoveryDetails)} /> : undefined
   const activeProgress = run ? imageRunProgress(run, now, delivery?.submitted_at) : '任务已排队，正在生成…'
   const statusText = starting
     ? '正在启动图片生成…'
@@ -396,7 +402,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   return (
     <>
       <WorkspaceLayout
-        initialPane="preview"
+        initialPane="chat"
         paneRequest={paneRequest}
         chatLabel="对话"
         header={
@@ -405,14 +411,21 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
             detail={detail} primary={primary} secondary={secondary}
             moreActions={moreActions.filter((item) => !pageActionLabels.has(item.label))}
             runs={(runs.data ?? []).filter((item) => item.skill_name === project.generation_method)}
+
+          />
+        }
+        chat={
+          <ImageDeckConversation
             taskDetails={<>
+              <div className="flex flex-wrap gap-3">
+                {primary && <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>{primary.label}</Button>}
+                {secondary && <Button variant="ghost" size="sm" disabled={secondary.disabled} onClick={secondary.onSelect}>{secondary.label}</Button>}
+              </div>
               <p className="text-xs leading-6 text-ink-muted">已保存 {saved} / {pages.length || project.page_count} 页 · 已通过 {completed} 页</p>
               {active && run?.status === 'waiting_user' && <p className="text-xs text-accent">有生图请求等待确认</p>}
               {(page?.error || awaitingReview || previousReviewIssues.length > 0) && <button type="button"
                 className="text-xs text-accent hover:underline" onClick={() => void showDialog(setShowPageInfo)}>查看第 {page?.position} 页审核信息</button>}
-              {(error ||
-                runError ||
-                (!active && !!state?.repair_page_ids?.length) ||
+              {((!active && !!state?.repair_page_ids?.length) ||
                 state?.stale ||
                 state?.text_configured === false ||
                 state?.image_configured === false) && (
@@ -434,23 +447,9 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
                       {state?.local_repair_available === false && ' 本地文字识别尚未安装，暂无法自动修复。'}
                     </p>
                   )}
-                  {error && (
-                    <p role="alert" className="text-negative">
-                      {errorMessage(error)}
-                    </p>
-                  )}
-                  {runError && (
-                    <p role="alert" className="text-negative">
-                      {runError.length > 100 ? '上次任务未通过，详细原因见左侧任务记录。' : runError}
-                    </p>
-                  )}
                 </div>
               )}
             </>}
-          />
-        }
-        chat={
-          <ImageDeckConversation
             project={project} pages={pages} page={page} runs={runs.data ?? []} now={now}
             recoveryRunId={failedRun?.id} recoveryCard={recoveryCard}
             confirmation={sampleDecision && <ConversationConfirmation
@@ -487,7 +486,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
               disabled={pageIndex < 0 || pageIndex >= pages.length - 1} onClick={() => setSelected(pages[pageIndex + 1].id)}><ArrowRight className="size-4" /></button>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            <ActiveTaskStopButton projectId={project.id} active={active} />
             <button type="button" disabled={busy || !page?.url} aria-pressed={selecting}
               aria-label={selecting ? '完成框选' : '框选修改内容'} title={selecting ? '完成框选' : '框选修改内容'}
               className="workspace-icon-button disabled:opacity-35" onClick={toggleSelecting}><Scan className="size-4" /></button>
@@ -534,22 +532,8 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
               ) : (
                 <div className="grid size-full place-items-center p-5 text-center text-ink-muted">
                   <div className="flex max-w-sm flex-col items-center gap-3">
-                    {page.status === 'generating' || active || starting ? (
-                      <Loader2 className="size-6 animate-spin" />
-                    ) : (
-                      <ImageIcon className="size-8 opacity-40" />
-                    )}
-                    <p className="text-sm leading-6">
-                      {page.status === 'generating' || active || starting
-                        ? starting
-                          ? '正在启动生成…'
-                          : activeProgress
-                        : failedRun
-                          ? recoveryTitle(failedRun, recovery.data)
-                        : page.status === 'failed'
-                          ? page.failure_phase === 'preparation' ? '生成准备中断，尚未生成图片' : '本页生成未完成，请查看任务记录。'
-                          : '页面尚未生成'}
-                    </p>
+                    <ImageIcon className="size-8 opacity-40" />
+                    <p className="text-sm leading-6">页面尚未生成</p>
                   </div>
                 </div>
               )}
@@ -582,20 +566,20 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           </button>
         </footer>
       </WorkspaceLayout>
-      {confirmationRun && (confirmationRun.status === 'waiting_user' || !!confirmationRun.pending_image_decisions) && <Dialog title="确认生图重发" description="以下生图请求未能确认结果，请逐项决定是否重发。" onClose={() => setConfirmationRunId(null)}>
+      {confirmationRun && (confirmationRun.status === 'waiting_user' || !!confirmationRun.pending_image_decisions) && <ConversationProcessPanel title="确认生图重发" description="以下生图请求未能确认结果，请逐项决定是否重发。" onClose={() => setConfirmationRunId(null)}>
         <AgentRunDetails key={confirmationRun.id} projectId={project.id} run={confirmationRun} confirmationsOnly
           onDecided={async (updated) => {
             await refresh()
             if (updated.status !== 'waiting_user' && !updated.pending_image_decisions) setConfirmationRunId(null)
           }} />
-      </Dialog>}
+      </ConversationProcessPanel>}
       {showRecoveryDetails && failedRun && <ImageRunRecoveryDialog run={failedRun} recovery={recovery.data}
         onClose={() => setShowRecoveryDetails(false)} onEditOutline={editOutline}
         onContinue={continueFailed} onRepairPage={(pageId) => resume.mutate({ pageId })} onExtendBudget={(additionalImages) => resume.mutate({ additionalImages })} continuing={resume.isPending} continueDisabled={busy || recovery.isLoading}
         editing={unconfirm.isPending} editDisabled={busy || !outline.data}
         error={resume.error || unconfirm.error || recovery.error ? errorMessage(resume.error ?? unconfirm.error ?? recovery.error) : undefined} />}
       {showVersions && page && <Dialog title="历史版本" description={`第 ${page.position} 页 · ${page.title}`} onClose={() => setShowVersions(false)}>
-        {action.error && <p role="alert" className="mb-3 text-sm text-negative">{errorMessage(action.error)}</p>}
+        {action.error && <ConversationProcessPortal><p role="alert" className="mb-3 text-sm text-negative">{errorMessage(action.error)}</p></ConversationProcessPortal>}
         <div className="space-y-3">
           {page.versions.map((version, index) => ({ version, number: index + 1 })).reverse().map(({ version, number }) => (
             <button type="button" key={version.id} disabled={busy || state?.stale || currentVersion?.id === version.id} aria-pressed={currentVersion?.id === version.id}
@@ -612,7 +596,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
         <div className="mb-4 space-y-2 text-xs leading-6 text-ink-muted">
           {page?.id === state?.sample_id && <p>代表样张</p>}
           {sourceReview?.acceptable && <p className="text-positive">来源校验已通过</p>}
-          {page && <p>{page.status === 'ready' ? '本页已就绪' : page.status === 'generating' ? '正在生成本页' : page.status === 'awaiting_review' ? '待复核' : page.status === 'failed' ? '本页需要处理' : '等待生成'}</p>}
+          {page && <p>{page.url ? '已有页面结果' : '本页尚无交付结果'}</p>}
         </div>
         {page?.error && (
           page.error.length > 100 ? <details className="mb-3 text-xs leading-6 text-ink-muted">

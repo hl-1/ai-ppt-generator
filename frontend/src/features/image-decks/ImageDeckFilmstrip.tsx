@@ -1,4 +1,3 @@
-import { Loader2 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
 import type { ImageEditSelection, ImagePage } from './api'
@@ -22,7 +21,7 @@ export function ImageDeckFilmstrip({ pages, page, selections, onSelect }: {
             <span className={cn('relative block overflow-hidden rounded-md border bg-white', page?.id === item.id ? 'border-accent ring-2 ring-accent/15' : 'border-line hover:border-ink-muted')}>
               {item.url ? <img src={item.url} alt="" loading="lazy" className="aspect-video w-full object-contain" /> : (
                 <span className="grid aspect-video place-items-center text-[11px] text-ink-muted">
-                  {item.status === 'generating' ? <Loader2 className="size-4 animate-spin" /> : item.status === 'failed' ? '需要重试' : '等待生成'}
+                  尚无页面
                 </span>
               )}
               <span className="absolute bottom-1 left-1 rounded bg-ink/70 px-1 text-[10px] text-white">{item.position}</span>

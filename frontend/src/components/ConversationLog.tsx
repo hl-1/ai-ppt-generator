@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import { ConversationTaskLog } from './ConversationTasks'
 
 type Position = { top: number; follow: boolean; anchor?: string; offset?: number }
 const positions = new Map<string, Position>()
@@ -49,6 +50,6 @@ export function ConversationLog({ projectId, children, className }: { projectId:
     }
   }, [projectId])
   return <div ref={scroll} role="log" aria-label="工作台对话" aria-live="polite" aria-relevant="additions text" className="conversation-scroll">
-    <div ref={content} className={cn('space-y-5', className)}>{children}</div>
+    <div ref={content} className={cn('space-y-5', className)}>{children}<ConversationTaskLog /></div>
   </div>
 }

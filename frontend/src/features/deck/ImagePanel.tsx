@@ -1,5 +1,5 @@
 import {
-  Check, ImageIcon, Loader2, LockKeyhole, LockKeyholeOpen, Plus, RefreshCw,
+  Check, ImageIcon, LockKeyhole, LockKeyholeOpen, Plus, RefreshCw,
   Search, Sparkles, Upload,
 } from 'lucide-react'
 import { type ChangeEvent, useEffect, useRef, useState } from 'react'
@@ -7,7 +7,6 @@ import {
   useAddSlideImage, useImageAction, useImageSearch, useReplaceSlideImage,
 } from '@/features/deck/api'
 import { ACCEPTED_IMAGE, type DeckSlide, imageBlocks } from '@/features/deck/types'
-import { errorMessage } from '@/lib/errors'
 import type { ImageBlock } from '@/render/types'
 import { cn } from '@/lib/utils'
 import { getLayout } from '@/render/design'
@@ -43,7 +42,6 @@ export function ImagePanel({
           className="mx-auto mt-3 flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm disabled:opacity-50">
           <Plus className="size-4" />添加配图
         </button>
-        {add.isError && <p role="alert" className="mt-2 text-xs text-negative">{errorMessage(add.error)}</p>}
       </div>
     )
   }
@@ -65,7 +63,6 @@ export function ImagePanel({
         className="flex items-center justify-center gap-2 rounded-lg border border-line py-2 text-sm disabled:opacity-50">
         <Plus className="size-4" />添加配图
       </button>}
-      {add.isError && <p role="alert" className="text-xs text-negative">{errorMessage(add.error)}</p>}
     </div>
   )
 }
@@ -145,12 +142,7 @@ function ImageSlot({
         )}
       </div>
 
-      <div aria-live="polite" className="text-xs text-ink-muted">
-        {queued ? <span className="flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" />正在配图</span>
-          : block.image_error ? <span className="text-negative">{block.image_error}</span>
-          : block.image_status === 'queued' ? '图片任务已超时，可重新尝试'
-          : block.locked ? '图片已锁定' : null}
-      </div>
+      {block.locked && <p className="text-xs text-ink-muted">图片已锁定</p>}
 
       <div role="tablist" aria-label={`${label}图源`} className="grid grid-cols-3 border-b border-line text-xs">
         {([{ id: 'stock', text: '图库', Icon: Search }, { id: 'generated', text: 'AI 插图', Icon: Sparkles },
@@ -190,8 +182,7 @@ function ImageSlot({
             title={mode === 'stock' ? '搜索图片' : '生成 AI 插图'}
             disabled={busy || !query.trim() || search.isPending || (mode === 'generated' && (queued || block.locked))}
             className="grid size-9 shrink-0 place-items-center rounded-md border border-line hover:bg-surface-soft disabled:opacity-50">
-            {search.isPending || action.isPending ? <Loader2 className="size-4 animate-spin" />
-              : mode === 'stock' ? <Search className="size-4" /> : <Sparkles className="size-4" />}
+            {mode === 'stock' ? <Search className="size-4" /> : <Sparkles className="size-4" />}
           </button>
         </form>}
         {mode === 'stock' && search.data && <>
@@ -226,7 +217,7 @@ function ImageSlot({
         className="flex items-center justify-center gap-1.5 rounded-md border border-line py-2 text-[13px] text-ink-soft transition-colors hover:border-line-strong hover:text-ink disabled:opacity-50"
       >
         <Upload className="size-3.5" />
-        {replace.isPending ? '上传中…' : '替换图片'}
+        替换图片
       </button>}
       </div>
       <input
@@ -242,11 +233,7 @@ function ImageSlot({
       {block.credit && <p className="break-words text-xs leading-relaxed text-ink-muted">
         {block.credit_url ? <a href={block.credit_url} target="_blank" rel="noreferrer" className="underline">{block.credit}</a> : block.credit}
       </p>}
-      {(replace.isError || search.isError || action.isError) && (
-        <p role="alert" className="text-xs text-negative">
-          {errorMessage(replace.error ?? search.error ?? action.error, '图片处理失败')}
-        </p>
-      )}
+
     </div>
   )
 }

@@ -19,6 +19,7 @@ import { useAuthStore } from '@/features/auth/store'
 import { useProjects } from '@/features/projects/api'
 import { documentApi } from '@/features/documents/api'
 import { workbenchApi } from '@/features/workbench/api'
+import { ConversationTasksProvider } from './ConversationTasks'
 import { cn } from '@/lib/utils'
 
 const SidebarContext = createContext({ toggle: () => {}, open: true })
@@ -349,7 +350,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </aside>
         <main inert={!desktop && mobileOpen} className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          {children}
+          <ConversationTasksProvider key={user?.id} scope={location.pathname + '?' + ['conversation', 'thread', 'batch'].map((key) => new URLSearchParams(location.search).get(key) ?? '').join(':')}>
+            {children}
+          </ConversationTasksProvider>
         </main>
       </div>
     </SidebarContext>

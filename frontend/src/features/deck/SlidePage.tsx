@@ -1,4 +1,5 @@
-import { AlertTriangle, Loader2, RefreshCw, RotateCw } from 'lucide-react'
+import { ConversationProcessPortal } from '@/components/ConversationTasks'
+import { AlertTriangle, RefreshCw, RotateCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { useImageAction, useRetrySlide } from '@/features/deck/api'
@@ -220,7 +221,7 @@ export function SlidePage({
         )}
       </div>
 
-      {slide.status === 'failed' && canPreviewSlide(slide) && (
+      {slide.status === 'failed' && canPreviewSlide(slide) && <ConversationProcessPortal>
         <div role="alert" className="flex w-full max-w-[76rem] items-start gap-3 rounded-xl border border-negative/20 bg-negative/5 px-4 py-3">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-negative" />
           <div className="min-w-0 flex-1 text-[13px]">
@@ -232,7 +233,7 @@ export function SlidePage({
             {retry.isPending ? '重试中…' : '重试这一页'}
           </Button>
         </div>
-      )}
+      </ConversationProcessPortal>}
 
       {canPreviewSlide(slide) ? (
         <div
@@ -360,7 +361,7 @@ function PendingStage({
 }) {
   if (slide.status === 'failed') {
     return (
-      <div className="max-w-sm rounded-3xl border border-line bg-surface px-8 py-10 text-center shadow-card">
+      <ConversationProcessPortal><div className="max-w-sm rounded-3xl border border-line bg-surface px-8 py-10 text-center shadow-card">
         <AlertTriangle className="mx-auto mb-3 size-5 text-negative" />
         <p className="text-sm font-medium">这一页没有生成成功</p>
         <p className="mt-1.5 text-[13px] leading-relaxed text-ink-muted">
@@ -370,14 +371,13 @@ function PendingStage({
           <RotateCw className="size-3.5" />
           重试这一页
         </Button>
-      </div>
+      </div></ConversationProcessPortal>
     )
   }
 
   return (
     <div className="flex flex-col items-center gap-3 text-ink-muted">
-      <Loader2 className="size-5 animate-spin" />
-      <p className="text-[13px]">正在生成这一页…</p>
+      <p className="text-[13px]">页面尚未生成</p>
     </div>
   )
 }

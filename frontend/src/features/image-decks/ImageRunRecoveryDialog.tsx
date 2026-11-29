@@ -1,6 +1,6 @@
 import type { AgentRecovery, AgentRun } from '@/features/agents/api'
 import { Button } from '@/components/ui/Button'
-import { Dialog } from '@/components/ui/Dialog'
+import { ConversationProcessPanel as Dialog } from '@/components/ConversationTasks'
 import { ImageRunRecovery } from './ImageRunRecovery'
 import { recoveryError, recoveryTitle } from './recovery'
 

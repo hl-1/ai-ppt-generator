@@ -1,4 +1,4 @@
-import { createContext, type ReactNode } from 'react'
+import { createContext } from 'react'
 
 export type WorkspacePane = 'chat' | 'preview'
 
@@ -7,6 +7,5 @@ export const WorkspaceContext = createContext<{
   previewAvailable: boolean
   togglePreview: () => void
   visibleActionPane: WorkspacePane
-  panelActions?: ReactNode
   showChat: () => void
 } | null>(null)
