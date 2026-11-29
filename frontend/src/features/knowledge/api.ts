@@ -56,6 +56,7 @@ export interface KnowledgeMatch {
   locator: string
   text: string
   warnings: string[]
+  download?: string | null
 }
 export interface KnowledgeScope {
   space_ids?: string[]

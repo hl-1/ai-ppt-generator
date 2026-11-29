@@ -151,6 +151,7 @@ async def create_import(session, user, body):
         kind, title, file_id = file.format, title or file.filename, file.id
         source = {"file_id": str(file.id)}
         origin.update(file_id=str(file.id), root_id=str(file.root_id))
+        origin["kind"] = "derived_document" if file.run_id else "user_document"
         try:
             raw = await asyncio.to_thread(get_storage().load, file_key(user.id, file.id))
         except FileNotFoundError as error:
@@ -166,10 +167,16 @@ async def create_import(session, user, body):
             raise HTTPException(404, "项目材料不存在")
         source = {"sections": row.sections}
         origin.update(source_id=str(row.id))
+        origin["kind"] = {
+            "topic": "model_generated",
+            "web": "external_document",
+            "text": "user_statement",
+        }.get(row.kind, "user_document")
         title = title or row.filename or "项目材料"
         digest = fingerprint(source)
     else:
         source = {"text": body.text}
+        origin["kind"] = "user_statement"
         title = title or "文本资料"
         digest = fingerprint(source)
     source["origin"] = origin
@@ -371,7 +378,7 @@ def match_info(item, version, parse, chunk, weight):
         "range": [chunk.start, chunk.end],
         "score": round(weight, 4),
         "warnings": parse.warnings,
-        "source_kind": item.origin.get("kind", "user_document"),
+        "source_kind": version.source.get("origin", item.origin).get("kind", "user_document"),
         "download": f"/knowledge/versions/{version.id}/download" if version.file_id else None,
     }
 

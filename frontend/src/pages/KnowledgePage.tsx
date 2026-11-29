@@ -254,10 +254,36 @@ export default function KnowledgePage() {
             `[${e.ref}] ${e.title} · 版本 ${e.version} · ${e.locator}\n${e.text}`,
         )
         .join('\n\n')
+      const originals = Array.from(
+        new Map(
+          fresh.evidence
+            .filter((e) => e.download)
+            .map((e) => [e.version_id, e]),
+        ).values(),
+      )
+      if (originals.length > 11)
+        throw new Error('引用涉及超过 11 份原文件，请缩小资料范围后继续创作')
+      const files = await Promise.all(
+        originals.map(async (e) => {
+          const response = await requestBinary(
+            `/knowledge/versions/${e.version_id}/download`,
+          )
+          return new File(
+            [await response.blob()],
+            `${e.title}.v${e.version}.${e.format}`,
+            {
+              type:
+                response.headers.get('Content-Type') ||
+                'application/octet-stream',
+            },
+          )
+        }),
+      )
       startConversation({
-        instruction: `请基于附件中的原文资料完成写作或制作要求。资料主题：${fresh.question}\n请保留资料来源，缺少信息时明确说明。`,
+        instruction: `请基于附件中的原文资料完成写作、分析或制作要求。资料主题：${fresh.question}\n引用清单注明固定版本与位置，原文件用于回读完整上下文和确定性计算。请保留来源，缺少信息时明确说明。`,
         files: [
           new File([material], '知识库引用材料.txt', { type: 'text/plain' }),
+          ...files,
         ],
       })
     },
@@ -993,7 +1019,7 @@ export default function KnowledgePage() {
                             disabled={handoff.isPending}
                             onClick={() => handoff.mutate()}
                           >
-                            带这些资料开始写作或制作 PPT
+                            带原文与文件开始创作
                             <ChevronRight className="size-4" />
                           </button>
                         )}
