@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { desktopBridge } from '@/features/desktop/bridge'
 import { fetchCurrentUser, type TokenResponse, type UserPublic } from '@/features/auth/api'
 import { tokenStore } from '@/features/auth/token'
 
@@ -13,19 +14,19 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
-  restoring: tokenStore.get() !== null,
+  restoring: !!desktopBridge || tokenStore.get() !== null,
 
   applySession: (session) => {
-    tokenStore.set(session.access_token)
+    if (!desktopBridge && session.access_token) tokenStore.set(session.access_token)
     set({ user: session.user, restoring: false })
   },
 
   restore: async () => {
-    if (tokenStore.get() === null) {
-      set({ user: null, restoring: false })
-      return
-    }
     try {
+      if (desktopBridge ? !(await desktopBridge.session()).authenticated : tokenStore.get() === null) {
+        set({ user: null, restoring: false })
+        return
+      }
       set({ user: await fetchCurrentUser(), restoring: false })
     } catch {
       // token 已失效，请求层会清理它，这里只需回到未登录态
@@ -34,6 +35,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: () => {
+    if (desktopBridge) void desktopBridge.logout().catch(() => set({ user: null, restoring: false }))
     tokenStore.clear()
     set({ user: null, restoring: false })
   },

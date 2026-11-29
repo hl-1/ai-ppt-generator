@@ -1,0 +1,422 @@
+{
+  "/api/v1/health": [
+    "GET"
+  ],
+  "/api/v1/auth/register": [
+    "POST"
+  ],
+  "/api/v1/auth/login": [
+    "POST"
+  ],
+  "/api/v1/auth/me": [
+    "GET"
+  ],
+  "/api/v1/model-selection": [
+    "GET",
+    "PUT"
+  ],
+  "/api/v1/design/layouts": [
+    "GET"
+  ],
+  "/api/v1/design/themes": [
+    "GET"
+  ],
+  "/api/v1/design/sample-deck": [
+    "GET"
+  ],
+  "/api/v1/design/sample-deck/issues": [
+    "GET"
+  ],
+  "/api/v1/design/sample-deck/pptx": [
+    "GET"
+  ],
+  "/api/v1/design/themes/{theme_id}/preview.pptx": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/projects": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}": [
+    "DELETE",
+    "GET",
+    "PATCH"
+  ],
+  "/api/v1/projects/{project_id}/conversation-title": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/theme": [
+    "PATCH"
+  ],
+  "/api/v1/projects/{project_id}/sources": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/sources/upload": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/sources/{source_id}": [
+    "DELETE"
+  ],
+  "/api/v1/projects/{project_id}/outline": [
+    "GET",
+    "PATCH"
+  ],
+  "/api/v1/projects/{project_id}/outline/generate": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/outline/cancel": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/outline/confirm": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/outline/unconfirm": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/outline/events": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/outline/proposal": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/outline/proposal/cancel": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/outline/proposal/confirm": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/deck/quality": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/deck/export": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/deck/preview": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/preview/{fingerprint}/pages/{page_number}": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/deck/generate": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/retry": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/cancel": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/blocks/{block_id}/image": [
+    "PUT"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/blocks/{block_id}": [
+    "DELETE",
+    "PATCH"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/blocks/{block_id}/style": [
+    "PATCH"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/blocks": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/images/search": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/blocks/{block_id}/image/apply": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/blocks/{block_id}/image/generate": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/blocks/{block_id}/image/lock": [
+    "PATCH"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/images": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/flex-layout": [
+    "PUT"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/flex-state": [
+    "PUT"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/relayout": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/relayout/apply": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/unlock-flex": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/order": [
+    "PUT"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/duplicate": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}": [
+    "DELETE"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/layouts": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/layout": [
+    "PUT"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/ai-edit": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/slides/{slide_id}/ai-edit/apply": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/deck/events": [
+    "GET"
+  ],
+  "/api/v1/media/{key}": [
+    "GET"
+  ],
+  "/api/v1/travel/extract": [
+    "POST"
+  ],
+  "/api/v1/travel/connectivity": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/travel/research": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/travel/refresh": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/travel/bookings/{task_id}": [
+    "PATCH"
+  ],
+  "/api/v1/projects/{project_id}/agent-runs": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/agent-runs/{run_id}": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/force-stop": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/agent-runs/{run_id}/cancel": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/agent-runs/{run_id}/recovery": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/agent-runs/{run_id}/retry": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/agent-runs/{run_id}/children": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/agent-runs/{run_id}/artifacts": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/agent-runs/{run_id}/decisions": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/conversation/messages": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/instructions": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/agent-runs/{run_id}/events": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/proposals/{proposal_id}/dismiss": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/proposals/{proposal_id}/apply": [
+    "POST"
+  ],
+  "/api/v1/skill-sessions": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/skill-session/submit": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/skill-session/reply": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/skill-session/continue": [
+    "POST"
+  ],
+  "/api/v1/design/generation-methods": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/image-deck": [
+    "GET"
+  ],
+  "/api/v1/projects/{project_id}/image-deck/generate": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/image-deck/pages/{page_id}/apply-edit": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/image-deck/apply-edits": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/image-deck/approve-sample": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/image-deck/pages/{page_id}/version": [
+    "POST"
+  ],
+  "/api/v1/projects/{project_id}/image-deck/pages/{page_id}/notes": [
+    "PATCH"
+  ],
+  "/api/v1/projects/{project_id}/image-deck/export": [
+    "GET"
+  ],
+  "/api/v1/documents/templates": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/documents/templates/{template_id}/versions": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/documents/files": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/documents/files/{file_id}/download": [
+    "GET"
+  ],
+  "/api/v1/documents/runs/{run_id}/file-changes/{change_id}": [
+    "GET"
+  ],
+  "/api/v1/documents/runs/{run_id}/file-changes/{change_id}/undo": [
+    "POST"
+  ],
+  "/api/v1/documents/runs": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/documents/runs/{run_id}/answer": [
+    "POST"
+  ],
+  "/api/v1/documents/operations": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/documents/batches": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/documents/batches/{batch_id}": [
+    "GET"
+  ],
+  "/api/v1/documents/conversations": [
+    "GET"
+  ],
+  "/api/v1/documents/runs/{run_id}/conversation": [
+    "GET"
+  ],
+  "/api/v1/documents/runs/{run_id}": [
+    "GET"
+  ],
+  "/api/v1/documents/runs/{run_id}/cancel": [
+    "POST"
+  ],
+  "/api/v1/documents/runs/{run_id}/force-stop": [
+    "POST"
+  ],
+  "/api/v1/documents/batches/{batch_id}/cancel": [
+    "POST"
+  ],
+  "/api/v1/documents/runs/{run_id}/previews/{file_id}/{page}": [
+    "GET"
+  ],
+  "/api/v1/knowledge/capabilities": [
+    "GET"
+  ],
+  "/api/v1/knowledge/spaces": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/knowledge/files": [
+    "POST"
+  ],
+  "/api/v1/knowledge/imports": [
+    "POST"
+  ],
+  "/api/v1/knowledge/items": [
+    "GET"
+  ],
+  "/api/v1/knowledge/items/{item_id}": [
+    "DELETE",
+    "GET",
+    "PATCH"
+  ],
+  "/api/v1/knowledge/items/{item_id}/versions": [
+    "GET"
+  ],
+  "/api/v1/knowledge/versions/{version_id}/content": [
+    "GET"
+  ],
+  "/api/v1/knowledge/versions/{version_id}/download": [
+    "GET"
+  ],
+  "/api/v1/knowledge/jobs/{job_id}": [
+    "GET"
+  ],
+  "/api/v1/knowledge/jobs/{job_id}/retry": [
+    "POST"
+  ],
+  "/api/v1/knowledge/spaces/{space_id}/items": [
+    "POST"
+  ],
+  "/api/v1/knowledge/spaces/{space_id}/items/{item_id}": [
+    "DELETE"
+  ],
+  "/api/v1/knowledge/search": [
+    "POST"
+  ],
+  "/api/v1/knowledge/read": [
+    "POST"
+  ],
+  "/api/v1/knowledge/queries": [
+    "GET",
+    "POST"
+  ],
+  "/api/v1/knowledge/queries/{run_id}": [
+    "GET"
+  ],
+  "/api/v1/knowledge/queries/{run_id}/cancel": [
+    "POST"
+  ],
+  "/api/v1/desktop/runs": [
+    "POST"
+  ],
+  "/api/v1/desktop/proposals": [
+    "GET"
+  ],
+  "/api/v1/desktop/runs/{run_id}/proposals": [
+    "POST"
+  ],
+  "/api/v1/desktop/runs/{run_id}/proposals/{proposal_id}/claim": [
+    "POST"
+  ],
+  "/api/v1/desktop/runs/{run_id}/proposals/{proposal_id}/renew": [
+    "POST"
+  ],
+  "/api/v1/desktop/runs/{run_id}/proposals/{proposal_id}/receipt": [
+    "POST"
+  ]
+}

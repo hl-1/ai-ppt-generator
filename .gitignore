@@ -127,3 +127,6 @@ backend/fonts/*
 # 其他
 *.local
 .history/
+
+# Desktop installers and frozen runtime
+desktop/out/

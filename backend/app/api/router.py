@@ -7,6 +7,7 @@ from app.modules.agents.skill_sessions import router as skill_sessions_router
 from app.modules.auth.router import router as auth_router
 from app.modules.decks.design import router as design_router
 from app.modules.decks.router import router as decks_router
+from app.modules.desktop.router import router as desktop_router
 from app.modules.documents.local_file_router import router as local_files_router
 from app.modules.documents.router import router as documents_router
 from app.modules.image_decks.router import router as image_decks_router
@@ -34,3 +35,4 @@ api_router.include_router(image_decks_router)
 api_router.include_router(documents_router)
 api_router.include_router(local_files_router)
 api_router.include_router(knowledge_router)
+api_router.include_router(desktop_router)

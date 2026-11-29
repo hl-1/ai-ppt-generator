@@ -1,3 +1,4 @@
+import { desktopBridge } from '@/features/desktop/bridge'
 import { projectTitle } from '@/features/projects/title'
 import {
   AlertCircle,
@@ -296,6 +297,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
           </nav>
           <div className="shrink-0 px-3 pb-3">
+            {desktopBridge && <Link to="/local-files" className="mb-2 flex h-10 items-center gap-2.5 px-2 text-sm text-ink-soft"><FolderOpen className="size-4" />本地文件与恢复</Link>}
             <Link
               to="/projects"
               aria-current={location.pathname === '/projects' ? 'page' : undefined}

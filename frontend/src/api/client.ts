@@ -1,3 +1,4 @@
+import { apiURL, desktopBridge } from '@/features/desktop/bridge'
 import { tokenStore } from '@/features/auth/token'
 
 /** 后端 detail 可能是字符串、带 message 的对象，或 FastAPI 校验错误数组 */
@@ -40,11 +41,11 @@ export async function readErrorDetail(response: Response): Promise<ApiErrorDetai
  * 401 清理只有一处定义，后续加 token 刷新时不必翻遍调用点。
  */
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = tokenStore.get()
+  const token = desktopBridge ? null : tokenStore.get()
   // multipart 的边界串必须由浏览器自己生成，预先写死 Content-Type 后端就解析不出字段
   const multipart = init.body instanceof FormData
 
-  const response = await fetch(`${API_PREFIX}${path}`, {
+  const response = await fetch(apiURL(path), {
     ...init,
     headers: {
       ...(multipart ? {} : { 'Content-Type': 'application/json' }),
@@ -73,8 +74,8 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
  * 成功返回 Response（调用方自行 .blob()）；失败抛 ApiError，detail 可能是对象。
  */
 export async function requestBinary(path: string, init: RequestInit = {}): Promise<Response> {
-  const token = tokenStore.get()
-  const response = await fetch(`${API_PREFIX}${path}`, {
+  const token = desktopBridge ? null : tokenStore.get()
+  const response = await fetch(apiURL(path), {
     ...init,
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),

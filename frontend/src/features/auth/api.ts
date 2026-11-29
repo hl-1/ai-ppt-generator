@@ -4,7 +4,7 @@ import type { components } from '@/api/schema'
 type Schemas = components['schemas']
 
 export type UserPublic = Schemas['UserPublic']
-export type TokenResponse = Schemas['TokenResponse']
+export type TokenResponse = Omit<Schemas['TokenResponse'], 'access_token'> & { access_token?: string; desktop_session?: boolean }
 /** login / register 请求体字段一致，统一用 LoginRequest */
 export type Credentials = Schemas['LoginRequest']
 

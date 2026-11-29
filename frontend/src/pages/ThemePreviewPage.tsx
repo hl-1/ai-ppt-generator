@@ -1,3 +1,4 @@
+import { requestBinary } from '@/api/client'
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
@@ -47,7 +48,7 @@ export default function ThemePreviewPage() {
     setExporting(true)
     setError('')
     try {
-      const response = await fetch(`/api/v1/design/themes/${theme.id}/preview.pptx`, {
+      const response = await requestBinary(`/design/themes/${theme.id}/preview.pptx`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...deck, theme_id: theme.id }),

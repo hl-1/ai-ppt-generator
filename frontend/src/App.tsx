@@ -1,4 +1,6 @@
 import { useEffect } from 'react'
+import LocalFilesPage from '@/features/desktop/LocalFilesPage'
+import { desktopBridge } from '@/features/desktop/bridge'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { AppShell } from '@/components/AppShell'
 import { useAuthStore } from '@/features/auth/store'
@@ -14,11 +16,13 @@ export default function App() {
 
   useEffect(() => {
     void restore()
+    return desktopBridge?.onSessionChanged(() => void restore())
   }, [restore])
 
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/local-files" element={<LocalFilesPage />} />
         <Route path="/login" element={<AuthPage />} />
         <Route path="/themes/:themeId" element={<ThemePreviewPage />} />
 

@@ -1,3 +1,5 @@
+import { Link } from 'react-router'
+import { desktopBridge } from '@/features/desktop/bridge'
 import { type FormEvent, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { BrandMark } from '@/components/BrandMark'
@@ -115,6 +117,7 @@ export default function AuthPage() {
           </form>
         </div>
 
+        {desktopBridge && <p className="mt-5 text-center"><Link to="/local-files" className="text-sm text-accent">离线使用本地文件与恢复</Link></p>}
         <p className="mt-6 text-center text-sm text-ink-muted">
           {copy.switchHint}
           <button

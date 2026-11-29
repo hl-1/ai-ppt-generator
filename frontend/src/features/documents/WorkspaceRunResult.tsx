@@ -1,3 +1,4 @@
+import { DesktopRunActions } from '@/features/desktop/DesktopRunActions'
 import { FileText, PanelRightOpen } from 'lucide-react'
 import { type MouseEvent } from 'react'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
@@ -53,6 +54,7 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
   return (
     <div className="mt-3 space-y-3">
       <DocumentRunActivity run={run} />
+      <DesktopRunActions run={run} />
       {(activeDocumentRun(run) || waiting) && <TaskStopControl pending={cancelling} onStop={onCancel} />}
       {run.result.message && run.result.message !== run.result.pending_input?.prompt && run.result.message !== run.result.answered_input?.question.prompt && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm, [remarkArtifactNames, names]]} skipHtml
         urlTransform={(url) => linkedArtifact(url) || artifactLink(url, removedArtifacts) ? url : defaultUrlTransform(url)} components={{

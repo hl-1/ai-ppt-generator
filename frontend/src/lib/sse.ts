@@ -1,5 +1,4 @@
-import { API_PREFIX } from '@/api/client'
-import { tokenStore } from '@/features/auth/token'
+import { requestBinary } from '@/api/client'
 
 /**
  * 读取一条 SSE 流直到结束或被取消。
@@ -12,11 +11,9 @@ export async function consumeEventStream<T>(
   signal: AbortSignal,
   onEvent: (event: T) => void,
 ) {
-  const token = tokenStore.get()
-  const response = await fetch(`${API_PREFIX}${path}`, {
+  const response = await requestBinary(path, {
     headers: {
       Accept: 'text/event-stream',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     signal,
   })

@@ -128,6 +128,13 @@ async def _execute(worker, identifier, user_id, request):
     model = worker.get("chat_model")
     cfg = worker.get("chat_model_config") or {}
     api_key = chat_api_key(config=cfg) if cfg else ""
+    if request.get("desktop_device_id") and is_local_request(
+        request, local_followup_result(history)
+    ):
+        from app.modules.desktop.service import prepare_local_run
+
+        await prepare_local_run(identifier, user_id, request, inputs, model, api_key)
+        return
     if is_local_request(request, local_followup_result(history)):
         await run_local_agent(identifier, user_id, request, inputs, model, api_key, history=history)
         return
@@ -642,6 +649,26 @@ async def _publish(identifier, work, output_ids, preview_ids, result, *, status=
                 session.add(child)
                 delivery_runs.append(child)
             result = {**result, "delivery_run_ids": [str(row.id) for row in delivery_runs]}
+        if (
+            run.request.get("desktop_device_id")
+            and run.request.get("desktop_delivery")
+            and output_ids
+            and status != "waiting_user"
+        ):
+            from app.modules.desktop.service import proposal
+
+            result = {
+                **result,
+                "desktop_actions": [
+                    proposal(
+                        run.request["desktop_device_id"],
+                        "save",
+                        path=work.candidates[key].file.filename,
+                        file=work.candidates[key].file,
+                    )
+                    for key in output_ids
+                ],
+            }
         storage = get_storage()
         for key, data in blobs.items():
             await asyncio.to_thread(storage.save, key, data)

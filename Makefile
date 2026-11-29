@@ -71,3 +71,19 @@ regression:
 lint:
 	cd backend && uv run ruff check .
 	cd backend && uv run ruff check ../scripts --config pyproject.toml
+
+# 桌面应用仅连接现有服务，不创建或停止中间件。
+.PHONY: desktop desktop-dev desktop-package test-desktop
+
+desktop:
+	cd desktop && npm start
+
+desktop-dev:
+	cd desktop && npm run dev
+
+desktop-package:
+	cd desktop && npm run make
+
+test-desktop:
+	cd desktop && npm test
+	$(BACKEND_PYTHON) -m pytest desktop/tests/test_host.py -q --confcutdir=desktop/tests

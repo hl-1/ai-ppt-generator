@@ -1,0 +1,26 @@
+{
+  "name": "aippt-desktop",
+  "productName": "AI 工作台",
+  "version": "0.1.0",
+  "description": "AI 工作台 macOS desktop client",
+  "author": "AI Workspace",
+  "private": true,
+  "main": "main/index.cjs",
+  "scripts": {
+    "dev": "AIPPT_DESKTOP_DEV=1 electron .",
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "prepare:host": "python3 packaging/build_host.py",
+    "package": "npm run prepare:web && npm run prepare:routes && npm run prepare:host && electron-forge package --platform=darwin --arch=arm64",
+    "make": "npm run package && python3 packaging/make_dmg.py",
+    "prepare:web": "npm run build --prefix ../frontend",
+    "prepare:routes": "../backend/.venv/bin/python packaging/export_api_routes.py"
+  },
+  "config": {
+    "forge": "./forge.config.cjs"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "electron": "45.5.0"
+  }
+}
