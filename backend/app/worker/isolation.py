@@ -33,7 +33,13 @@ PROJECT_JOBS = {
     "generate_preview",
     "generate_slide_images",
 }
-JOB_NAMES = AGENT_JOBS | PROJECT_JOBS | {"generate_travel_research", "execute_document_run"}
+KNOWLEDGE_JOBS = {"execute_knowledge_import", "execute_rag_query"}
+JOB_NAMES = (
+    AGENT_JOBS
+    | PROJECT_JOBS
+    | KNOWLEDGE_JOBS
+    | {"generate_travel_research", "execute_document_run"}
+)
 REGISTER = """
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 redis.call('ZADD', KEYS[2], ARGV[1], ARGV[2])
@@ -67,6 +73,15 @@ async def identity(function, args, job_id, *, include_terminal=False):
             ):
                 return None
             return str(row.project_id), f"run:{row.root_run_id or row.id}"
+    if function in KNOWLEDGE_JOBS:
+        from app.modules.knowledge.models import KnowledgeJob, RagRun
+
+        model = KnowledgeJob if function == "execute_knowledge_import" else RagRun
+        async with async_session_factory() as session:
+            row = await session.get(model, uuid.UUID(str(args[0])))
+            if row is None or (not include_terminal and row.status != "queued"):
+                return None
+            return str(row.id), f"knowledge:{function}:{row.id}"
     if function == "execute_document_run":
         from app.modules.documents.models import DocumentRun
 

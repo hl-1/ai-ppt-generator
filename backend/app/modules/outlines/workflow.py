@@ -17,6 +17,7 @@ from app.infrastructure.llm.base import (
     OutlineSourceSection,
 )
 from app.infrastructure.llm.errors import InvalidOutlineOutputError
+from app.modules.knowledge.retrieval import score, select_snapshot
 
 # 总预算压住 prompt 体积，单节上限避免某一节吞掉全部配额；
 # 按整节追加，超长只截断该节正文，保证 ref 与文本不会错位。
@@ -37,6 +38,40 @@ def prepare_outline_input(
     max_section_chars: int = MAX_SECTION_CHARS,
 ) -> OutlineGenerationInput:
     """清理并裁剪来源小节，供大纲准备流程与单测共用。"""
+    retrieval_query = " ".join([payload.title, *payload.instructions])
+    if not payload.travel_context and (
+        any(s.tables or s.diagrams for s in payload.sections)
+        or (
+            len(payload.sections) >= 4
+            and max_total_chars == MAX_TOTAL_SOURCE_CHARS
+            and sum(len(s.text) for s in payload.sections) > max_total_chars
+        )
+        or (
+            max_section_chars == MAX_SECTION_CHARS
+            and max_total_chars == MAX_TOTAL_SOURCE_CHARS
+            and any(
+                len(s.text) > max_section_chars
+                and score(retrieval_query + " 预算 成本 风险 结论 指标", "", s.text)
+                for s in payload.sections
+            )
+        )
+    ):
+        sources = [s.model_dump(mode="json") for s in payload.sections]
+        selected = select_snapshot(
+            sources,
+            retrieval_query,
+            max_total_chars,
+            max_section_chars,
+        )
+        issues = list(payload.issues)
+        if selected != sources:
+            issues.append("长资料已按主题选取原文；未选入的段落和结构不在本次上下文范围内")
+        return payload.model_copy(
+            update={
+                "sections": [OutlineSourceSection.model_validate(s) for s in selected],
+                "issues": issues,
+            }
+        )
     prepared_sections: list[OutlineSourceSection] = []
     used_chars = 0
 

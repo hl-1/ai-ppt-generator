@@ -91,6 +91,7 @@ def main():
                 "cron:reconcile_agent_runs",
                 "cron:reconcile_content_preparation",
                 "cron:reconcile_document_runs",
+                "cron:reconcile_knowledge_jobs",
             }
             pending = []
             for job_id in jobs:

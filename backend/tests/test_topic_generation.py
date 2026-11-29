@@ -61,11 +61,18 @@ async def test_regeneration_replaces_legacy_topic_before_enqueue(monkeypatch):
     project = SimpleNamespace(
         id=uuid.uuid4(),
         title="项目简称",
+        skill_session={},
+        outline_proposal=None,
+        page_count_mode="fixed",
         sources=[source, text_source],
         outline=SimpleNamespace(status="draft", revision=1),
     )
     session = AsyncMock()
+    session.scalar.return_value = None
     queue = AsyncMock()
+    monkeypatch.setattr(
+        "app.core.config.get_settings", lambda: SimpleNamespace(agent_runs_enabled=False)
+    )
     monkeypatch.setattr(outlines, "publish_outline_event", AsyncMock())
 
     async def enqueue(*args, **kwargs):
@@ -89,6 +96,12 @@ async def test_outline_worker_loads_full_topic_independent_of_title(monkeypatch)
     project = SimpleNamespace(
         id=uuid.uuid4(),
         title=TOPIC,
+        skill_session={},
+        outline_proposal=None,
+        page_count_mode="fixed",
+        generation_method="native",
+        skill_style="",
+        instructions=[],
         audience=None,
         tone="professional",
         page_count=5,

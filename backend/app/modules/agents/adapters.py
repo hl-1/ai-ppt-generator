@@ -181,10 +181,12 @@ def build_tools(run: AgentRun, worker: dict):
     @tool
     def search_project_sources(query: str = "") -> dict:
         """检索项目输入快照中的材料，返回来源编号及原文。"""
+        from app.modules.knowledge.retrieval import rank_snapshot
+
         return {
-            "matches": [
-                s for s in run.input["sources"] if not query or query.lower() in str(s).lower()
-            ][:12]
+            "matches": rank_snapshot(run.input["sources"], query, limit=12)
+            if query.strip()
+            else run.input["sources"][:12]
         }
 
     @tool
