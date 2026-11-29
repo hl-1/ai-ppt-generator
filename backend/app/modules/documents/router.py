@@ -767,6 +767,13 @@ async def start_batch(
             conversation_id = await bind_source(
                 session, current_user.id, "document", row, conversation_id
             )
+            if row.request.get("context_task_ids"):
+                await context_text(
+                    session,
+                    current_user.id,
+                    conversation_id,
+                    [uuid.UUID(value) for value in row.request["context_task_ids"]],
+                )
     else:
         if batch.request != request:
             raise HTTPException(409, "该请求标识已用于其他批量任务")

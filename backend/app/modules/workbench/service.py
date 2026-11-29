@@ -1,9 +1,11 @@
 """Link existing executors through owned conversations; never duplicate their results."""
 
+import json
 import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import String, cast, func, select
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.modules.documents.models import DocumentRun
 from app.modules.knowledge.models import RagRun
@@ -85,7 +87,12 @@ async def bind_source(session, user_id, kind, source, conversation_id=None):
     )
     # This is distinct from DocumentRun.request.conversation_id, which is the document chain.
     if kind != "project":
+        original_updated_at = source.updated_at
         source.request = {**source.request, "workbench_conversation_id": str(conversation.id)}
+        source.updated_at = original_updated_at
+        flag_modified(
+            source, "updated_at"
+        )  # Indexing history must not restart its clock or recency.
     await session.flush()
     await session.refresh(source, attribute_names=["updated_at"])
     return conversation.id
@@ -182,7 +189,7 @@ async def source_data(session, user_id, task):
     }
     return (
         status,
-        source.title,
+        source.display_title,
         max(source.updated_at, run.updated_at) if run else source.updated_at,
         data,
     )
@@ -218,6 +225,24 @@ async def context_text(session, user_id, conversation_id, task_ids):
         else:
             result = (data.get("run") or {}).get("result") or {}
             text = result.get("message") or data["message"]
+            project = await owned_source(session, user_id, "project", row.source_id)
+            if project.outline:
+                pages = [
+                    {
+                        key: page[key]
+                        for key in (
+                            "title",
+                            "objective",
+                            "key_message",
+                            "key_points",
+                            "bullets",
+                            "source_refs",
+                        )
+                        if key in page
+                    }
+                    for page in project.outline.pages or []
+                ]
+                text += "\n演示内容大纲：\n" + json.dumps(pages, ensure_ascii=False)
         parts.append(
             f"参考任务 {row.source_kind}:{row.source_id}\n原要求：{instruction[:1000]}\n"
             f"已交付内容：\n{text[:14000]}"

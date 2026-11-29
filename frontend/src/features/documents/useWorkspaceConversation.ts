@@ -6,10 +6,11 @@ import { useNavigate } from 'react-router'
 import { useRef } from 'react'
 import { activeDocumentRun, documentApi, type DocumentBatch, type DocumentRun, type DocumentTemplate, type LocalPermission, type PandocTarget } from './api'
 import type { WorkspacePlugin } from './plugins'
+import { workbenchApi } from '@/features/workbench/api'
 
 type FileSelection = { id: string; name: string }
 
-export function useWorkspaceConversation(runId: string | null, batchId: string | null) {
+export function useWorkspaceConversation(runId: string | null, batchId: string | null, conversationId: string | null = null) {
   const navigate = useNavigate()
   const cache = useQueryClient()
   const request = useRef<{ signature: string; key: string } | null>(null)
@@ -27,14 +28,21 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     }
     return [...new Set(fileIds)]
   }
-  const turns = useQuery({
+  const timeline = useQuery({
+    queryKey: ['workbench-conversation', conversationId], enabled: !!conversationId,
+    queryFn: () => workbenchApi.conversation(conversationId!),
+    refetchInterval: (query) => query.state.data?.tasks.some((task) =>
+      ['queued', 'running', 'waiting_dependencies'].includes(task.status)) ? 1200 : 3000,
+  })
+  const legacyTurns = useQuery({
     queryKey: ['workspace-conversation', runId],
     queryFn: () => documentApi.conversation(runId!),
-    enabled: !!runId,
+    enabled: !!runId && !conversationId,
     refetchInterval: (query) =>
       query.state.data?.some(activeDocumentRun) ? 1200 : query.state.data?.some((run) => run.status === 'waiting_user') ? 3000 : false,
   })
-  const latest = turns.data?.at(-1)
+  const turns = conversationId ? { ...timeline, data: timeline.data?.tasks.flatMap((task) => task.kind === 'document' && task.data ? [task.data] : []) } : legacyTurns
+  const latest = turns.data?.findLast((run) => !run.request.batch_id && !run.request.operation)
   const batch = useQuery({
     queryKey: ['workspace-batch', batchId],
     queryFn: () => documentApi.batch(batchId!),
@@ -42,40 +50,51 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     refetchInterval: (query) => query.state.data?.runs.some(activeDocumentRun) ? 1200 : query.state.data?.runs.some((run) => run.status === 'waiting_user') ? 3000 : false,
   })
   const sendBatch = useMutation({
-    mutationFn: async ({ instruction, plugin, files, picks, template }: {
+    mutationFn: async ({ instruction, plugin, files, picks, template, contextTaskIds }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate;
+      contextTaskIds?: string[];
     }) => {
-      if (plugin === 'local-files') throw new Error('本地文件操作请逐项提交。')
+      if (plugin === 'local-files' || plugin === 'knowledge') throw new Error('此能力请逐项提交。')
       const ids = await collectFiles(files, picks)
       if (ids.length < 2 || ids.length > 8) throw new Error('请选择 2–8 个不同的文件。')
       const items = ids.map((id): DocumentRun['request'] => ({
         mode: template ? 'create' : 'auto', plugin: plugin ?? 'auto', instruction, file_ids: [id], save_destination: 'workspace',
         ...(template ? { template_id: template.template_id, template_version: template.version } : {}),
+        ...(contextTaskIds?.length ? { context_task_ids: contextTaskIds } : {}),
       }))
       const signature = JSON.stringify(items)
       if (pendingBatch.current?.signature !== signature) {
         pendingBatch.current = { signature, key: crypto.randomUUID(), itemKeys: items.map(() => crypto.randomUUID()) }
       }
       const { key, itemKeys } = pendingBatch.current
-      return documentApi.startBatch(key, items.map((item, index) => ({ ...item, request_key: itemKeys[index] })))
+      return documentApi.startBatch(key, items.map((item, index) => ({ ...item, request_key: itemKeys[index] })), conversationId ?? undefined)
     },
     onSuccess: (result) => {
       pendingBatch.current = null
       cache.setQueryData(['workspace-batch', result.id], result)
       void cache.invalidateQueries({ queryKey: ['workspace-batches'] })
-      navigate(`/create?batch=${result.id}`)
+      void cache.invalidateQueries({ queryKey: ['workbench-history'] })
+      void cache.invalidateQueries({ queryKey: ['workbench-conversation'] })
+      const conversation = result.runs[0]?.request.workbench_conversation_id
+      navigate(conversation ? `/create?conversation=${conversation}` : `/create?batch=${result.id}`)
     },
   })
   const cancelBatch = useMutation({
     mutationFn: documentApi.cancelBatch,
-    onSuccess: (result) => cache.setQueryData(['workspace-batch', result.id], result),
+    onSuccess: (result) => {
+      cache.setQueryData(['workspace-batch', result.id], result)
+      void cache.invalidateQueries({ queryKey: ['workbench-conversation'] })
+      void cache.invalidateQueries({ queryKey: ['workbench-history'] })
+    },
   })
   const send = useMutation({
-    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget, replyTo, renderOnly }: {
+    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget, replyTo, renderOnly, contextTaskIds }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate; permission?: LocalPermission;
       conversionTarget?: PandocTarget; replyTo?: string; renderOnly?: boolean;
+      contextTaskIds?: string[];
     }) => {
       if (files.length + picks.length > 12) throw new Error('每条消息最多添加 12 个文件。')
+      if (plugin === 'knowledge') throw new Error('知识问答请使用知识库入口。')
       const file_ids = await collectFiles(files, picks)
       if (!replyTo && !conversionTarget && !file_ids.length && latest) {
         const lastFiles = latest.result.files?.map((file) => file.file_id)
@@ -88,6 +107,8 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
         ...(template ? { template_id: template.template_id, template_version: template.version } : {}),
         ...(conversionTarget ? { conversion_target: conversionTarget } : {}),
         ...(replyTo ? { reply_to: replyTo } : {}),
+        ...(conversationId ? { workbench_conversation_id: conversationId } : {}),
+        ...(contextTaskIds?.length ? { context_task_ids: contextTaskIds } : {}),
       }
       const signature = JSON.stringify(body)
       if (request.current?.signature !== signature) request.current = { signature, key: crypto.randomUUID() }
@@ -97,7 +118,10 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
       cache.setQueryData(['workspace-conversation', run.id], [...(turns.data ?? []), run])
       request.current = null
       void cache.invalidateQueries({ queryKey: ['workspace-history'] })
-      navigate(`/create?thread=${run.id}`, { replace: !!runId })
+      void cache.invalidateQueries({ queryKey: ['workbench-history'] })
+      void cache.invalidateQueries({ queryKey: ['workbench-conversation'] })
+      const conversation = run.request.workbench_conversation_id
+      navigate(conversation ? `/create?conversation=${conversation}` : `/create?thread=${run.id}`, { replace: !!runId || !!conversationId })
     },
   })
   const cancel = useMutation({
@@ -112,6 +136,8 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
       void cache.invalidateQueries({ queryKey: ['workspace-history'] })
       void cache.invalidateQueries({ queryKey: ['workspace-conversation'] })
       void cache.invalidateQueries({ queryKey: ['local-recoveries'] })
+      void cache.invalidateQueries({ queryKey: ['workbench-conversation'] })
+      void cache.invalidateQueries({ queryKey: ['workbench-history'] })
     },
   })
   const refreshLocal = async () => {
@@ -121,6 +147,8 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
       cache.invalidateQueries({ queryKey: ['local-recoveries'] }),
       cache.invalidateQueries({ queryKey: ['workspace-batch'] }),
       cache.invalidateQueries({ queryKey: ['file-change'] }),
+      cache.invalidateQueries({ queryKey: ['workbench-conversation'] }),
+      cache.invalidateQueries({ queryKey: ['workbench-history'] }),
     ])
   }
   const decision = useMutation({
@@ -148,5 +176,5 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     onSuccess: async () => { undoKey.current = null; await refreshLocal() },
     onError: async () => { await refreshLocal() },
   })
-  return { turns, latest, send, cancel, batch, sendBatch, cancelBatch, decision, rollback, answer, undo }
+  return { turns, latest, send, cancel, batch, sendBatch, cancelBatch, decision, rollback, answer, undo, timeline }
 }

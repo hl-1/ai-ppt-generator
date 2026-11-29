@@ -18,6 +18,7 @@ import { BrandMark } from '@/components/BrandMark'
 import { useAuthStore } from '@/features/auth/store'
 import { useProjects } from '@/features/projects/api'
 import { documentApi } from '@/features/documents/api'
+import { workbenchApi } from '@/features/workbench/api'
 import { cn } from '@/lib/utils'
 
 const SidebarContext = createContext({ toggle: () => {}, open: true })
@@ -74,12 +75,15 @@ function groupConversations(items: HistoryItem[]) {
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation()
   const projects = useProjects()
+  const workbench = useQuery({ queryKey: ['workbench-history'], queryFn: workbenchApi.history,
+    refetchInterval: 3000 })
   const workspace = useQuery({
     queryKey: ['workspace-history'], queryFn: documentApi.conversations,
     refetchInterval: (query) => query.state.data?.some((item) =>
       item.status === 'queued' || item.status === 'running') ? 2500 : false,
   })
   const activeThread = new URLSearchParams(location.search).get('thread')
+  const activeConversation = new URLSearchParams(location.search).get('conversation')
   const user = useAuthStore((state) => state.user)
   const logout = useAuthStore((state) => state.logout)
   const queryClient = useQueryClient()
@@ -164,14 +168,23 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [desktop, searchOpen])
 
   const term = search.trim().toLowerCase()
+  const linkedSources = new Set(workbench.data?.flatMap((item) => item.sources.map((source) => `${source.kind}:${source.id}`)))
+  const workbenchTitle = (item: NonNullable<typeof workbench.data>[number]) => {
+    const project = item.sources.find((source) => source.kind === 'project')
+    const known = projects.data?.find((candidate) => candidate.id === project?.id)
+    return known && ['新建演示文稿', '新建对话'].includes(item.title) ? projectTitle(known) : item.title
+  }
   const groups = groupConversations([
+    ...(workbench.data ?? []).filter((item) => workbenchTitle(item).toLowerCase().includes(term)).map((item) => ({
+      id: item.id, title: workbenchTitle(item), updatedAt: item.updated_at, running: item.running, href: `/create?conversation=${item.id}`,
+    })),
     ...(projects.data ?? []).filter((project) =>
-      [projectTitle(project), project.title].some((title) => title.toLowerCase().includes(term)),
+      !linkedSources.has(`project:${project.id}`) && [projectTitle(project), project.title].some((title) => title.toLowerCase().includes(term)),
     ).map((project) => ({
       id: project.id, title: projectTitle(project), updatedAt: project.updated_at,
       running: project.status === 'generating', href: `/projects/${project.id}`,
     })),
-    ...(workspace.data ?? []).filter((item) => item.title.toLowerCase().includes(term)).map((item) => ({
+    ...(workspace.data ?? []).filter((item) => !linkedSources.has(`document:${item.id}`) && !linkedSources.has(`document:${item.run_id}`) && item.title.toLowerCase().includes(term)).map((item) => ({
       id: item.id, title: item.title, updatedAt: item.updated_at,
       running: item.status === 'queued' || item.status === 'running', href: `/create?thread=${item.run_id}`,
     })),
@@ -248,19 +261,19 @@ export function AppShell({ children }: { children: ReactNode }) {
             className="scrollbar-slim min-h-0 flex-1 overflow-y-auto px-2 pb-4"
             aria-label="对话列表"
           >
-            {(projects.isPending || workspace.isPending) && (
+            {(projects.isPending || workspace.isPending || workbench.isPending) && (
               <p role="status" className="px-3 py-4 text-sm text-ink-muted">
                 正在加载对话…
               </p>
             )}
-            {(projects.isError || workspace.isError) && (
+            {(projects.isError || workspace.isError || workbench.isError) && (
               <div role="alert" className="px-3 py-4 text-sm leading-relaxed text-negative">
                 <AlertCircle className="mb-2 size-4" />
                 对话加载失败。
                 <button
                   type="button"
                   className="ml-1 underline"
-                  onClick={() => { void projects.refetch(); void workspace.refetch() }}
+                  onClick={() => { void projects.refetch(); void workspace.refetch(); void workbench.refetch() }}
                 >
                   重试
                 </button>
@@ -279,6 +292,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {group.items.map((item) => {
                   const active = item.href === location.pathname
                     || (!!activeThread && item.href === `/create?thread=${activeThread}`)
+                    || (!!activeConversation && item.href === `/create?conversation=${activeConversation}`)
+                    || !!workbench.data?.find((conversation) => conversation.id === item.id)?.sources.some((source) => source.kind === 'project' && location.pathname === `/projects/${source.id}`)
                   return <Link
                     key={item.id}
                     to={item.href}

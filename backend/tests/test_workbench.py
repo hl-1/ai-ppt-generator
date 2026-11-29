@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -10,7 +11,9 @@ from app.main import app
 from app.modules.documents.models import DocumentRun
 from app.modules.knowledge.models import RagRun
 from app.modules.knowledge.tasks import execute_knowledge_import
-from app.modules.projects.models import ProjectSource
+from app.modules.outlines.models import ProjectOutline
+from app.modules.projects.models import Project, ProjectSource
+from app.modules.workbench.service import context_text
 
 BASE = "/api/v1"
 
@@ -130,6 +133,32 @@ async def test_project_joins_conversation_and_receives_delivered_context(client)
         json={"kind": "project", "source_id": project["id"]},
     )
     assert resolved.json()["conversation_id"] == conversation_id
+    async with async_session_factory() as session:
+        model = await session.get(Project, uuid.UUID(project["id"]))
+        model.status = "ready"
+        model.skill_session = {}
+        session.add(
+            ProjectOutline(
+                project_id=model.id,
+                status="confirmed",
+                pages=[
+                    {
+                        "title": "预算结论",
+                        "key_points": ["公开关键点"],
+                        "source_refs": ["S1:1"],
+                        "planning_notes": ["内部编排记录"],
+                    }
+                ],
+            )
+        )
+        await session.commit()
+    async with async_session_factory() as session:
+        model = await session.get(Project, uuid.UUID(project["id"]))
+        reference = await context_text(
+            session, model.user_id, uuid.UUID(conversation_id), [uuid.UUID(data["tasks"][-1]["id"])]
+        )
+        assert "公开关键点" in reference and "S1:1" in reference
+        assert "内部编排记录" not in reference
 
 
 @pytest.mark.asyncio
@@ -272,10 +301,13 @@ async def test_legacy_chain_is_imported_once_and_keeps_original_ids(client):
     async with async_session_factory() as session:
         owner = (await session.get(DocumentRun, uuid.UUID(original["id"]))).user_id
         root_id, child_id = uuid.uuid4(), uuid.uuid4()
+        historical = datetime(2025, 1, 1, tzinfo=UTC)
         session.add_all(
             [
                 DocumentRun(
                     id=root_id,
+                    created_at=historical,
+                    updated_at=historical,
                     user_id=owner,
                     request_key=uuid.uuid4(),
                     status="completed",
@@ -289,6 +321,8 @@ async def test_legacy_chain_is_imported_once_and_keeps_original_ids(client):
                 ),
                 DocumentRun(
                     id=child_id,
+                    created_at=historical,
+                    updated_at=historical,
                     user_id=owner,
                     request_key=uuid.uuid4(),
                     status="completed",
@@ -319,3 +353,6 @@ async def test_legacy_chain_is_imported_once_and_keeps_original_ids(client):
     assert again.json()["conversation_id"] == identifier
     data = await timeline(client, headers, identifier)
     assert [item["source_id"] for item in data["tasks"]] == [str(root_id), str(child_id)]
+    assert all(
+        datetime.fromisoformat(item["data"]["updated_at"]) == historical for item in data["tasks"]
+    )

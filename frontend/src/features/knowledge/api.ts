@@ -73,6 +73,9 @@ export interface RagResult {
   status: string
   question: string
   mode: string
+  workbench_conversation_id?: string
+  created_at?: string
+  updated_at?: string
   evidence: KnowledgeMatch[]
   result: {
     claims?: { text: string; refs: string[] }[]
@@ -136,13 +139,14 @@ export const knowledgeApi = {
     ),
   search: (query: string, scope: KnowledgeScope) =>
     post<SearchResult>('/search', { query, scope, limit: 20 }),
-  query: (query: string, scope: KnowledgeScope, mode: string) =>
+  query: (query: string, scope: KnowledgeScope, mode: string, workbench_conversation_id?: string, request_key: string = crypto.randomUUID()) =>
     post<RagResult>('/queries', {
       query,
       scope,
       mode,
       limit: 12,
-      request_key: crypto.randomUUID(),
+      request_key,
+      workbench_conversation_id,
     }),
   history: () => request<RagResult[]>(base + '/queries'),
   run: (id: string) => request<RagResult>(base + '/queries/' + id),

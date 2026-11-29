@@ -17,8 +17,8 @@ export interface WorkspaceArtifact {
   previewRunId?: string
 }
 
-export function workspaceArtifactHref(artifact: WorkspaceArtifact, { batch, line }: { batch?: string | null; line?: number } = {}) {
-  const query = new URLSearchParams(batch ? { batch } : { thread: artifact.runId })
+export function workspaceArtifactHref(artifact: WorkspaceArtifact, { batch, conversation, line }: { batch?: string | null; conversation?: string | null; line?: number } = {}) {
+  const query = new URLSearchParams(conversation ? { conversation } : batch ? { batch } : { thread: artifact.runId })
   query.set('artifact', artifact.key)
   if (line) query.set('line', String(line))
   return `/create?${query}`

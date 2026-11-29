@@ -1,0 +1,45 @@
+import { request } from '@/api/client'
+import type { DocumentRun } from '@/features/documents/api'
+import type { AgentRun } from '@/features/agents/api'
+import type { RagResult } from '@/features/knowledge/api'
+
+export interface ProjectTaskResult {
+  id: string; title: string; status: string; skill: string; phase?: string;
+  run?: AgentRun; message: string;
+}
+interface TaskBase { id: string; source_id: string; status: string; instruction: string; created_at: string; updated_at: string }
+export type WorkbenchTask = TaskBase & (
+  { kind: 'document'; data: DocumentRun | null } |
+  { kind: 'project'; data: ProjectTaskResult | null } |
+  { kind: 'knowledge'; data: RagResult | null }
+)
+export interface WorkbenchConversation { id: string; title: string; tasks: WorkbenchTask[]; next_offset?: number }
+export interface WorkbenchHistory {
+  id: string; title: string; updated_at: string; running: boolean;
+  sources: { kind: WorkbenchTask['kind']; id: string }[];
+}
+export const workbenchApi = {
+  history: async () => {
+    const items: WorkbenchHistory[] = []
+    let offset: number | undefined = 0
+    while (offset !== undefined && offset !== null) {
+      const page: { items: WorkbenchHistory[]; next_offset?: number } = await request(`/workbench/conversations?offset=${offset}`)
+      items.push(...page.items)
+      offset = page.next_offset
+    }
+    return items
+  },
+  conversation: async (id: string) => {
+    const first = await request<WorkbenchConversation>(`/workbench/conversations/${id}`)
+    let offset = first.next_offset
+    while (offset !== undefined && offset !== null) {
+      const page = await request<WorkbenchConversation>(`/workbench/conversations/${id}?offset=${offset}`)
+      first.tasks.push(...page.tasks)
+      offset = page.next_offset
+    }
+    return first
+  },
+  resolve: (kind: WorkbenchTask['kind'], source_id: string) => request<{ conversation_id: string }>('/workbench/resolve', {
+    method: 'POST', body: JSON.stringify({ kind, source_id }),
+  }),
+}

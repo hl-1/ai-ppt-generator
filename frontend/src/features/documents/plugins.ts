@@ -1,6 +1,7 @@
-import { FileSpreadsheet, FileText, FolderOpen, PanelsTopLeft, ScrollText } from 'lucide-react'
+import { BookOpen, FileSpreadsheet, FileText, FolderOpen, PanelsTopLeft, ScrollText } from 'lucide-react'
 
 export const workspacePlugins = {
+  knowledge: { label: '知识库', description: '检索资料并生成带引用的回答', icon: BookOpen, tone: 'text-teal-700 bg-teal-500/12' },
   'local-files': { label: '本地文件', description: '管理授权目录中的文件', icon: FolderOpen, tone: 'text-indigo-700 bg-indigo-500/12' },
   documents: { label: '文档', description: '创建和编辑 Word 文档', icon: FileText, tone: 'text-blue-700 bg-blue-500/12' },
   pdf: { label: 'PDF', description: '阅读扫描件、转换和处理页面', icon: ScrollText, tone: 'text-rose-700 bg-rose-500/12' },

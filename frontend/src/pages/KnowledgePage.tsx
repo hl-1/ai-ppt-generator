@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpen,
@@ -17,6 +18,7 @@ import {
 import { SidebarToggle } from '@/components/AppShell'
 import { requestBinary } from '@/api/client'
 import { useStartConversation } from '@/features/agents/newConversationSeed'
+import { workbenchApi } from '@/features/workbench/api'
 import { documentApi } from '@/features/documents/api'
 import {
   knowledgeApi,
@@ -45,6 +47,7 @@ const button =
   'inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-sm transition hover:bg-surface-soft disabled:opacity-40 disabled:cursor-not-allowed'
 
 export default function KnowledgePage() {
+  const [params] = useSearchParams()
   const cache = useQueryClient()
   const startConversation = useStartConversation()
   const spaces = useQuery({
@@ -90,7 +93,7 @@ export default function KnowledgePage() {
     version: string
     parse?: string
     node?: string
-  }>()
+  }>(() => params.get('version') ? { version: params.get('version')!, parse: params.get('parse') ?? undefined, node: params.get('node') ?? undefined } : undefined)
   const [previewOffset, setPreviewOffset] = useState(0)
   const [historyItem, setHistoryItem] = useState<KnowledgeItem>()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -214,6 +217,8 @@ export default function KnowledgePage() {
       setRunId(r.id)
       setTab('ask')
       void cache.invalidateQueries({ queryKey: ['knowledge-query-history'] })
+      void cache.invalidateQueries({ queryKey: ['workbench-history'] })
+      if (r.workbench_conversation_id) startConversation({ conversationId: r.workbench_conversation_id })
     },
   })
   const action = useMutation({
@@ -279,7 +284,12 @@ export default function KnowledgePage() {
           )
         }),
       )
+      const conversationId = fresh.workbench_conversation_id ?? (await workbenchApi.resolve('knowledge', fresh.id)).conversation_id
+      const conversation = await workbenchApi.conversation(conversationId)
+      const task = conversation.tasks.find((item) => item.kind === 'knowledge' && item.source_id === fresh.id)
       startConversation({
+        conversationId,
+        contextTaskIds: task ? [task.id] : [],
         instruction: `请基于附件中的原文资料完成写作、分析或制作要求。资料主题：${fresh.question}\n引用清单注明固定版本与位置，原文件用于回读完整上下文和确定性计算。请保留来源，缺少信息时明确说明。`,
         files: [
           new File([material], '知识库引用材料.txt', { type: 'text/plain' }),

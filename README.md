@@ -2,7 +2,9 @@
 
 统一入口的实现与接入约定见 [统一 AI 工作台](docs/unified-workbench.md)。
 
-在现有「新建对话」中直接处理问答、写作和改写，也可以通过输入框「添加」选择文档、PDF、表格或演示文稿插件。每轮由对应 Agent 处理。对话中显示文件版本、检查结果和页面预览，可以下载成果或带入下一轮。
+从「新建对话」进入统一 AI 工作台，处理问答、写作、文档、PDF、表格、知识检索与演示文稿；通过输入框「添加」切换能力、模板、转换或批量处理。不同能力的任务保存在同一会话，可以把已完成的结果和文件版本带入下一步。专用编辑器提供“工作台会话”入口返回所属对话。
+
+消息共用轻量执行入口：执行中展示进度，完成后将执行记录折叠到最终回答上方。助手、技能和工具身份放进展开记录。对话保留文件版本、检查结果、预览、变更与撤销操作。
 
 文本阅读支持 TXT、Markdown、Word、PDF、Excel 和 PPTX。扫描 PDF 使用本地 OCR。Excel 公式保留原式，检查最多读取已保存的计算结果。制作完整演示仍可从对话使用 `/codex-ppt` 或 `/baoyu-slide-deck`。
 
@@ -114,6 +116,7 @@ docker compose --env-file deploy/.env.production -f deploy/docker-compose.prod.y
 ## 文档
 
 - [架构与依赖](docs/architecture.md)
+- [统一 AI 工作台与能力接入](docs/unified-workbench.md)
 - [Skill、任务恢复与迁移回退](docs/skill-agent-refactor.md)
 - [Baoyu / Codex PPT 图片式生成与配置](docs/image-deck-skills.md)
 - [多智能体架构、运行与回退](docs/multi-agent-architecture-preview.md)

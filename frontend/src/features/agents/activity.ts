@@ -36,6 +36,7 @@ export const statusLabels: Record<string, string> = {
   failed: '执行失败', blocked: '未执行', cancelled: '已取消', budget_exhausted: '任务预算达到上限',
   superseded: '已失效', waiting_user: '等待确认', waiting_dependencies: '等待前序任务',
   partial: '部分完成',
+  unavailable: '资料已不可用', draft: '待完善', outline_ready: '大纲已就绪', ready: '已就绪',
 }
 
 export function statusLabel(status: string, failure?: AgentRun['failure']) {

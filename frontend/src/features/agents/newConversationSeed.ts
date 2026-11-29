@@ -1,10 +1,15 @@
 import { useLocation, useNavigate } from 'react-router'
 import { create } from 'zustand'
+import type { WorkspacePlugin } from '@/features/documents/plugins'
 
 interface ConversationSeed {
   skill?: string
   instruction?: string
   files?: File[]
+  conversationId?: string
+  contextTaskIds?: string[]
+  plugin?: WorkspacePlugin
+  knowledgeSpaceIds?: string[]
 }
 
 // Keep selected files in memory until the new conversation opens.
@@ -15,7 +20,7 @@ export function useStartConversation() {
   return (seed: ConversationSeed) => {
     const id = crypto.randomUUID()
     useSeed.setState({ pending: { id, ...seed } })
-    navigate('/create', { state: { seedId: id } })
+    navigate(seed.conversationId ? `/create?conversation=${seed.conversationId}` : '/create', { state: { seedId: id } })
   }
 }
 

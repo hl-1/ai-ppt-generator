@@ -35,6 +35,9 @@ backend/app/
 ├── modules/
 │   ├── agents/             # 技能、工具执行、任务/事件/提案、恢复及 API
 │   ├── auth/               # 用户、认证接口、密码和 JWT
+│   ├── workbench/          # 统一会话索引、跨能力任务关联、结果参考与时间线
+│   ├── documents/          # 文件版本、文档任务、模板、批量及本地文件操作
+│   ├── knowledge/          # 多格式资料、固定版本检索、引用回答与范围校验
 │   ├── projects/           # 项目、来源管理、输入文档解析
 │   ├── outlines/           # 大纲模型、接口、工作流、任务、进度
 │   ├── decks/              # 幻灯片接口、编辑、生成、预览、导出编排
@@ -51,6 +54,7 @@ backend/app/
 
 业务模块集中保存自己的 `router`、`schemas`、`models` 和业务编排。复杂的
 幻灯片路由继续按编辑、分页、布局、图片和导出拆分到 `decks/router/`。
+工作台通过来源索引复用各业务任务，不复制执行器或文件数据。前端入口、混合时间线与接入约定见 [统一 AI 工作台](unified-workbench.md)。
 ARQ 的函数名保持 `generate_outline`、`generate_deck`、`generate_preview`、
 `generate_slide_images`、`generate_travel_research`，已有任务按这些名字注册。
 新原生正文和图片式生成默认通过 `execute_multi_agent_run` 执行多角色 DAG；根任务等待时退出 Worker，子任务以租约、预算与不可变产物交接。

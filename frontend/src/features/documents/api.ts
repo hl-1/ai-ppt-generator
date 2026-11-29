@@ -96,7 +96,8 @@ export interface DocumentRun {
   status: DocumentStatus
   request: {
     mode: DocumentMode; instruction: string; file_ids: string[];
-    plugin?: WorkspacePlugin | 'auto'; parent_run_id?: string; reply_to?: string; conversation_id?: string;
+    plugin?: Exclude<WorkspacePlugin, 'knowledge'> | 'auto'; parent_run_id?: string; reply_to?: string; conversation_id?: string;
+    workbench_conversation_id?: string; context_task_ids?: string[]; batch_id?: string; operation?: string;
     template_id?: string; template_version?: number;
     input_filenames?: string[]; local_permission?: LocalPermission;
     conversion_target?: PandocTarget;
@@ -176,8 +177,8 @@ export const documentApi = {
     request<void>(`${base}/local-files/runs/${id}/open`, { method: 'POST', body: JSON.stringify({ target }) }),
   batches: () => request<BatchSummary[]>(`${base}/batches`),
   batch: (id: string) => request<DocumentBatch>(`${base}/batches/${id}`),
-  startBatch: (request_key: string, items: (DocumentRun['request'] & { request_key: string })[]) =>
-    request<DocumentBatch>(`${base}/batches`, { method: 'POST', body: JSON.stringify({ request_key, items }) }),
+  startBatch: (request_key: string, items: (DocumentRun['request'] & { request_key: string })[], workbench_conversation_id?: string) =>
+    request<DocumentBatch>(`${base}/batches`, { method: 'POST', body: JSON.stringify({ request_key, items, workbench_conversation_id }) }),
   cancelBatch: (id: string) => request<DocumentBatch>(`${base}/batches/${id}/cancel`, { method: 'POST' }),
   preview: (runId: string, fileId: string, page: number, signal: AbortSignal) =>
     requestBinary(`${base}/runs/${runId}/previews/${fileId}/${page}`, { signal })

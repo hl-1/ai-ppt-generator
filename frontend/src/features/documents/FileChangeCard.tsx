@@ -1,4 +1,4 @@
-import { ArrowUpRight, FilePlus2, FileText, Folder, Loader2, Undo2 } from 'lucide-react'
+import { FilePlus2, FileText, Folder, Loader2, Undo2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { FileChange } from './api'
 
@@ -28,7 +28,7 @@ export function FileChangeCard({ change, onPreview, onCompare, onUndo, busy, err
           {onPreview ? <button type="button" className="min-w-0 truncate text-left hover:underline" title={change.path ?? change.filename} onClick={onPreview}>{change.filename}</button>
             : <span className="truncate" title={change.path ?? change.filename}>{change.filename}</span>}
         </p>
-        <button type="button" onClick={onCompare} className="mt-1 inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink">查看变更<ArrowUpRight aria-hidden="true" className="size-3.5" /></button>
+        <p className="mt-1 text-xs text-ink-muted">{[change.format?.toUpperCase(), change.version ? `v${change.version}` : undefined].filter(Boolean).join(' · ') || '文件操作'}</p>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-4">
         {onUndo && change.undo.available && !undone && <button type="button" disabled={busy} onClick={onUndo}

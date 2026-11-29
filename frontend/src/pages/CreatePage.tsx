@@ -23,6 +23,10 @@ import { WorkspaceFilePreview } from '@/features/documents/WorkspaceFilePreview'
 import { workspaceArtifactHref, workspaceArtifacts, type WorkspaceArtifact } from '@/features/documents/workspaceArtifacts'
 import { useWorkspaceConversation } from '@/features/documents/useWorkspaceConversation'
 import { workspaceAgents, workspacePlugins, type WorkspacePlugin } from '@/features/documents/plugins'
+import { workbenchApi } from '@/features/workbench/api'
+import { WorkbenchTaskResult } from '@/features/workbench/WorkbenchTaskResult'
+import { KnowledgeScopePicker } from '@/features/workbench/KnowledgeScopePicker'
+import { knowledgeApi } from '@/features/knowledge/api'
 
 const pandocExtensions = ['.md', '.markdown', '.html', '.htm', '.tex', '.latex']
 const isPandocSource = (file: File) => pandocExtensions.some((suffix) => file.name.toLowerCase().endsWith(suffix))
@@ -33,9 +37,10 @@ export default function CreatePage() {
   const [params] = useSearchParams()
   const thread = params.get('thread')
   const batchId = params.get('batch')
+  const conversationId = params.get('conversation')
   const linkedArtifactKey = params.get('artifact')
   const linkedLine = Number(params.get('line')) || undefined
-  const workspace = useWorkspaceConversation(thread, batchId)
+  const workspace = useWorkspaceConversation(thread, batchId, conversationId)
   const capability = useQuery({ queryKey: ['local-files-capability'], queryFn: documentApi.localCapability })
   const [permission, setPermission] = useState<LocalPermission>('ask')
   const catalog = useGenerationMethods()
@@ -44,7 +49,9 @@ export default function CreatePage() {
   const [draft, setDraft] = useState(seed?.instruction ?? '')
   const [files, setFiles] = useState<File[]>(() => seed?.files ?? [])
   const [selectedSkill, setSelectedSkill] = useState(seed?.skill)
-  const [plugin, setPlugin] = useState<WorkspacePlugin>()
+  const [plugin, setPlugin] = useState<WorkspacePlugin | undefined>(seed?.plugin)
+  const [knowledgeSpaces, setKnowledgeSpaces] = useState<string[]>(seed?.knowledgeSpaceIds ?? [])
+  const [contextTasks, setContextTasks] = useState<string[]>(seed?.contextTaskIds ?? [])
   const [template, setTemplate] = useState<DocumentTemplate>()
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [batchMode, setBatchMode] = useState(false)
@@ -64,10 +71,32 @@ export default function CreatePage() {
   const uploaded = useRef(new Set<File>())
   const seedId = seed?.id
   useEffect(() => { clearConversationSeed(seedId) }, [seedId])
+  const currentConversation = async () => conversationId ?? (thread
+    ? (await workbenchApi.resolve('document', thread)).conversation_id
+    : undefined)
+  const clearInput = () => { setDraft(''); setFiles([]); setPicks([]); setContextTasks([]); setTemplate(undefined); setTemplatesOpen(false) }
+  const refreshTimeline = () => {
+    void cache.invalidateQueries({ queryKey: ['workbench-conversation'] })
+    void cache.invalidateQueries({ queryKey: ['workbench-history'] })
+  }
+  const knowledgeRequest = useRef<{ signature: string; key: string } | null>(null)
+  const askKnowledge = useMutation({
+    mutationFn: async () => {
+      if (!knowledgeSpaces.length) throw new Error('请选择知识资料范围。')
+      const signature = JSON.stringify([draft.trim(), knowledgeSpaces, conversationId])
+      if (knowledgeRequest.current?.signature !== signature) knowledgeRequest.current = { signature, key: crypto.randomUUID() }
+      return knowledgeApi.query(draft.trim(), { space_ids: knowledgeSpaces }, 'answer', await currentConversation(), knowledgeRequest.current.key)
+    },
+    onSuccess: (answer) => {
+      knowledgeRequest.current = null
+      clearInput(); refreshTimeline()
+      if (answer.workbench_conversation_id) navigate(`/create?conversation=${answer.workbench_conversation_id}`)
+    },
+  })
 
   const start = useMutation({
     mutationFn: async (selection: { skill: string; instruction: string }) => {
-      const command = JSON.stringify(selection)
+      const command = JSON.stringify([selection, conversationId, contextTasks])
       if (pending.current?.command !== command) {
         pending.current = { key: crypto.randomUUID(), command, submittedAt: new Date().toISOString() }
         created.current = null
@@ -76,7 +105,8 @@ export default function CreatePage() {
       let project = created.current
       if (!project) {
         project = await request<ProjectDetail>('/skill-sessions', {
-          method: 'POST', body: JSON.stringify({ ...selection, request_key: pending.current.key, submitted_at: selection.instruction || files.length ? pending.current.submittedAt : undefined }),
+          method: 'POST', body: JSON.stringify({ ...selection, request_key: pending.current.key, submitted_at: selection.instruction || files.length ? pending.current.submittedAt : undefined,
+            workbench_conversation_id: await currentConversation(), context_task_ids: contextTasks }),
         })
         created.current = project
       }
@@ -105,13 +135,15 @@ export default function CreatePage() {
     onSuccess: (project) => {
       cache.setQueryData(['projects', project.id], project)
       void cache.invalidateQueries({ queryKey: ['projects'] })
+      refreshTimeline()
       navigate(`/projects/${project.id}`)
     },
   })
   const recentBatches = useQuery({ queryKey: ['workspace-batches'], queryFn: documentApi.batches, enabled: batchMode })
   const batch = workspace.batch.data
   const running = !!workspace.turns.data?.some(activeDocumentRun) || !!batch?.runs.some(activeDocumentRun)
-  const busy = start.isPending || workspace.send.isPending || workspace.sendBatch.isPending || workspace.decision.isPending || workspace.rollback.isPending || workspace.answer.isPending || workspace.undo.isPending
+    || !!workspace.timeline.data?.tasks.some((task) => ['queued', 'running', 'waiting_dependencies'].includes(task.status))
+  const busy = start.isPending || askKnowledge.isPending || workspace.send.isPending || workspace.sendBatch.isPending || workspace.decision.isPending || workspace.rollback.isPending || workspace.answer.isPending || workspace.undo.isPending
   const localRoot = capability.data?.enabled ? capability.data.root : null
   const turns = useMemo(() => batchId ? batch?.runs ?? [] : workspace.turns.data ?? [], [batchId, batch?.runs, workspace.turns.data])
   const waitingRun = turns.find((run) => run.status === 'waiting_user') ?? turns.find((run) =>
@@ -157,7 +189,7 @@ export default function CreatePage() {
       ...(knownPath ? { localPath: knownPath[0], localRunId: knownPath[1] } : {}),
     }
   })
-  const previewScope = batchId ?? turns[0]?.id ?? ''
+  const previewScope = conversationId ?? batchId ?? turns[0]?.id ?? ''
   const artifacts = versionSelection?.scope === previewScope && !baseArtifacts.some((item) => item.key === versionSelection.artifact.key)
     ? [...baseArtifacts, versionSelection.artifact] : baseArtifacts
   const selectedChange = changeSelection?.scope === previewScope ? changeSelection : undefined
@@ -172,12 +204,14 @@ export default function CreatePage() {
   const previewLine = previewSelection?.scope === previewScope && previewSelection.artifactKey === selectedArtifact?.key
     ? previewSelection.line : selectedArtifact?.key === linkedArtifactKey ? linkedLine : undefined
   const linkRequestedPane = useMemo(() => linkedArtifactKey ? { pane: 'preview' as const, key: 0 } : undefined, [linkedArtifactKey])
-  const previewAvailable = !!(batchId || plugin || pandoc || template || files.length || picks.length || artifacts.length || linkedArtifactRemoved ||
+  const previewAvailable = !!(batchId || (plugin && plugin !== 'knowledge') || pandoc || template || files.length || picks.length || artifacts.length || linkedArtifactRemoved ||
     turns.some((run) => run.request.file_ids.length || run.request.template_id ||
       (run.result.agent && run.result.agent !== 'text-assistant') ||
       (run.request.plugin && run.request.plugin !== 'auto') ||
       (run.request.mode !== 'auto' && run.request.mode !== 'read')))
-  const conversationTitle = turns[0]?.request.instruction.slice(0, 45)
+  const firstTask = workspace.timeline.data?.tasks[0]
+  const conversationTitle = (firstTask?.kind === 'project' ? firstTask.data?.title : undefined)
+    ?? workspace.timeline.data?.title ?? turns[0]?.request.instruction.slice(0, 45)
   const lastStatus = workspace.latest?.status
   useEffect(() => {
     if (thread && lastStatus && !running) void cache.invalidateQueries({ queryKey: ['workspace-history'] })
@@ -185,6 +219,7 @@ export default function CreatePage() {
 
   const send = () => {
     if (busy || running || awaitingApproval) return
+    if (plugin === 'knowledge') { askKnowledge.mutate(); return }
     if (pandoc) {
       if (!pandoc.file) return
       const label = pandoc.target === 'docx' ? 'Word' : 'PDF'
@@ -197,16 +232,16 @@ export default function CreatePage() {
       return
     }
     if (batchMode) {
-      workspace.sendBatch.mutate({ instruction: draft.trim(), files, picks, plugin, template }, {
+      workspace.sendBatch.mutate({ instruction: draft.trim(), files, picks, plugin, template, contextTaskIds: contextTasks }, {
         onSuccess: () => {
           setBatchMode(false); setTemplatesOpen(false); setTemplate(undefined)
-          setDraft(''); setPicks([]); setFiles([])
+          clearInput()
         },
       })
       return
     }
     const typedCommand = !plugin && parseSkillCommand(draft, skills)
-    const wantsDeck = !thread && !plugin && !selectedSkill && !files.some((file) => /\.pptx$/i.test(file.name))
+    const wantsDeck = !plugin && !selectedSkill && !files.some((file) => /\.pptx$/i.test(file.name))
       && /(?:制作|生成|做|新建|创建|create|make).{0,20}(?:PPT\b|演示文稿|幻灯片|presentation)/i.test(draft)
     if (typedCommand) {
       start.mutate(typedCommand)
@@ -214,13 +249,13 @@ export default function CreatePage() {
       start.mutate({ skill: selectedSkill, instruction: draft.trim() })
     } else if (wantsDeck) {
       setChooseSkill(true)
-    } else if (plugin === 'presentations' && !thread && !files.length && !picks.length
+    } else if (plugin === 'presentations' && !files.length && !picks.length
       && /(?:制作|生成|做|新建|创建|create|make)/i.test(draft)
       && skills.some((item) => item.id === 'codex-ppt')) {
       start.mutate({ skill: 'codex-ppt', instruction: draft.trim() })
     } else {
-      workspace.send.mutate({ instruction: draft.trim(), files, picks, plugin, template, permission }, {
-        onSuccess: () => { setTemplatesOpen(false); setTemplate(undefined) },
+      workspace.send.mutate({ instruction: draft.trim(), files, picks, plugin, template, permission, contextTaskIds: contextTasks }, {
+        onSuccess: clearInput,
       })
     }
   }
@@ -261,31 +296,54 @@ export default function CreatePage() {
     }
   }, [workspace.undo.data?.id, workspace.rollback.data?.id, turns, previewScope])
   const sendError = workspace.send.error || workspace.sendBatch.error
-  const messageError = start.error || sendError || workspace.turns.error || workspace.cancel.error || workspace.batch.error || workspace.cancelBatch.error || workspace.decision.error || workspace.rollback.error || workspace.undo.error || workspace.answer.error
-  const showWelcome = !thread && !batchId && !chooseSkill && !start.isError && !sendError
+  const messageError = start.error || askKnowledge.error || sendError || workspace.turns.error || workspace.cancel.error || workspace.batch.error || workspace.cancelBatch.error || workspace.decision.error || workspace.rollback.error || workspace.undo.error || workspace.answer.error
+  const showWelcome = !conversationId && !thread && !batchId && !chooseSkill && !start.isError && !sendError
+  const timelineEntries = workspace.timeline.data?.tasks ?? turns.map((run) => ({ id: run.id, kind: 'document' as const, data: run }))
   return <WorkspaceLayout previewAvailable={previewAvailable} previewLabel="文件工作区" paneRequest={paneRequest ?? linkRequestedPane} chat={<>
     <ConversationHeader title={batchId ? '批量处理文件' : conversationTitle || '新建对话'} showStatus={false} badge={null} busy={busy || running}
       detail={start.isPending ? '正在启动 Skill…' : undefined} error={!!messageError} />
-    <ConversationLog projectId={batchId ?? turns[0]?.request.conversation_id ?? thread ?? 'new'} className="create-conversation-scroll">
+    <ConversationLog projectId={conversationId ?? batchId ?? turns[0]?.request.conversation_id ?? thread ?? 'new'} className="create-conversation-scroll">
       <div className="mx-auto w-full max-w-3xl">
         {showWelcome && <div className="create-conversation-welcome">
           <h2>今天想处理什么？</h2>
           <p>直接输入问题，或点「添加」选择工具</p>
         </div>}
-        {((thread && workspace.turns.isPending) || (batchId && workspace.batch.isPending)) && <p role="status" className="py-5 text-sm text-ink-muted">正在加载对话…</p>}
-        {turns.length > 0 && <div className="space-y-6 py-6">
+        {(((thread || conversationId) && workspace.turns.isPending) || (batchId && workspace.batch.isPending)) && <p role="status" className="py-5 text-sm text-ink-muted">正在加载对话…</p>}
+        {timelineEntries.length > 0 && <div className="space-y-6 py-6">
           {batch && <div className="flex items-start justify-between gap-4">
             <div><p className="whitespace-pre-wrap text-sm">{turns[0].request.instruction}</p>
               <p className="mt-1 text-xs text-ink-muted">已结束 {turns.filter((run) => !activeDocumentRun(run) && run.status !== 'waiting_user').length}/{turns.length} 项</p>
             </div>
             {running && <TaskStopControl pending={workspace.cancelBatch.isPending} onStop={() => workspace.cancelBatch.mutate(batch.id)} />}
           </div>}
-          {turns.map((run) => <section key={run.id} data-conversation-entry={`run:${run.id}`} className="space-y-4">
+          {timelineEntries.map((entry) => {
+            const useResult = () => {
+              setContextTasks((items) => items.includes(entry.id) ? items : [...items, entry.id].slice(0, 8))
+              if (entry.kind === 'document' && entry.data) {
+                const removed = new Set(entry.data.removed_artifact_file_ids)
+                const selected = workspaceArtifacts(entry.data).filter((artifact) => !artifact.inputOnly && !removed.has(artifact.fileId))
+                setPicks((items) => Array.from(new Map([...items, ...selected.map((artifact) => ({ id: artifact.fileId, name: artifact.filename }))].map((item) => [item.id, item])).values()).slice(0, Math.max(0, 12 - files.length)))
+              }
+              draftInput.current?.focus()
+            }
+            if (entry.kind !== 'document') return <section key={entry.id} data-conversation-entry={`task:${entry.id}`} className="space-y-4">
+              <div className="flex justify-end"><p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{entry.instruction}</p></div>
+              <AssistantMessage><WorkbenchTaskResult task={entry} onUseResult={useResult} onRefresh={refreshTimeline} /></AssistantMessage>
+            </section>
+            const run = entry.data
+            if (!run) return <p key={entry.id} className="text-sm text-ink-muted">原任务已不可用。</p>
+            const groupId = run.request.batch_id
+            const group = groupId ? turns.filter((item) => item.request.batch_id === groupId) : []
+            return <section key={run.id} data-conversation-entry={`run:${run.id}`} className="space-y-4">
+            {!batchId && groupId && group[0]?.id === run.id && <div className="flex items-center justify-between gap-3 border-b border-line py-2 text-xs text-ink-muted">
+              <span>批量处理 · 已结束 {group.filter((item) => !activeDocumentRun(item) && item.status !== 'waiting_user').length}/{group.length} 项</span>
+              {group.some(activeDocumentRun) && <TaskStopControl pending={workspace.cancelBatch.isPending} onStop={() => workspace.cancelBatch.mutate(groupId)} />}
+            </div>}
             <div className="flex justify-end">
               <p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">
                 {run.request.mode === 'render' && !run.request.instruction
                   ? `预览 ${run.request.input_filenames?.[0] ?? '文件'}`
-                  : batchId ? run.request.input_filenames?.join('、') || run.request.instruction : run.request.instruction}
+                  : (batchId || groupId) ? run.request.input_filenames?.join('、') || run.request.instruction : run.request.instruction}
               </p>
             </div>
             <AssistantMessage author={workspaceAgents[run.result.agent ?? run.events.find((event) => event.agent)?.agent ?? ''] ?? 'AI 助手'}>
@@ -293,15 +351,16 @@ export default function CreatePage() {
                 cancelling={workspace.cancel.isPending}
                 artifacts={artifactsByRun.get(run.id) ?? []} selectedArtifact={selectedArtifact?.key} onOpenArtifact={onOpenArtifact}
                 linkableArtifacts={artifacts} removedArtifacts={removedArtifacts}
-                artifactHref={(artifact, line) => workspaceArtifactHref(artifact, { batch: batchId, line })}
+                artifactHref={(artifact, line) => workspaceArtifactHref(artifact, { batch: batchId, conversation: conversationId, line })}
                 actionBusy={busy || running} rollbackRun={turns.find((item) => item.id === run.result.local_action?.rollback_id)}
                 runs={turns} onCompare={(change) => onCompare(run.id, change)}
                 onUndo={(change) => workspace.undo.mutate({ id: run.id, change })}
                 undoPending={workspace.undo.isPending ? workspace.undo.variables?.change.change_id : undefined}
                 undoError={workspace.undo.error && workspace.undo.variables?.id === run.id ? { id: workspace.undo.variables.change.change_id, message: errorMessage(workspace.undo.error) } : undefined}
                 onRollback={() => workspace.rollback.mutate(run.id)} />
+              {conversationId && ['completed', 'partial'].includes(run.status) && <button type="button" onClick={useResult} className="mt-3 text-xs text-ink-muted hover:text-accent">将此结果用于下一步</button>}
             </AssistantMessage>
-          </section>)}
+          </section>})}
         </div>}
         {chooseSkill && <div className="space-y-5 py-6">
           {draft.trim() && <div className="flex justify-end"><p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{draft}</p></div>}
@@ -337,20 +396,21 @@ export default function CreatePage() {
       plugin={plugin} onPluginChange={(id) => {
         setPandoc(undefined)
         setPlugin(id)
-        if (id === 'local-files') setBatchMode(false)
+        if (id === 'local-files' || id === 'knowledge') setBatchMode(false)
         if (id) { setSelectedSkill(undefined); setChooseSkill(false) }
         if (id !== 'documents' && id !== 'pdf') setTemplate(undefined)
       }}
       onPandoc={() => {
         if (pandoc) return
         setPandoc({ target: 'docx', file: files.length === 1 && !picks.length && isPandocSource(files[0]) ? files[0] : undefined })
+        setContextTasks([])
         setBatchMode(false); setPlugin(undefined); setSelectedSkill(undefined); setChooseSkill(false)
       }}
       onTemplates={() => setTemplatesOpen((open) => !open)}
       onBatch={() => {
         setPandoc(undefined)
         setBatchMode((open) => !open)
-        if (plugin === 'local-files') setPlugin(undefined)
+        if (plugin === 'local-files' || plugin === 'knowledge') setPlugin(undefined)
         setSelectedSkill(undefined); setChooseSkill(false)
       }}
       selectedSkill={selectedSkill} onSkillChange={(id) => {
@@ -368,6 +428,12 @@ export default function CreatePage() {
         }
       }}
       beforeInput={<>
+        {plugin === 'knowledge' && <KnowledgeScopePicker selected={knowledgeSpaces} onChange={setKnowledgeSpaces} disabled={busy || running} />}
+        {plugin === 'knowledge' && (!!files.length || !!picks.length || !!contextTasks.length) && <p role="status" className="mb-2 text-xs text-ink-muted">知识问答使用上面选择的资料范围。请移除附件和任务参考后发送，或切换到文档能力处理这些材料。</p>}
+        {!!contextTasks.length && <div className="mb-2 flex flex-wrap gap-2">{contextTasks.map((id) => <span key={id} className="flex max-w-full items-center gap-2 rounded-lg bg-surface-soft px-2 py-1 text-xs">
+          <span className="truncate">参考：{workspace.timeline.data?.tasks.find((task) => task.id === id)?.instruction.slice(0, 35) ?? '已选任务结果'}</span>
+          <button type="button" aria-label="移除参考结果" disabled={busy || running} onClick={() => setContextTasks((items) => items.filter((value) => value !== id))}><X className="size-3" /></button>
+        </span>)}</div>}
         {pandoc && <section aria-label="Pandoc 格式转换" className="mb-2 space-y-2 rounded-xl border border-line px-3 py-2">
           <div className="flex items-center gap-2">
             <Repeat2 className="size-4 shrink-0 text-ink-muted" />
@@ -429,7 +495,7 @@ export default function CreatePage() {
         ))}
       </div>}
       </>}
-      canSend={pandoc
+      canSend={plugin === 'knowledge' ? !!draft.trim() && !!knowledgeSpaces.length && !files.length && !picks.length && !contextTasks.length : pandoc
         ? (!thread || !!workspace.latest) && !!pandoc.file
         : batchMode
         ? !!draft.trim() && files.length + picks.length >= 2 && files.length + picks.length <= 8

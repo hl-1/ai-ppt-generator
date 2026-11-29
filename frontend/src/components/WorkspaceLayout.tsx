@@ -1,4 +1,5 @@
 import { Check, Circle, CircleAlert, Loader2, Monitor, PanelLeftOpen, PanelRight } from 'lucide-react'
+import { WorkbenchReturn } from '@/features/workbench/WorkbenchReturn'
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -319,6 +320,7 @@ export function ConversationHeader({
           {badge}
         </span>}
         <WorkspaceHeaderActions placement="chat" />
+        <WorkbenchReturn />
         <PreviewToggle />
       </header>
       {showStatus && <div
