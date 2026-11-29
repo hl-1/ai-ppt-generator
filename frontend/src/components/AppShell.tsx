@@ -2,6 +2,7 @@ import { desktopBridge } from '@/features/desktop/bridge'
 import { projectTitle } from '@/features/projects/title'
 import {
   AlertCircle,
+  BookOpen,
   FolderOpen,
   LogOut,
   MessageSquare,
@@ -297,6 +298,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
           </nav>
           <div className="shrink-0 px-3 pb-3">
+            <Link to="/knowledge" aria-current={location.pathname === '/knowledge' ? 'page' : undefined} className="mb-2 flex h-10 items-center gap-2.5 rounded-lg px-2 text-sm text-ink-soft hover:bg-black/4 hover:text-ink"><BookOpen className="size-4" />我的知识库</Link>
             {desktopBridge && <Link to="/local-files" className="mb-2 flex h-10 items-center gap-2.5 px-2 text-sm text-ink-soft"><FolderOpen className="size-4" />本地文件与恢复</Link>}
             <Link
               to="/projects"

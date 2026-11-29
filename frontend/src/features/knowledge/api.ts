@@ -1,0 +1,157 @@
+import { request } from '@/api/client'
+
+export interface KnowledgeSpace {
+  id: string
+  name: string
+  description: string
+}
+export interface KnowledgeItem {
+  id: string
+  title: string
+  format: string
+  tags: string[]
+  space_ids: string[]
+  latest_version_id: string
+  published_version_id?: string
+  latest_version: number
+  published_version?: number
+  status: string
+  job_id?: string
+  error: string
+  warnings: string[]
+  coverage: Record<string, unknown>
+  available: boolean
+  retention: string
+}
+export interface KnowledgeNode {
+  id: string
+  type: string
+  locator: string
+  heading: string
+  text: string
+  data: Record<string, unknown>
+}
+export interface KnowledgeContent {
+  title: string
+  format: string
+  file_id?: string
+  version: number
+  version_id: string
+  parse_id: string
+  nodes: KnowledgeNode[]
+  next_offset?: number
+  warnings: string[]
+  coverage: Record<string, unknown>
+}
+export interface KnowledgeMatch {
+  ref: string
+  chunk_id: string
+  item_id: string
+  version_id: string
+  parse_id: string
+  node_id: string
+  title: string
+  format: string
+  version: number
+  locator: string
+  text: string
+  warnings: string[]
+}
+export interface KnowledgeScope {
+  space_ids?: string[]
+  item_ids?: string[]
+  version_ids?: string[]
+}
+export interface SearchResult {
+  matches: KnowledgeMatch[]
+  warnings: string[]
+  partial: boolean
+}
+export interface RagResult {
+  id: string
+  status: string
+  question: string
+  mode: string
+  evidence: KnowledgeMatch[]
+  result: {
+    claims?: { text: string; refs: string[] }[]
+    gaps?: string[]
+    conflicts?: string[]
+    warnings?: string[]
+    message?: string
+  }
+}
+const base = '/knowledge'
+const post = <T>(path: string, value: unknown) =>
+  request<T>(base + path, { method: 'POST', body: JSON.stringify(value) })
+export const knowledgeApi = {
+  spaces: () => request<KnowledgeSpace[]>(base + '/spaces'),
+  createSpace: (name: string) => post<KnowledgeSpace>('/spaces', { name }),
+  items: (space?: string, q = '', format = '', tag = '', offset = 0) =>
+    request<{ items: KnowledgeItem[]; next_offset?: number }>(
+      base +
+        '/items?' +
+        new URLSearchParams({
+          ...(space ? { space_id: space } : {}),
+          q,
+          format,
+          tag,
+          offset: String(offset),
+        }),
+    ),
+  import: (body: {
+    request_key: string
+    space_id: string
+    file_id?: string
+    source_id?: string
+    text?: string
+    title?: string
+    item_id?: string
+    tags?: string[]
+    retention?: string
+  }) => post<{ id: string; item_id: string }>('/imports', body),
+  upload: (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request<{ id: string; filename: string }>(base + '/files', {
+      method: 'POST',
+      body,
+    })
+  },
+  retry: (id: string) => post('/jobs/' + id + '/retry', {}),
+  versions: (id: string) =>
+    request<
+      { id: string; version: number; created_at: string; parse_id?: string }[]
+    >(base + `/items/${id}/versions`),
+  content: (version: string, parse?: string, node?: string, offset = 0) =>
+    request<KnowledgeContent>(
+      base +
+        `/versions/${version}/content?` +
+        new URLSearchParams({
+          ...(parse ? { parse_id: parse } : {}),
+          ...(node ? { node_id: node } : {}),
+          offset: String(offset),
+        }),
+    ),
+  search: (query: string, scope: KnowledgeScope) =>
+    post<SearchResult>('/search', { query, scope, limit: 20 }),
+  query: (query: string, scope: KnowledgeScope, mode: string) =>
+    post<RagResult>('/queries', {
+      query,
+      scope,
+      mode,
+      limit: 12,
+      request_key: crypto.randomUUID(),
+    }),
+  history: () => request<RagResult[]>(base + '/queries'),
+  run: (id: string) => request<RagResult>(base + '/queries/' + id),
+  cancel: (id: string) => post<RagResult>('/queries/' + id + '/cancel', {}),
+  remove: (id: string) => request(base + '/items/' + id, { method: 'DELETE' }),
+  removeFromSpace: (space: string, item: string) =>
+    request(base + `/spaces/${space}/items/${item}`, { method: 'DELETE' }),
+  edit: (id: string, body: { title?: string; tags?: string[] }) =>
+    request<KnowledgeItem>(base + '/items/' + id, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+}

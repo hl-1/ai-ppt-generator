@@ -6,6 +6,7 @@ import { AppShell } from '@/components/AppShell'
 import { useAuthStore } from '@/features/auth/store'
 import AuthPage from '@/pages/AuthPage'
 import CreatePage from '@/pages/CreatePage'
+import KnowledgePage from '@/pages/KnowledgePage'
 import ProjectDetailPage from '@/pages/ProjectDetailPage'
 import ProjectsPage from '@/pages/ProjectsPage'
 import ThemePreviewPage from '@/pages/ThemePreviewPage'
@@ -37,6 +38,7 @@ export default function App() {
         >
           <Route path="/documents" element={<Navigate to="/create" replace />} />
           <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/knowledge" element={<KnowledgePage />} />
           <Route path="/create" element={<CreateRoute />} />
           <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
         </Route>
