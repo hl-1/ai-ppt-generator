@@ -116,6 +116,9 @@ def public_deck(project) -> dict:
                     page["display_assets"] = assets
                 elif needs_assets(version):
                     state["display_assets_pending"] = True
+            # Display metadata belongs to the page manifest, not the content-version API.
+            version.pop("display_assets", None)
+            version.pop("display_assets_failure", None)
     normalize_repaired_pages(state)
     state["repair_page_ids"] = invalidate_internal_ref_images(state)
     state["local_repair_available"] = available()
