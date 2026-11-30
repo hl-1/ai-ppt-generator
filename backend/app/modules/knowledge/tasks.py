@@ -17,9 +17,11 @@ from app.infrastructure.storage import get_storage
 from app.modules.documents.storage import file_key
 from app.modules.knowledge.models import (
     KnowledgeChunk,
+    KnowledgeIngestEvent,
     KnowledgeItem,
     KnowledgeJob,
     KnowledgeParse,
+    KnowledgeSource,
     KnowledgeVersion,
     RagRun,
 )
@@ -220,9 +222,34 @@ async def execute_knowledge_import(worker, job_id):
                     if published
                     else ""
                 )
-                if not published or (version_time, version.source.get("capture_sequence", 0)) >= (
-                    published_time,
-                    published.source.get("capture_sequence", 0),
+                published_sequence = 0
+                origin = version.source.get("origin", {})
+                if published and origin.get("automatic"):
+                    published_sequence = (
+                        await session.scalar(
+                            select(func.max(KnowledgeIngestEvent.sequence))
+                            .join(KnowledgeSource)
+                            .where(
+                                KnowledgeSource.user_id == user_id,
+                                KnowledgeSource.kind == origin.get("source_kind"),
+                                KnowledgeSource.key == origin.get("source_key"),
+                                KnowledgeIngestEvent.version_id == published.id,
+                                KnowledgeIngestEvent.status == "completed",
+                            )
+                        )
+                        or 0
+                    )
+                is_late = (
+                    version.source.get("historical_only")
+                    or version.source.get("capture_sequence", 0) < published_sequence
+                )
+                if not is_late and (
+                    not published
+                    or (version_time, version.source.get("capture_sequence", 0))
+                    >= (
+                        published_time,
+                        published.source.get("capture_sequence", 0),
+                    )
                 ):
                     item.published_version_id = version.id
                 job.error = ""

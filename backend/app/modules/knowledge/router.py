@@ -109,7 +109,13 @@ async def archive_status(
         "failures": [
             {"id": str(e.id), "title": e.payload["title"], "error": e.error} for e, _ in failures
         ],
-        "backfill": {"status": backfill.status, "counts": backfill.counts} if backfill else None,
+        "backfill": {
+            "status": backfill.status,
+            "counts": backfill.counts,
+            "error": backfill.cursors.get("error", ""),
+        }
+        if backfill
+        else None,
     }
 
 

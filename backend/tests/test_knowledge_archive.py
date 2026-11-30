@@ -367,7 +367,7 @@ async def test_image_approved_text_survives_failed_image_and_renditions_do_not_d
 
 
 @pytest.mark.asyncio
-async def test_resumable_backfill_removal_and_retained_original(client):
+async def test_resumable_backfill_removal_and_retained_original(client, monkeypatch):
     from app.modules.projects.sources import delete_source
 
     headers = await user(client)
@@ -405,6 +405,20 @@ async def test_resumable_backfill_removal_and_retained_original(client):
     await execute_knowledge_import({}, manual.json()["id"])
     async with async_session_factory() as session:
         await start_backfill(session, uid)
+    from app.modules.knowledge import archive
+
+    original_capture = archive.capture_source
+
+    def unavailable_capture(*args):
+        raise ConnectionError("simulated interruption")
+
+    monkeypatch.setattr(archive, "capture_source", unavailable_capture)
+    await backfill_batch(user_id=uid, limit=1)
+    progress = (await client.get(BASE + "/archive", headers=headers)).json()
+    assert progress["backfill"]["status"] == "failed"
+    assert progress["backfill"]["error"]
+    monkeypatch.setattr(archive, "capture_source", original_capture)
+    assert (await client.post(BASE + "/archive/backfill", headers=headers)).status_code == 202
     for _ in range(8):
         await backfill_batch(user_id=uid, limit=1)
     await finish(uid)
@@ -549,3 +563,38 @@ async def test_late_archive_retry_cannot_replace_newer_file_content(client):
         BASE + "/items?source_kind=user_document&status=ready", headers=headers
     )
     assert len(source_filter.json()["items"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_repeated_latest_bytes_keep_cursor_ahead_of_delayed_different_content(client):
+    headers = await user(client)
+    uid = await owner_id(client, headers)
+    root, failed, repeated = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    for number, identifier, raw in (
+        (1, root, b"Approved A"),
+        (2, failed, None),
+        (3, repeated, b"Approved A"),
+    ):
+        async with async_session_factory() as session:
+            session.add(
+                DocumentFile(
+                    id=identifier,
+                    user_id=uid,
+                    root_id=root,
+                    version=number,
+                    filename=f"文件{number}.txt",
+                    format="txt",
+                    size=10,
+                )
+            )
+            if raw is not None:
+                get_storage().save(file_key(uid, identifier), raw)
+            await session.commit()
+        await finish(uid)
+    before = (await client.get(BASE + "/items", headers=headers)).json()["items"][0]
+    assert before["latest_version"] == 1
+    get_storage().save(file_key(uid, failed), b"Delayed B")
+    await finish(uid)
+    after = (await client.get(BASE + "/items", headers=headers)).json()["items"][0]
+    assert after["latest_version_id"] == before["latest_version_id"]
+    assert after["published_version_id"] == before["published_version_id"]

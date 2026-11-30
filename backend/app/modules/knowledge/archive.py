@@ -148,6 +148,16 @@ async def materialize_event(session, event):
     source["origin"] = origin
     source["captured_at"] = event.created_at.isoformat()
     source["capture_sequence"] = event.sequence
+    processed_sequence = (
+        await session.scalar(
+            select(func.max(KnowledgeIngestEvent.sequence)).where(
+                KnowledgeIngestEvent.source_id == binding.id,
+                KnowledgeIngestEvent.status == "completed",
+            )
+        )
+        or 0
+    )
+    source["historical_only"] = event.sequence < processed_sequence
     source["lineage"] = await resolve_lineage(session, binding.user_id, source.get("lineage", []))
     if payload.get("storage_key"):
         source["storage_key"] = payload["storage_key"]
@@ -232,7 +242,7 @@ async def materialize_event(session, event):
         latest_time = (
             (latest.source.get("captured_at") or latest.created_at.isoformat()) if latest else ""
         )
-        if (source["captured_at"], event.sequence) >= (
+        if not source["historical_only"] and (source["captured_at"], event.sequence) >= (
             latest_time,
             latest.source.get("capture_sequence", 0) if latest else 0,
         ):
@@ -359,6 +369,9 @@ async def start_backfill(session, user_id):
         session.add(row)
     elif row.status == "completed":
         row.status, row.cursors, row.counts = "pending", {}, {}
+    elif row.status == "failed":
+        row.status = "pending"
+        row.cursors = {k: v for k, v in row.cursors.items() if k != "error"}
     await ensure_spaces(session, user_id)
     await session.commit()
     return row
@@ -375,6 +388,7 @@ async def backfill_batch(*, user_id=None, limit=24):
         for backfill in rows:
             cursors, counts = dict(backfill.cursors), dict(backfill.counts)
             remaining = limit
+            failed = False
             for kind, model in (
                 ("files", DocumentFile),
                 ("sources", ProjectSource),
@@ -405,9 +419,17 @@ async def backfill_batch(*, user_id=None, limit=24):
                         else:
                             capture_ppt(connection, value["id"])
 
-                    await session.run_sync(register)
+                    try:
+                        async with session.begin_nested():
+                            await session.run_sync(register)
+                    except Exception as error:
+                        cursors["error"] = f"历史扫描中断（{type(error).__name__}），可重试继续"
+                        failed = True
+                        break
                     counts[kind] = counts.get(kind, 0) + 1
                     cursors[kind] = str(value["id"])
+                if failed:
+                    break
                 if len(values) < remaining:
                     cursors[kind] = "done"
                 remaining -= len(values)
@@ -415,9 +437,13 @@ async def backfill_batch(*, user_id=None, limit=24):
                     break
             backfill.cursors, backfill.counts = cursors, counts
             backfill.status = (
-                "completed"
-                if all(cursors.get(k) == "done" for k in ("files", "sources", "projects"))
-                else "running"
+                "failed"
+                if failed
+                else (
+                    "completed"
+                    if all(cursors.get(k) == "done" for k in ("files", "sources", "projects"))
+                    else "running"
+                )
             )
             backfill.updated_at = datetime.now(UTC)
         await session.commit()
