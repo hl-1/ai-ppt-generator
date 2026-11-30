@@ -76,6 +76,15 @@ export default function KnowledgePage() {
     queryFn: () => knowledgeApi.archive(activeSpace),
     refetchInterval: 5000,
   })
+  const searchStatus = useQuery({
+    queryKey: ['knowledge-search-status'],
+    queryFn: knowledgeApi.searchStatus,
+    refetchInterval: 10000,
+  })
+  const reindex = useMutation({
+    mutationFn: knowledgeApi.reindex,
+    onSuccess: () => cache.invalidateQueries({ queryKey: ['knowledge-search-status'] }),
+  })
   useEffect(() => {
     void cache.invalidateQueries({ queryKey: ['knowledge-items'] })
     void cache.invalidateQueries({ queryKey: ['knowledge-spaces'] })
@@ -373,6 +382,15 @@ export default function KnowledgePage() {
             {processing.data?.backfill?.error && <p className="text-negative">{processing.data.backfill.error}</p>}
             {processing.data?.failures.map((event) => <p key={event.id} className="text-negative">{event.title}：{event.error} <button className="text-accent" disabled={retryArchive.isPending} onClick={() => retryArchive.mutate(event.id)}>重试归档</button></p>)}
             {(backfill.error || retryArchive.error) && <p role="alert" className="text-negative">{errorMessage(backfill.error || retryArchive.error)}</p>}
+            {searchStatus.data?.enabled && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+              <div>
+                <p>{searchStatus.data.mode === 'hybrid' ? '支持语义与关键词检索' : '已启用中文关键词检索'}：关键词索引 {searchStatus.data.lexical_chunks} 个片段，语义索引 {searchStatus.data.vector_chunks} 个片段。</p>
+                {!!(searchStatus.data.states.queued || searchStatus.data.states.indexing) && <p className="text-xs text-ink-muted">后台正在建立索引，已处理资料可继续搜索。</p>}
+                {searchStatus.data.failures?.map((entry) => <p key={entry.id} className="text-xs text-warning">{entry.error}</p>)}
+              </div>
+              <button className={button} disabled={reindex.isPending || !!(searchStatus.data.states.queued || searchStatus.data.states.indexing)} onClick={() => reindex.mutate()}>重建检索索引</button>
+            </div>}
+            {(reindex.error || searchStatus.error) && <p role="alert" className="text-negative">{errorMessage(reindex.error || searchStatus.error)}</p>}
           </section>
           <div className="flex flex-wrap items-center gap-3">
             <select
@@ -955,6 +973,7 @@ export default function KnowledgePage() {
                   </div>
                   {tab === 'search' && search.data && (
                     <>
+                      {search.data.retrieval && <p className="text-xs text-ink-muted">检索方式：{search.data.retrieval.mode === 'hybrid' ? '语义＋关键词' : '关键词'}</p>}
                       <Warnings warnings={search.data.warnings} />
                       {!search.data.matches.length && (
                         <p className="py-5 text-sm text-ink-muted">
@@ -1056,6 +1075,7 @@ export default function KnowledgePage() {
                           ...(run.data?.result.warnings || []),
                         ]}
                       />
+                      {run.data?.result.retrieval && <p className="text-xs text-ink-muted">取材方式：{run.data.result.retrieval.mode === 'hybrid' ? '语义＋关键词' : run.data.result.retrieval.mode === 'overview' ? '全文片段取材' : '关键词'}</p>}
                       {!!run.data?.evidence.length && (
                         <details className="text-sm">
                           <summary className="cursor-pointer text-ink-soft">

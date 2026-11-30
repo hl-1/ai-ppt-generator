@@ -75,6 +75,7 @@ export interface SearchResult {
   matches: KnowledgeMatch[]
   warnings: string[]
   partial: boolean
+  retrieval?: { backend: string; mode: string }
 }
 export interface RagResult {
   id: string
@@ -86,6 +87,7 @@ export interface RagResult {
   updated_at?: string
   evidence: KnowledgeMatch[]
   result: {
+    retrieval?: { backend: string; mode: string }
     claims?: { text: string; refs: string[] }[]
     gaps?: string[]
     conflicts?: string[]
@@ -94,6 +96,14 @@ export interface RagResult {
   }
 }
 const base = '/knowledge'
+export interface SearchStatus {
+  enabled: boolean
+  mode: string
+  states: Record<string, number>
+  lexical_chunks: number
+  vector_chunks: number
+  failures?: { id: string; error: string }[]
+}
 export interface ArchiveStatus {
   events: Record<string, number>
   processing: KnowledgeItem[]
@@ -103,6 +113,8 @@ export interface ArchiveStatus {
 const post = <T>(path: string, value: unknown) =>
   request<T>(base + path, { method: 'POST', body: JSON.stringify(value) })
 export const knowledgeApi = {
+  searchStatus: () => request<SearchStatus>(base + '/search/status'),
+  reindex: () => post('/search/reindex', {}),
   archive: (space?: string) => request<ArchiveStatus>(base + '/archive' + (space ? '?space_id=' + space : '')),
   backfill: () => post('/archive/backfill', {}),
   retryArchive: (id: string) => post('/archive/events/' + id + '/retry', {}),
