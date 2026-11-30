@@ -111,7 +111,7 @@ async def presentation_history(session, user_id, query: HistoryFilter) -> dict:
                 "status": "ready",
                 "method": "document-workflow",
                 "created_at": file.created_at,
-                "href": f"/create?thread={run.id}",
+                "href": f"/create?thread={run.id}&artifact={run.id}:{file.id}",
                 "file_id": str(file.id),
                 "run_id": str(run.id),
                 "versions": {},
@@ -122,7 +122,7 @@ async def presentation_history(session, user_id, query: HistoryFilter) -> dict:
             entry.update(
                 name=file.filename,
                 created_at=file.created_at,
-                href=f"/create?thread={run.id}",
+                href=f"/create?thread={run.id}&artifact={run.id}:{file.id}",
                 file_id=str(file.id),
                 run_id=str(run.id),
             )

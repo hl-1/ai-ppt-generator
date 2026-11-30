@@ -218,6 +218,7 @@ async def test_history_counts_only_owned_published_pptx_and_deduplicates_version
         all_items = await presentation_history(session, owner.id, HistoryFilter())
         file_item = next(item for item in all_items["items"] if item["kind"] == "file")
         assert file_item["file_id"] and file_item["run_id"]
+        assert f"artifact={file_item['run_id']}:{file_item['file_id']}" in file_item["href"]
         assert (filtered["project_count"], filtered["file_count"], filtered["version_count"]) == (
             1,
             1,
