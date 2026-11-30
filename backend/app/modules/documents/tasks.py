@@ -19,10 +19,11 @@ from app.infrastructure.llm.client import StructuredChatClient, chat_api_key
 from app.infrastructure.storage import get_storage
 from app.modules.agents.registry import load_agent
 from app.modules.agents.runtime import (
+    BudgetExhausted,
     ExecutionContext,
     RunCancelled,
+    ToolRecoveryExhausted,
     execution_context,
-    model_reservation,
     tool_loop,
 )
 from app.modules.documents.changes import build_file_changes
@@ -72,6 +73,10 @@ async def execute_document_run(worker: dict, run_id: str) -> None:
             await _execute(worker, identifier, user_id, request)
     except RunCancelled:
         return
+    except BudgetExhausted as error:
+        await _fail(
+            identifier, {"message": str(error), "code": error.details["code"], "retryable": False}
+        )
     except (TimeoutError, DocumentError) as error:
         if isinstance(error, DocumentError):
             result = {"message": str(error), "code": error.code, "retryable": error.retryable}
@@ -84,6 +89,84 @@ async def execute_document_run(worker: dict, run_id: str) -> None:
 
 
 async def _execute(worker, identifier, user_id, request):
+    settings = get_settings()
+    async with async_session_factory() as session:
+        row = await session.get(DocumentRun, identifier)
+        saved = dict(row.result.get("execution_budget", {}))
+        if not saved and request.get("answered_question_id") and request.get("parent_run_id"):
+            parent = await session.get(DocumentRun, uuid.UUID(request["parent_run_id"]))
+            answered = parent.result.get("answered_input", {}) if parent else {}
+            if (
+                parent
+                and parent.user_id == user_id
+                and answered.get("continuation_run_id") == str(identifier)
+                and answered.get("question", {}).get("question_id")
+                == request["answered_question_id"]
+            ):
+                # Only an authenticated question continuation shares the task allowance.
+                # The stored elapsed time excludes time spent waiting for the user.
+                saved = dict(parent.result.get("execution_budget", {}))
+    previous_window = saved.get("context_policy", {}).get("window_tokens")
+    context = ExecutionContext(
+        skill=None,
+        max_model_calls=48,
+        max_tool_calls=128,
+        max_tokens=getattr(settings, "document_task_tokens", 240000),
+        timeout_seconds=300,
+        state=saved,
+    )
+    # A conservative configured capacity is used for providers without model profiles.
+    profile = getattr(worker.get("chat_model"), "profile", None)
+    capacity = profile.get("max_input_tokens") if isinstance(profile, dict) else None
+    context.state["context_policy"] = {
+        **context.state.get("context_policy", {}),
+        "window_tokens": min(getattr(settings, "document_context_tokens", 64000), capacity)
+        if isinstance(capacity, int) and capacity > 0
+        else getattr(settings, "document_context_tokens", 64000),
+        "read_tokens": getattr(settings, "document_read_tokens", 8000),
+        "finish_tokens": max(8000, context.max_tokens // 5),
+        "preparation_tokens": context.max_tokens
+        * (
+            2
+            if any(
+                term in request.get("instruction", "") for term in ("总结", "全文", "比较", "对比")
+            )
+            else 1
+        )
+        // 5,
+        "recovery_attempts": getattr(settings, "document_recovery_attempts", 2),
+    }
+    if isinstance(previous_window, int):
+        context.state["context_policy"]["window_tokens"] = min(
+            context.state["context_policy"]["window_tokens"], previous_window
+        )
+    context.state["task_instruction"] = request.get("instruction", "")
+
+    async def record(kind, data, state):
+        if kind in {"model_started", "model_completed"}:
+            data = {**data, "call_id": f"model-{context.usage['model_calls']}"}
+        if kind == "tool_completed" and data.get("tool"):
+            failures = state.setdefault("tool_failures", {})
+            if data.get("ok"):
+                failures.pop(data["tool"], None)
+            else:
+                failures[data["tool"]] = data.get("message")
+        await _event(identifier, {"type": kind, **data}, context=context)
+
+    context.record = record
+    token = execution_context.set(context)
+    try:
+        await _execute_document(worker, identifier, user_id, request)
+    except ToolRecoveryExhausted as error:
+        failure = context.state.get("failure", {})
+        raise DocumentError(
+            str(error), failure.get("code", "tool_recovery_exhausted"), retryable=False
+        ) from error
+    finally:
+        execution_context.reset(token)
+
+
+async def _execute_document(worker, identifier, user_id, request):
     file_ids = [uuid.UUID(value) for value in request["file_ids"]]
     async with async_session_factory() as session:
         rows = list(
@@ -334,26 +417,8 @@ async def _execute(worker, identifier, user_id, request):
     if (request["mode"] != "render" or requirements) and (model is None or (cfg and not api_key)):
         raise DocumentError("当前未配置文本模型", "model_unavailable")
 
-    failures = {}
-    context = ExecutionContext(
-        skill=None,
-        max_model_calls=24,
-        max_tool_calls=38,
-        max_tokens=240_000,
-        timeout_seconds=260,
-    )
-
-    async def record(kind, data, _state):
-        if kind == "tool_completed" and data.get("tool"):
-            if data["ok"]:
-                failures.pop(data["tool"], None)
-            else:
-                failures[data["tool"]] = data.get("message")
-        if kind in {"model_started", "model_completed"}:
-            data = {**data, "call_id": f"model-{context.usage['model_calls']}"}
-        await _event(identifier, {"type": kind, **data})
-
-    context.record = record
+    context = execution_context.get()
+    failures = context.state.setdefault("tool_failures", {})
     if knowledge and knowledge.get("status") not in {"skipped", "unavailable"}:
         context.state["knowledge_context_id"] = knowledge["id"]
         context.state["knowledge_user_id"] = str(user_id)
@@ -368,6 +433,17 @@ async def _execute(worker, identifier, user_id, request):
         agent = load_agent(route.role)
         mode = route.mode
         context.role_spec = agent
+        if mode == "read":
+            import re
+
+            context.state["require_full_read"] = bool(
+                re.search("总结|概括|全文|完整|比较|对比|所有", requirements)
+            )
+            context.state["reading_targets"] = {
+                str(key): file.filename
+                for key, file in inputs.items()
+                if not file_ids or key in file_ids
+            }
         await _event(identifier, {"type": "agent_selected", "agent": agent.role, "mode": mode})
         if mode == "text":
             messages = [SystemMessage(content=agent.instructions + "\n" + GUIDANCE)]
@@ -376,15 +452,9 @@ async def _execute(worker, identifier, user_id, request):
                 if turn["answer"]:
                     messages.append(AIMessage(content=turn["answer"]))
             messages.append(HumanMessage(content=requirements))
-            reserved = model_reservation(messages)
-            await context.before_model(reserved, message="正在回复")
-            try:
-                async with asyncio.timeout(120):
-                    response = await model.ainvoke(messages)
-            except BaseException:
-                await context.model_failed()
-                raise
-            await context.after_model(response, reserved)
+            from app.modules.agents.context_budget import invoke_document_model
+
+            response = await invoke_document_model(context, model, messages, phase="answer")
             if not response.text.strip():
                 raise DocumentError("模型未返回答复", "empty_reply", retryable=True)
             await _publish(
@@ -516,12 +586,32 @@ async def _wait_for_input(identifier, work, question, request, route):
     )
 
 
-async def _event(identifier, event):
+def _budget_snapshot(context):
+    keys = (
+        "usage",
+        "context_policy",
+        "recovery_usage",
+        "reading_progress",
+        "reading_notes",
+        "collection_limits",
+        "tool_retry_counts",
+        "no_progress",
+        "stage_usage",
+    )
+    return {
+        **{key: context.state[key] for key in keys if key in context.state},
+        "elapsed_seconds": context.elapsed,
+    }
+
+
+async def _event(identifier, event, *, context=None):
     async with async_session_factory() as session:
         run = await session.get(DocumentRun, identifier, with_for_update=True)
         if run is None or run.status != "running":
             raise RunCancelled
         run.events = [*run.events, {"seq": len(run.events) + 1, **event}]
+        if context:
+            run.result = {**run.result, "execution_budget": _budget_snapshot(context)}
         await session.commit()
 
 
@@ -631,6 +721,11 @@ async def _publish(identifier, work, output_ids, preview_ids, result, *, status=
         "knowledge_context_id": knowledge["id"] if knowledge else None,
         "execution_finished_at": datetime.now(UTC).isoformat(),
     }
+    if context := execution_context.get():
+        result["execution_budget"] = _budget_snapshot(context)
+        limits = context.state.get("collection_limits", [])
+        if limits:
+            result["issues"] = list(dict.fromkeys([*result.get("issues", []), *limits]))
     if output_ids:
         result = {**result, "file_changes": build_file_changes(work, output_ids)}
         if result.get("undo_of"):

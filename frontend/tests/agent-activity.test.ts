@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activityEntries, executedRoleProgress, executionStarted, parseActivityFrames, runElapsedSeconds, skillExecutionStatus, statusLabel } from '../src/features/agents/activity.ts'
+import { activityEntries, executedRoleProgress, executionStarted, parseActivityFrames, runElapsedSeconds, skillExecutionStatus, statusLabel, toolActivityStatus } from '../src/features/agents/activity.ts'
 import type { AgentRun } from '../src/features/agents/api.ts'
 
 test('timeouts, task budgets and provider credits have distinct status labels', () => {
@@ -186,4 +186,20 @@ test('knowledge tools use the shared activity and preserve a failed preparation 
     ['正在判断资料需求', 'completed'], ['查找相关资料', 'completed'], ['读取资料', 'completed'],
     ['正在判断资料需求', 'failed'],
   ])
+})
+
+test('partial reading and empty retrieval preserve successful tool status and details', () => {
+  const entries = activityEntries([
+    { seq: 1, type: 'tool_completed', tool: 'read_knowledge', ok: true, code: 'partial_read', message: '请沿续读位置继续' },
+    { seq: 2, type: 'tool_completed', tool: 'search_knowledge', ok: true, code: 'no_matches', message: '未找到相关资料' },
+    { seq: 3, type: 'model_started', call_id: 'retry', message: '正在判断资料需求' },
+    { seq: 4, type: 'model_completed', call_id: 'retry', ok: false, code: 'model_timeout', message: '模型请求超时' },
+    { seq: 5, type: 'recovery_started', message: '正在重试' },
+    { seq: 6, type: 'recovery_completed', message: '已恢复' },
+  ], false, 'completed')
+  assert.equal(entries[0].status, 'completed')
+  assert.equal(toolActivityStatus(entries[0]), '已读取部分')
+  assert.equal(toolActivityStatus(entries[1]), '未找到相关内容')
+  assert.equal(entries[2].message, '模型请求超时')
+  assert.deepEqual(entries.slice(3).map(entry => entry.label), ['正在重试', '已恢复'])
 })

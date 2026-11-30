@@ -534,8 +534,18 @@ async def search(session, user_id, body, *, frozen=None, overview=False):
 
 
 async def read_content(
-    session, user_id, version_id, parse_id=None, node_id=None, offset=0, limit=30
+    session,
+    user_id,
+    version_id,
+    parse_id=None,
+    node_id=None,
+    offset=0,
+    limit=30,
+    cursor=None,
+    max_characters=14000,
 ):
+    from app.engine.documents.reading import cursor_scope, read_window, validate_cursor
+
     version = await session.get(KnowledgeVersion, version_id)
     if version is None:
         raise HTTPException(404, "文件版本不存在")
@@ -550,18 +560,23 @@ async def read_content(
     if not parse or parse.version_id != version.id or parse.status not in {"ready", "partial"}:
         raise HTTPException(409, "该版本尚无可读取内容")
     nodes = parse.nodes
+    scope = cursor_scope(str(version.id), str(parse.id), node_id)
+    validate_cursor(cursor, scope)
+    offset = cursor["offset"] if cursor else offset
     if node_id:
         index = next((i for i, node in enumerate(nodes) if node["id"] == node_id), None)
         if index is None:
             raise HTTPException(404, "原文位置不存在")
         nodes = nodes[max(0, index - 1) : index + 2]
-    selected, used = [], 0
-    for node in nodes[offset : offset + limit]:
-        cost = len(json.dumps(node, ensure_ascii=False))
-        if selected and used + cost > 80_000:
-            break
-        selected.append(node)
-        used += cost
+    window = read_window(
+        nodes[offset : offset + limit],
+        offset=offset,
+        cursor=cursor,
+        max_characters=max_characters,
+        total=len(nodes),
+    )
+    if window["next_cursor"]:
+        window["next_cursor"]["scope"] = scope
     return {
         "item_id": str(item.id),
         "title": item.title,
@@ -575,10 +590,10 @@ async def read_content(
         "version_id": str(version.id),
         "version": version.version,
         "parse_id": str(parse.id),
-        "nodes": selected,
-        "next_offset": offset + len(selected) if offset + len(selected) < len(nodes) else None,
+        "nodes": window.pop("records"),
+        **window,
         "warnings": parse.warnings,
-        "coverage": parse.coverage,
+        "source_coverage": parse.coverage,
     }
 
 
@@ -625,5 +640,13 @@ async def scoped_read(session, user_id, body, *, frozen=None):
     if body.version_id not in {version.id for _, version, _ in versions}:
         raise HTTPException(404, "该版本不在本次授权范围内")
     return await read_content(
-        session, user_id, body.version_id, body.parse_id, body.node_id, body.offset, body.limit
+        session,
+        user_id,
+        body.version_id,
+        body.parse_id,
+        body.node_id,
+        body.offset,
+        body.limit,
+        body.cursor,
+        body.max_characters,
     )

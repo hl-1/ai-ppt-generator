@@ -459,6 +459,56 @@ async def test_preparation_uses_shared_activity_without_exposing_observations(cl
     assert len(events) == before  # Cached preparation does not invent new executions.
 
 
+async def test_long_read_returns_cursor_even_after_previous_character_allowance(client):
+    _, _, job, identifier, uid = await setup(client)
+    data = await collect(uid, "document", identifier, "查询之前青禾预算", RetrievalModel())
+    cid = uuid.UUID(data["id"])
+    async with async_session_factory() as session:
+        row = await session.get(KnowledgeContext, cid)
+        row.state = {**row.state, "read_characters": 23999}
+        await session.commit()
+    value = await operation(cid, uid, "read_knowledge", {"version_id": job["version_id"]})
+    assert value["nodes"]
+    assert not any("超过本任务上下文预算" in warning for warning in value.get("warnings", []))
+
+
+async def test_preparation_timeout_recovers_and_shares_final_answer_budget(client):
+    from app.modules.documents.tasks import execute_document_run
+
+    headers, _, _, identifier, _ = await setup(client)
+    async with async_session_factory() as session:
+        row = await session.get(DocumentRun, identifier)
+        row.status = "queued"
+        await session.commit()
+
+    class RecoveringModel(RetrievalModel):
+        attempts = 0
+
+        async def ainvoke(self, messages, **kwargs):
+            if "取材准备" in messages[0].content:
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise TimeoutError("private error body")
+                return await super().ainvoke(messages, **kwargs)
+            return AIMessage(content="青禾预算为80万元。")
+
+    await execute_document_run({"chat_model": RecoveringModel()}, str(identifier))
+    response = await client.get(f"/api/v1/documents/runs/{identifier}", headers=headers)
+    run = response.json()
+    assert run["status"] == "completed", run["result"]
+    events = run["events"]
+    assert any(e["type"] == "model_completed" and e.get("code") == "model_timeout" for e in events)
+    assert any(e["type"] == "recovery_completed" for e in events)
+    budget = run["result"]["execution_budget"]
+    assert budget["usage"]["model_calls"] == len(
+        [e for e in events if e["type"] == "model_started"]
+    )
+    assert budget["stage_usage"]["preparation"]["model_calls"] == 3
+    assert budget["stage_usage"]["answer"]["model_calls"] == 1
+    assert budget["usage"]["tool_calls"] == 1
+    assert "private error body" not in str(events)
+
+
 async def test_local_read_continues_only_after_completion_and_only_once(client, monkeypatch):
     from app.modules.documents import router
     from app.modules.documents.local_agent import continue_read_analysis, is_local_request

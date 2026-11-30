@@ -77,6 +77,8 @@ class ReadInput(Input):
     node_id: str | None = Field(default=None, max_length=160)
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=30, ge=1, le=100)
+    cursor: dict | None = None
+    max_characters: int = Field(default=14000, ge=512, le=80000)
 
 
 class ItemInput(Input):

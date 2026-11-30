@@ -111,6 +111,7 @@ export interface ActivityEvent {
   seq: number
   type: string
   message?: string
+  code?: string
   tool?: string
   call_id?: string
   child_run_id?: string
@@ -129,7 +130,19 @@ export interface ActivityEntry {
   label: string
   name?: string
   message?: string
+  code?: string
   status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+}
+
+export function toolActivityStatus(entry: ActivityEntry) {
+  if (entry.status === 'running') return '执行中'
+  if (entry.status === 'cancelled') return '已取消'
+  if (entry.status === 'interrupted') return '结果未确认'
+  if (entry.code === 'retrieval_budget') return '读取额度已用完'
+  if (entry.status === 'failed') return '执行失败'
+  if (entry.code === 'no_matches') return '未找到相关内容'
+  if (entry.code === 'partial_read') return '已读取部分'
+  return '已完成'
 }
 
 /** A queued or cancelled-before-start run must not imply that its Skill executed. */
@@ -156,17 +169,22 @@ export function activityEntries(events: ActivityEvent[], active: boolean, runSta
       if (existing) {
         existing.status = event.ok === false || event.acceptable === false ? 'failed' : 'completed'
         existing.message = event.message
+        existing.code = event.code
       } else {
         entries.push({ id: key, kind: 'tool', name, label: toolLabels[name] ?? name,
           status: event.type === 'tool_started' ? 'running' : event.ok === false || event.acceptable === false ? 'failed' : 'completed',
-          message: event.message })
+          message: event.message, code: event.code })
       }
     } else if (event.type === 'model_started') {
       entries.push({ id: event.call_id ?? `model-${event.seq}`, kind: 'model', label: event.message || '正在请求模型', status: 'running' })
     } else if (event.type === 'model_completed') {
       const pending = entries.filter((entry) => entry.kind === 'model' && entry.status === 'running' && (!event.call_id || entry.id === event.call_id))
       // Without call ids, associate only an unambiguous request.
-      if (pending.length === 1) pending[0].status = event.ok === false ? 'failed' : 'completed'
+      if (pending.length === 1) {
+        pending[0].status = event.ok === false ? 'failed' : 'completed'
+        pending[0].message = event.message
+        pending[0].code = event.code
+      }
     } else if (event.type === 'skill_loaded') {
       entries.push({ id: `skill-${event.seq}`, kind: 'skill', name: event.skill,
         label: event.message || `已加载 ${event.skill ?? '任务技能'}${event.version ? ` · v${event.version}` : ''}`, status: 'completed' })
@@ -178,7 +196,7 @@ export function activityEntries(events: ActivityEvent[], active: boolean, runSta
       const label = event.type === 'repair_started' ? '开始修正并复检文件'
         : resultLabels[event.status ?? ''] ?? '修正结束'
       entries.push({ id: `repair-${event.seq}`, kind: 'thought', label: event.attempt ? `第 ${event.attempt} 次修正 · ${label}` : label, status: 'completed' })
-    } else if (['decision', 'cache_hit', 'retry_requested', 'model_retry'].includes(event.type)) {
+    } else if (['decision', 'cache_hit', 'retry_requested', 'model_retry', 'context_compacted', 'recovery_started', 'recovery_completed', 'collection_limited'].includes(event.type)) {
       const label = event.message || '检查下一步操作'
       // Repeated progress messages do not add another indistinguishable line.
       if (entries.at(-1)?.kind === 'thought' && entries.at(-1)?.label === label) continue

@@ -135,29 +135,34 @@ def create_slides(content: SlidesContent) -> bytes:
     return data
 
 
-def slides_info(data: bytes, *, offset: int = 0, limit: int = 6) -> dict:
+def slides_info(
+    data: bytes,
+    *,
+    offset: int = 0,
+    limit: int = 6,
+    cursor: dict | None = None,
+    max_characters: int = 14000,
+) -> dict:
+    from app.engine.documents.reading import read_window
+
     deck = _open(data)
+    offset = cursor["offset"] if cursor else offset
     slides = []
     for index, slide in enumerate(list(deck.slides)[offset : offset + limit], offset + 1):
         shapes = []
-        for shape in list(_all_shapes(slide.shapes))[:30]:
+        for shape in _all_shapes(slide.shapes):
             if shape.has_text_frame:
                 shapes.append(
                     {
                         "shape_id": shape.shape_id,
-                        "paragraphs": [
-                            item.text[:1200] for item in shape.text_frame.paragraphs[:20]
-                        ],
+                        "paragraphs": [item.text for item in shape.text_frame.paragraphs],
                     }
                 )
             elif shape.has_table:
                 shapes.append(
                     {
                         "shape_id": shape.shape_id,
-                        "table": [
-                            [cell.text[:100] for cell in list(row.cells)[:8]]
-                            for row in list(shape.table.rows)[:12]
-                        ],
+                        "table": [[cell.text for cell in row.cells] for row in shape.table.rows],
                     }
                 )
             elif shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
@@ -177,10 +182,13 @@ def slides_info(data: bytes, *, offset: int = 0, limit: int = 6) -> dict:
                 "title": slide.shapes.title.text if slide.shapes.title else "",
             }
         )
+    window = read_window(
+        slides, offset=offset, cursor=cursor, max_characters=max_characters, total=len(deck.slides)
+    )
     return {
         "slide_count": len(deck.slides),
-        "slides": slides,
-        "next_offset": offset + len(slides) if offset + len(slides) < len(deck.slides) else None,
+        "slides": window.pop("records"),
+        **window,
     }
 
 

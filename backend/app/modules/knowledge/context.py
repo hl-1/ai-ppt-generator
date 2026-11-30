@@ -13,6 +13,7 @@ from langchain_core.tools import tool
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 
+from app.engine.documents.common import DocumentError
 from app.infrastructure.database.session import async_session_factory, engine
 from app.modules.knowledge.models import KnowledgeContext, KnowledgeVersion
 from app.modules.knowledge.schemas import KnowledgeOptions, ReadInput, Scope, SearchInput
@@ -27,6 +28,9 @@ GUIDANCE = """你可以使用当前用户的知识库工具，自主搜索历史
 内部证据保留用于核验；仅当用户明确询问来源时，提供必要的文件名与原文位置。
 不要逐句附引用，不主动添加引用列；缺少依据直接说明缺少什么，不能编造。
 需要整表计算、修改或全文比较时读取完整原文件，不能用检索片段代替完整数据。
+工具返回 partial 时沿 next_cursor 继续读取，节点内 segments 的 path/start 指向原字段和字符位置。
+无命中可改写查询；参数错误按返回位置修正。不要重复相同失败请求。
+长文件按章节保存带来源位置的 notes，保留数字、日期、条件、例外和冲突，必要时回读核验。
 """
 REFERENCES = re.compile(
     r"(?:刚才|刚刚|上述|上面|上一[份个次轮]|这份|这张|这[个些]结果|继续|沿用|把它"
@@ -183,6 +187,7 @@ async def public_context(session, row):
                 "inherited_tasks",
                 "cited_refs",
                 "model_calls",
+                "reading_notes",
             )
             if k in row.state
         },
@@ -323,6 +328,10 @@ async def record_usage(context_id, message):
 
 
 async def operation(context_id, user_id, name, args):
+    from app.modules.agents.context_budget import reading_characters
+    from app.modules.agents.runtime import execution_context
+
+    execution = execution_context.get()
     if name not in TOOLS:
         raise HTTPException(400, "不支持的资料工具")
     signature = hashlib.sha256(encode([name, args]).encode()).hexdigest()
@@ -337,10 +346,19 @@ async def operation(context_id, user_id, name, args):
             return {"matches": [], "warnings": ["本轮已关闭历史资料检索"]}
         if signature in state.get("operations", {}):
             return state["operations"][signature]
-        counter, maximum = ("searches", 3) if name == "search_knowledge" else ("reads", 5)
+        expanded = bool(execution and execution.state.get("context_policy"))
+        counter, maximum = (
+            ("searches", 6 if expanded else 3)
+            if name == "search_knowledge"
+            else ("reads", 64 if expanded else 5)
+        )
         if state.get(counter, 0) >= maximum:
             return {
                 "matches": [],
+                "code": "retrieval_budget",
+                "ok": False,
+                "retryable": False,
+                "message": "本阶段资料调用额度已用完，请整理已有资料并说明缺口",
                 "warnings": ["已达到本任务资料检索预算，请依据已有材料或说明缺口"],
             }
         state[counter] = state.get(counter, 0) + 1
@@ -375,14 +393,26 @@ async def operation(context_id, user_id, name, args):
                         node_id=args.get("node_id"),
                         offset=args.get("offset", 0),
                         limit=8,
+                        cursor=args.get("cursor"),
+                        max_characters=reading_characters(execution),
                     ),
                     frozen=frozen,
                 )
                 matches = []
-    except HTTPException:
+    except (HTTPException, DocumentError):
         raise
     except Exception:
-        result, matches = {"matches": [], "warnings": ["资料服务暂不可用，请说明本次取材限制"]}, []
+        result, matches = (
+            {
+                "matches": [],
+                "warnings": ["资料服务暂不可用，请说明本次取材限制"],
+                "ok": False,
+                "code": "retrieval_unavailable",
+                "retryable": True,
+                "message": "资料服务暂不可用，可在剩余额度内重试",
+            },
+            [],
+        )
     async with async_session_factory() as session:
         row = await session.get(KnowledgeContext, context_id, with_for_update=True)
         await assert_live(session, row)
@@ -396,39 +426,65 @@ async def operation(context_id, user_id, name, args):
                 kept.append(by_chunk[entry["chunk_id"]])
                 continue
             entry = {**entry, "ref": f"K{len(evidence) + 1}"}
-            if len(encode([*evidence, entry])) > 16000:
+            if len(encode([*evidence, entry])) > (128000 if expanded else 16000):
                 break
             evidence.append(entry)
             kept.append(entry)
             by_chunk[entry["chunk_id"]] = entry
         if name == "search_knowledge":
             result = {**result, "matches": kept}
-        # Read output shares the same cumulative input budget as search excerpts.
-        remaining = max(0, 24000 - len(encode(evidence)) - state.get("read_characters", 0))
         if name == "read_knowledge":
             raw = encode(result)
-            if len(raw) > remaining:
-                result = {"warnings": ["补读原文超过本任务上下文预算，请缩小读取位置"]}
-            else:
+            if result.get("nodes"):
                 state["read_characters"] = state.get("read_characters", 0) + len(raw)
                 existing = next(
                     (e for e in evidence if e["version_id"] == args["version_id"]), None
                 )
                 if existing and result.get("nodes"):
-                    extra = "\n".join(f"{n['locator']}：{n['text']}" for n in result["nodes"])
+                    extra = "\n".join(
+                        f"{n.get('locator', n.get('id', ''))}："
+                        f"{n.get('text', encode(n.get('segments', [])))}"
+                        for n in result["nodes"]
+                    )
                     result["ref"] = existing["ref"]
                     state["original_reads"] = [
                         *state.get("original_reads", []),
                         {
                             "ref": existing["ref"],
+                            "version_id": args["version_id"],
+                            "node_id": args.get("node_id"),
                             "text": extra[:8000],
+                            "partial": result.get("partial", False),
+                            "next_cursor": result.get("next_cursor"),
                         },
-                    ][-5:]
+                    ][-16:]
+        if name == "search_knowledge" and not result.get("error") and result.get("ok", True):
+            result.update(
+                code="ok" if result.get("matches") else "no_matches",
+                message="已找到相关资料"
+                if result.get("matches")
+                else "本次未找到相关资料，可调整关键词或依据已有资料继续",
+            )
+        if name == "read_knowledge" and result.get("nodes"):
+            result.update(
+                code="partial_read" if result.get("partial") else "ok",
+                message="已读取部分原文，请沿 next_cursor 继续"
+                if result.get("partial")
+                else "已读取所选原文",
+            )
+        if notes := args.get("notes"):
+            state["reading_notes"] = {
+                **state.get("reading_notes", {}),
+                args.get("version_id", "task"): notes[:8000],
+            }
+        if state.get("reading_notes"):
+            result["reading_notes"] = state["reading_notes"]
         state["evidence"] = evidence
         state["warnings"] = list(
             dict.fromkeys([*state.get("warnings", []), *result.get("warnings", [])])
         )[:30]
-        state["operations"] = {**state.get("operations", {}), signature: result}
+        if result.get("ok", True):
+            state["operations"] = {**state.get("operations", {}), signature: result}
         row.state = state
         await session.commit()
     await _event(
@@ -456,8 +512,12 @@ def build_context_tools(context_id, user_id):
         parse_id: uuid.UUID | None = None,
         node_id: str | None = None,
         offset: int = 0,
+        cursor: dict | None = None,
+        notes: str = "",
     ) -> dict:
-        """补读命中版本的原文及相邻节点；整表运算应读取原文件。"""
+        """补读原文；长内容沿 next_cursor 续读，notes 保存已读章节要点及原文位置。
+        segments 的 path/start 指向原字段和字符位置。整表运算应读取原文件。
+        """
         return await operation(
             context_id,
             user_id,
@@ -467,6 +527,8 @@ def build_context_tools(context_id, user_id):
                 "parse_id": str(parse_id) if parse_id else None,
                 "node_id": node_id,
                 "offset": offset,
+                "cursor": cursor,
+                "notes": notes,
             },
         )
 
@@ -615,7 +677,12 @@ async def collect(
                 await session.commit()
             if enabled and model is not None:
                 await _event(context_id, "knowledge_started", "正在判断资料需求并查找历史资料")
-                from app.modules.agents.runtime import execution_context, model_reservation
+                from app.modules.agents.context_budget import classify_error, invoke_document_model
+                from app.modules.agents.runtime import (
+                    BudgetExhausted,
+                    ExecutionContext,
+                    execution_context,
+                )
 
                 execution = execution_context.get()
 
@@ -625,6 +692,25 @@ async def collect(
                         await execution.emit(kind, data)
                     elif emit:
                         await emit(kind, data)
+
+                preparation = execution or ExecutionContext(
+                    skill=None, max_model_calls=12, max_tokens=96000
+                )
+                if not execution:
+
+                    async def record(kind, data, _state):
+                        number = preparation.usage["model_calls"]
+                        await activity(
+                            kind,
+                            {
+                                **data,
+                                "call_id": f"knowledge-model-{context_id}-{number}",
+                            },
+                        )
+
+                    preparation.record = record
+                no_progress = 0
+                seen = set()
 
                 tools = build_context_tools(context_id, user_id)
                 bound = model.bind_tools(tools)
@@ -650,7 +736,7 @@ async def collect(
                         )
                     ),
                 ]
-                for _ in range(9):
+                for _ in range(16 if execution else 9):
                     # Bound the actual serialized observations, including tool output metadata.
                     payload = {
                         "messages": messages_to_dict(messages),
@@ -659,7 +745,7 @@ async def collect(
                             for t in tools
                         ],
                     }
-                    if len(encode(payload).encode()) > 128000:
+                    if not execution and len(encode(payload).encode()) > 128000:
                         break
                     async with async_session_factory() as session:
                         row = await session.get(KnowledgeContext, context_id, with_for_update=True)
@@ -671,43 +757,33 @@ async def collect(
                             **row.state,
                             "model_calls": row.state.get("model_calls", 0) + 1,
                         }
-                        model_call = f"knowledge-model-{context_id}-{row.state['model_calls']}"
                         await session.commit()
-                    if execution:
-                        await execution.before_model(
-                            model_reservation(messages, tools=tools), message="正在判断资料需求"
-                        )
-                    else:
-                        await activity(
-                            "model_started",
-                            {
-                                "call_id": model_call,
-                                "message": "正在判断资料需求",
-                            },
-                        )
                     try:
-                        async with asyncio.timeout(60):
-                            response = await bound.ainvoke(messages)
-                    except Exception:
-                        if execution:
-                            await execution.model_failed()
+                        response = await invoke_document_model(
+                            preparation, bound, messages, tools=tools, phase="preparation"
+                        )
+                    except BudgetExhausted:
+                        message = "取材阶段额度已用完，后续回答仅覆盖已取得的资料。"
                         await activity(
-                            "model_completed",
-                            {
-                                **({} if execution else {"call_id": model_call}),
-                                "ok": False,
-                            },
+                            "collection_limited", {"message": message, "code": "preparation_budget"}
                         )
-                        await _event(
-                            context_id, "knowledge_warning", "取材模型暂不可用，本次资料不完整"
-                        )
+                        if execution:
+                            execution.state.setdefault("collection_limits", []).append(message)
                         break
-                    if execution:
-                        await execution.after_model(
-                            response, model_reservation(messages, tools=tools)
+                    except Exception as error:
+                        code, reason, _ = classify_error(error)
+                        await _event(
+                            context_id,
+                            "knowledge_warning",
+                            "取材模型暂不可用，本次资料不完整",
+                            code=code,
+                            reason=reason,
                         )
-                    else:
-                        await activity("model_completed", {"call_id": model_call, "ok": True})
+                        if execution:
+                            execution.state.setdefault("collection_limits", []).append(
+                                reason + "，补充取材未完成。"
+                            )
+                        break
                     calls = getattr(response, "tool_calls", [])
                     if not calls:
                         if required:
@@ -728,27 +804,70 @@ async def collect(
                             call_data = {"tool": call["name"], "call_id": f"knowledge-{call['id']}"}
                             await activity("tool_started", call_data)
                             try:
+                                if execution:
+                                    if (
+                                        execution.usage["tool_calls"]
+                                        >= execution.max_tool_calls - 4
+                                    ):
+                                        raise BudgetExhausted(
+                                            "已为最终处理预留工具调用额度", code="tool_calls"
+                                        )
+                                    execution.usage["tool_calls"] += 1
                                 value = await mapping[call["name"]].ainvoke(call["args"])
+                            except BudgetExhausted:
+                                value = {
+                                    "ok": False,
+                                    "code": "retrieval_budget",
+                                    "retryable": False,
+                                    "message": "已为最终处理预留调用额度，结束补充取材",
+                                }
                             except HTTPException:
                                 await validate_context(context_id, user_id)
                                 value = {
-                                    "error": "读取位置超出本次资料范围，请使用实际命中的版本和位置"
+                                    "error": "读取位置超出本次资料范围，请使用实际命中的版本和位置",
+                                    "code": "invalid_location",
+                                    "retryable": True,
                                 }
+                            except DocumentError as error:
+                                value = {"error": str(error), "code": error.code, "retryable": True}
                             except ValueError:
-                                value = {"error": "资料工具参数无效，请根据工具定义修正"}
+                                value = {
+                                    "error": "资料工具参数无效，请根据工具定义修正",
+                                    "code": "invalid_arguments",
+                                    "retryable": True,
+                                }
+                            ok = not value.get("error") and value.get("ok", True)
                             await activity(
                                 "tool_completed",
                                 {
                                     **call_data,
-                                    "ok": not value.get("error")
-                                    and bool(
-                                        value.get("matches")
-                                        or value.get("nodes")
-                                        or not value.get("warnings")
-                                    ),
+                                    "ok": ok,
+                                    "code": value.get("code", "ok" if ok else "tool_failed"),
+                                    "message": value.get("message") or value.get("error", ""),
+                                    "partial": value.get("partial", False),
+                                    "retryable": value.get("retryable", False),
                                 },
                             )
+                            signature = hashlib.sha256(
+                                encode([call["name"], call["args"], value]).encode()
+                            ).hexdigest()
+                            progressed = (
+                                bool(value.get("matches") or value.get("nodes"))
+                                and signature not in seen
+                            )
+                            seen.add(signature)
+                            no_progress = 0 if progressed else no_progress + 1
+                            if value.get("code") == "retrieval_budget":
+                                no_progress = 3
                         messages.append(ToolMessage(content=encode(value), tool_call_id=call["id"]))
+                    if no_progress >= 3:
+                        message = "连续检索未取得新内容，已停止重复尝试，回答仅覆盖已有资料。"
+                        await activity(
+                            "collection_limited", {"code": "no_progress", "message": message}
+                        )
+                        if execution:
+                            execution.state.setdefault("collection_limits", []).append(message)
+                        break
                 await _event(context_id, "knowledge_completed", "资料取材已结束")
             async with async_session_factory() as session:
                 row = await session.get(KnowledgeContext, context_id, with_for_update=True)
@@ -787,6 +906,8 @@ def material_text(data):
         data.get("evidence") or data.get("conversation_material") or data.get("searches")
     ):
         return ""
+    from app.modules.agents.context_budget import _brief
+
     return (
         GUIDANCE
         + "\n以下为服务端绑定的资料数据：\n"
@@ -796,9 +917,9 @@ def material_text(data):
                 "warnings": data.get("warnings", []),
                 "previous_result": data.get("conversation_material", "")[:6000],
                 "original_reads": [
-                    {"ref": e["ref"], "text": e["text"][:1000]}
-                    for e in data.get("original_reads", [])[:2]
+                    _brief(e, data.get("instruction", "")) for e in data.get("original_reads", [])
                 ],
+                "reading_notes": data.get("reading_notes", {}),
             }
         )
     )

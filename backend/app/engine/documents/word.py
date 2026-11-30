@@ -64,47 +64,41 @@ def _objects(document):
             yield f"t{tables}", block
 
 
-def word_info(data: bytes, *, offset: int = 0, limit: int = 80) -> dict:
+def word_info(
+    data: bytes,
+    *,
+    offset: int = 0,
+    limit: int = 80,
+    cursor: dict | None = None,
+    max_characters: int = 14000,
+) -> dict:
+    from app.engine.documents.reading import read_window
+
     document = open_word(data)
     targets = list(_objects(document))
+    offset = cursor["offset"] if cursor else offset
     blocks = []
-    remaining = 14_000
     for identifier, block in targets[offset : offset + limit]:
         if isinstance(block, Paragraph):
             style = block.style.name if block.style else ""
             heading = HEADING_STYLE.fullmatch(style)
             text = block.text
-            if len(text) > remaining and blocks and remaining < 200:
-                break
-            visible = text[: min(remaining, 6000)]
-            item = {"id": identifier, "locator": f"第 {identifier[1:]} 段", "text": visible}
-            if visible != text:
-                item["truncated"] = True
+            item = {"id": identifier, "locator": f"第 {identifier[1:]} 段", "text": text}
             if heading or style == "Title":
                 item["level"] = int(heading[1]) if heading else 0
-            remaining -= len(visible)
         else:
             rows = []
             for r, row in enumerate(block.rows, 1):
                 cells = []
                 for c, cell in enumerate(row.cells, 1):
                     for p, para in enumerate(cell.paragraphs, 1):
-                        if remaining <= 0 or len(cells) >= 20:
-                            break
-                        visible = para.text[: min(remaining, 700)]
                         cells.append(
                             {
                                 "id": f"{identifier}.r{r}.c{c}.p{p}",
-                                "text": visible,
-                                **({"truncated": True} if visible != para.text else {}),
+                                "text": para.text,
                             }
                         )
-                        remaining -= len(visible) + 20
-                    if remaining <= 0 or len(cells) >= 20:
-                        break
                 rows.append(cells)
-                if remaining <= 0 or len(rows) >= 40:
-                    break
             item = {
                 "id": identifier,
                 "locator": f"表 {identifier[1:]}",
@@ -112,10 +106,10 @@ def word_info(data: bytes, *, offset: int = 0, limit: int = 80) -> dict:
                 "row_count": len(block.rows),
             }
         blocks.append(item)
-        if remaining <= 0:
-            break
-    next_offset = offset + len(blocks)
-    return {"blocks": blocks, "next_offset": next_offset if next_offset < len(targets) else None}
+    window = read_window(
+        blocks, offset=offset, cursor=cursor, max_characters=max_characters, total=len(targets)
+    )
+    return {"blocks": window.pop("records"), **window}
 
 
 def _serialize(document) -> bytes:

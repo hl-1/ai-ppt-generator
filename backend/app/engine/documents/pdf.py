@@ -42,42 +42,44 @@ def open_pdf(data: bytes) -> PdfReader:
 
 
 def pdf_info(
-    data: bytes, *, pages: list[int] | None = None, tables: bool = True, offset: int = 0
+    data: bytes,
+    *,
+    pages: list[int] | None = None,
+    tables: bool = True,
+    offset: int = 0,
+    cursor: dict | None = None,
+    max_characters: int = 14000,
 ) -> dict:
+    from app.engine.documents.reading import read_window
+
     reader = open_pdf(data)
     page_count = len(reader.pages)
+    offset = cursor["offset"] if cursor else offset
     if offset >= page_count:
         return {"page_count": page_count, "pages": [], "next_offset": None}
     selected = (
-        page_numbers(pages, page_count, limit=6)
+        page_numbers(pages, page_count, limit=6)[offset : offset + 6]
         if pages is not None
         else list(range(offset + 1, min(offset + 6, page_count) + 1))
     )
     result = []
-    remaining = 14_000
     try:
         with pdfplumber.open(BytesIO(data)) as pdf:
             for number in selected:
                 page = pdf.pages[number - 1]
                 full_text = (page.extract_text() or "").replace("\x00", "")
-                text = full_text[: min(remaining, 3500)]
-                remaining -= len(text)
+                text = full_text
                 extracted = []
-                if tables and remaining > 0:
-                    for table in page.find_tables()[:6]:
+                if tables:
+                    for table in page.find_tables():
                         rows = []
-                        for row in table.extract()[:30]:
-                            if remaining <= 0:
-                                break
+                        for row in table.extract():
                             values = []
-                            for cell in row[:16]:
-                                value = (cell or "").replace("\x00", "")[: min(280, remaining)]
-                                remaining = max(0, remaining - len(value) - 8)
+                            for cell in row:
+                                value = (cell or "").replace("\x00", "")
                                 values.append(value)
                             rows.append(values)
                         extracted.append({"bbox": list(table.bbox), "rows": rows})
-                        if remaining <= 0:
-                            break
                 result.append(
                     {
                         "page": number,
@@ -95,11 +97,18 @@ def pdf_info(
             "type": str(field.get("/FT", "")),
             "value": str(field.value)[:500],
         }
+    window = read_window(
+        result,
+        offset=offset,
+        cursor=cursor,
+        max_characters=max_characters,
+        total=len(pages) if pages is not None else page_count,
+    )
     return {
         "page_count": page_count,
-        "pages": result,
+        "pages": window.pop("records"),
         "fields": fields,
-        "next_offset": selected[-1] if pages is None and selected[-1] < page_count else None,
+        **window,
         "warnings": ["所选页没有可提取文字，扫描件需要 OCR"]
         if not any(item["text"].strip() for item in result)
         else [],

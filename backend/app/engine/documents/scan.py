@@ -9,7 +9,7 @@ from app.infrastructure import ocr
 
 
 async def fill_scanned_pages(result: dict, data: bytes, renderer: DocumentRenderer) -> None:
-    scanned = [page for page in result["pages"] if not page["text"].strip()]
+    scanned = [page for page in result["pages"] if "text" in page and not page["text"].strip()]
     if not scanned:
         return
     if not ocr.available():
@@ -33,9 +33,7 @@ async def fill_scanned_pages(result: dict, data: bytes, renderer: DocumentRender
             continue
         lines = sorted(observations, key=lambda line: (line["box"][1], line["box"][0]))
         text = "\n".join(line["text"].replace("\x00", "") for line in lines)
-        page.update(
-            text=text[:3000], truncated=len(text) > 3000, ocr="recognized" if text else "empty"
-        )
+        page.update(text=text, truncated=False, ocr="recognized" if text else "empty")
         tables = await asyncio.to_thread(scanned_tables, image, observations) if text else []
         if tables:
             page["tables"] = tables

@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, Clock3, Loader2, Package, Sparkles } from 'l
 import type { ReactNode } from 'react'
 import { ActivityIdentity } from './ActivityIdentity'
 import type { AgentRun } from './api'
-import { activityEntries, roleLabels, skillExecutionStatus, skillLabels, statusLabel, type ActivityEntry, type ActivityEvent } from './activity'
+import { activityEntries, roleLabels, skillExecutionStatus, skillLabels, statusLabel, toolActivityStatus, type ActivityEntry, type ActivityEvent } from './activity'
 
 export function ActivityDisclosure({ status, active, open, onOpenChange, duration = '', count = 0, failure, children }: {
   status: string; active: boolean; open: boolean; onOpenChange: (open: boolean) => void;
@@ -50,14 +50,14 @@ function EventRow({ entry }: { entry: ActivityEntry }) {
     const status = { running: '正在请求模型', completed: '模型已返回', failed: '模型请求失败', cancelled: '取消时模型未返回', interrupted: '模型结果未确认' }[entry.status]
     return <div className="activity-line text-ink-muted">
       {entry.status === 'running' ? <Loader2 aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 animate-spin" /> : <Sparkles aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
-      <span className="min-w-0 break-words">{status} · {entry.label.replace(/^正在/, '')}</span>
+      <span className="min-w-0 break-words">{status} · {entry.label.replace(/^正在/, '')}{entry.status === 'failed' && entry.message && <span className="block text-xs">{entry.message}</span>}</span>
     </div>
   }
   if (entry.kind === 'thought') return <div className="activity-line text-ink-muted">
     <Sparkles aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
     <span className="min-w-0 break-words">{entry.label}</span>
   </div>
-  const status = entry.status === 'running' ? '执行中' : entry.status === 'failed' ? '未通过' : entry.status === 'cancelled' ? '已取消' : entry.status === 'interrupted' ? '结果未确认' : '已完成'
+  const status = toolActivityStatus(entry)
   return <details className="activity-tool group/tool">
     <summary className="activity-entity-row cursor-pointer list-none">
       <ActivityIdentity kind="tool" name={entry.label} identifier={entry.name} status={status}

@@ -59,8 +59,10 @@ def model_reservation(messages, output_tokens=4096, tools=()):
         for item in safe_messages(messages)
     ]
     schemas = [{"name": t.name, "description": t.description, "parameters": t.args} for t in tools]
-    size = len(json.dumps({"messages": payload, "tools": schemas}, ensure_ascii=False))
-    return max(256, size // 2) + output_tokens
+    from app.modules.agents.context_budget import token_count
+
+    size = token_count(json.dumps({"messages": payload, "tools": schemas}, ensure_ascii=False))
+    return max(256, size) + output_tokens
 
 
 class RunCancelled(Exception):
@@ -116,7 +118,7 @@ class ExecutionContext:
             )
 
     async def before_model(
-        self, estimated_tokens: int = 0, *, message: str = "正在整理内容"
+        self, estimated_tokens: int = 0, *, message: str = "正在整理内容", phase: str = "work"
     ) -> None:
         self.check_budget()
         if self.state.get("knowledge_context_id"):
@@ -149,6 +151,13 @@ class ExecutionContext:
         self.usage["model_calls"] += 1
         # Reserve before the remote request. A crash cannot reset consumed budget.
         self.usage["tokens"] += estimated_tokens
+        if self.state.get("context_policy"):
+            self.state["active_model_phase"] = phase
+            stage = self.state.setdefault("stage_usage", {}).setdefault(
+                phase, {"model_calls": 0, "tokens": 0}
+            )
+            stage["model_calls"] += 1
+            stage["tokens"] += estimated_tokens
         await self.emit("model_started", {"message": message, "usage": self.usage})
 
     async def after_model(
@@ -177,7 +186,11 @@ class ExecutionContext:
             )
         if isinstance(actual, int):
             self.usage["tokens"] += actual - reserved
-        await self.emit("model_completed", {"usage": self.usage})
+            if self.state.get("context_policy"):
+                stage = self.state.get("stage_usage", {}).get(self.state.get("active_model_phase"))
+                if stage:
+                    stage["tokens"] += actual - reserved
+        await self.emit("model_completed", {"ok": True, "usage": self.usage})
 
     async def model_failed(self) -> None:
         if self.durable_run and self.state.get("active_call_id"):
@@ -201,6 +214,14 @@ def normalize_tool_result(value: Any) -> ToolResult:
             code="operation_rejected" if failed else "ok",
             retryable=failed,
             message=value,
+        )
+    if isinstance(value, dict):
+        return ToolResult(
+            ok=not value.get("error") and value.get("ok", True),
+            code=value.get("code", "partial_read" if value.get("partial") else "ok"),
+            message=value.get("message", ""),
+            retryable=value.get("retryable", False),
+            data=value,
         )
     return ToolResult(ok=True, data=value)
 
@@ -299,6 +320,17 @@ async def tool_loop(
         nonlocal use_non_streaming
         message = "正在整理内容"
         while True:
+            if context.state.get("context_policy"):
+                from app.modules.agents.context_budget import invoke_document_model
+
+                return await invoke_document_model(
+                    context,
+                    bound,
+                    messages,
+                    tools=tool_map.values(),
+                    invoke_options={"stream": False} if use_non_streaming else {},
+                    output_tokens=getattr(model, "max_tokens", None) or 4096,
+                )
             context.state["next_model_reservation"] = reserved
             await context.before_model(reserved, message=message)
             try:
@@ -342,6 +374,25 @@ async def tool_loop(
                 tool_map = {t.name: t for t in active_tools if t.name in allowed}
                 bound = model.bind_tools(list(tool_map.values()))
             if not pending:
+                policy = context.state.get("context_policy")
+                if policy and (
+                    context.state.get("finishing")
+                    or context.usage["tokens"]
+                    + model_reservation(messages, tools=tool_map.values())
+                    + policy["finish_tokens"]
+                    > context.max_tokens
+                ):
+                    context.state["finishing"] = True
+                    context.state.setdefault("collection_limits", []).append(
+                        "已达到扩展读取额度，回答仅覆盖已取得的内容。"
+                    )
+                    messages.append(
+                        HumanMessage(
+                            content="已预留最终回答额度。停止扩展读取，依据已有材料作答并说明未覆盖范围。"
+                        )
+                    )
+                    tool_map = {}
+                    bound = model
                 reserved = model_reservation(
                     messages, getattr(model, "max_tokens", None) or 4096, tool_map.values()
                 )
@@ -352,6 +403,37 @@ async def tool_loop(
                 failed_task_keys.clear()
                 await save("decision", {"message": "正在检查下一步操作", "round": rounds})
                 if not pending:
+                    if context.state.get("require_full_read") and not context.state.get(
+                        "finishing"
+                    ):
+                        from app.modules.agents.context_budget import unfinished_reads
+
+                        incomplete = unfinished_reads(context)
+                        if incomplete:
+                            signature = json.dumps(incomplete, sort_keys=True, ensure_ascii=False)
+                            previous = context.state.get("no_progress", {})
+                            count = (
+                                previous.get("count", 0) + 1
+                                if previous.get("signature") == signature
+                                else 1
+                            )
+                            context.state["no_progress"] = {"signature": signature, "count": count}
+                            if count >= 3:
+                                context.state.setdefault("collection_limits", []).append(
+                                    "文件未完整读取，已停止无进展的续读尝试。"
+                                )
+                                return "completed"
+                            messages.append(
+                                HumanMessage(
+                                    content=(
+                                        "用户要求完整总结或比较，尚有未读内容。"
+                                        "请沿 next_cursor 续读，每章要点通过 notes 保存。"
+                                        "不能将部分读取称为全文完成。"
+                                        + json.dumps(incomplete, ensure_ascii=False)
+                                    )
+                                )
+                            )
+                            continue
                     if require_submission:
                         messages.append(
                             HumanMessage(
@@ -422,6 +504,9 @@ async def tool_loop(
                                 "read_task_artifact",
                                 "get_task_results",
                                 "list_capabilities",
+                                "read_document",
+                                "read_knowledge",
+                                "search_knowledge",
                             }
                             else 1
                         )
@@ -521,7 +606,7 @@ async def tool_loop(
                         "retryable": result.retryable,
                     },
                 )
-                if require_submission and not result.ok:
+                if (require_submission or context.state.get("context_policy")) and not result.ok:
                     # Renaming a task or rephrasing its instruction cannot turn the
                     # same rejected delegation into a new recovery attempt.
                     failure_args = (
@@ -534,7 +619,7 @@ async def tool_loop(
                             [name, failure_args], sort_keys=True, ensure_ascii=False
                         ).encode()
                     ).hexdigest()
-                    failures = context.state.setdefault("tool_failures", {})
+                    failures = context.state.setdefault("tool_retry_counts", {})
                     failures[key] = failures.get(key, 0) + 1
                     if not result.retryable or failures[key] >= 3:
                         message = f"{name} 未能恢复：{result.message}；已保存执行记录，可调整后继续"

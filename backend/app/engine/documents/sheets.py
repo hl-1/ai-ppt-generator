@@ -104,16 +104,26 @@ def _save(book) -> bytes:
     return output.getvalue()
 
 
-def sheet_info(data: bytes, *, sheet_name: str | None = None, offset: int = 0) -> dict:
+def sheet_info(
+    data: bytes,
+    *,
+    sheet_name: str | None = None,
+    offset: int = 0,
+    cursor: dict | None = None,
+    max_characters: int = 14000,
+) -> dict:
+    from app.engine.documents.reading import read_window
+
     book = open_sheet(data, read_only=True)
     computed = None
     try:
         if sheet_name is not None and sheet_name not in book.sheetnames:
             raise DocumentError("找不到指定工作表")
         sheet = book[sheet_name or book.sheetnames[0]]
+        offset = cursor["offset"] if cursor else offset
         rows = []
         end = min(sheet.max_row or offset + 30, offset + 30)
-        max_columns = min(sheet.max_column or 16, 16)
+        max_columns = sheet.max_column or 1
         if end > offset:
             computed = open_sheet(data, read_only=True, data_only=True)
             window = {"min_row": offset + 1, "max_row": end, "max_col": max_columns}
@@ -124,9 +134,15 @@ def sheet_info(data: bytes, *, sheet_name: str | None = None, offset: int = 0) -
                     [
                         {
                             "cell": cell.coordinate,
-                            "value": (_read_value(cell.value)),
+                            "value": cell.value
+                            if isinstance(cell.value, (str, int, float, bool, type(None)))
+                            else str(cell.value),
                             **(
-                                {"cached_value": _read_value(value.value)}
+                                {
+                                    "cached_value": value.value
+                                    if isinstance(value.value, (str, int, float, bool, type(None)))
+                                    else str(value.value)
+                                }
                                 if cell.data_type == "f"
                                 else {}
                             ),
@@ -135,11 +151,19 @@ def sheet_info(data: bytes, *, sheet_name: str | None = None, offset: int = 0) -
                         if cell.value is not None
                     ]
                 )
+        window = read_window(
+            [{"row": offset + i + 1, "cells": row} for i, row in enumerate(rows)],
+            offset=offset,
+            cursor=cursor,
+            max_characters=max_characters,
+            total=sheet.max_row or 0,
+        )
+        visible = [record.get("cells", record) for record in window.pop("records")]
         return {
             "sheets": book.sheetnames,
             "sheet": sheet.title,
-            "rows": rows,
-            "next_offset": end if end < (sheet.max_row or 0) else None,
+            "rows": visible,
+            **window,
             "warnings": ["公式按原式读取。缓存值由电子表格应用计算。"],
         }
     finally:

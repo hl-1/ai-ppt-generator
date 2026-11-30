@@ -17,6 +17,7 @@ from app.engine.documents.common import (
     validate_file,
 )
 from app.engine.documents.pdf import PdfOperation, PdfOptions, open_pdf, pdf_info, process_pdf
+from app.engine.documents.reading import cursor_scope, read_window, validate_cursor
 from app.engine.documents.render import PANDOC_READERS, DocumentRenderer
 from app.engine.documents.scan import fill_scanned_pages
 from app.engine.documents.sheets import (
@@ -47,7 +48,7 @@ from app.engine.documents.word import (
 )
 from app.infrastructure.llm.client import StructuredChatClient
 from app.infrastructure.storage import get_storage
-from app.modules.agents.runtime import ToolResult
+from app.modules.agents.runtime import ToolResult, execution_context, normalize_tool_result
 from app.modules.documents.inputs import (
     DocumentInputRequired,
     InputField,
@@ -178,41 +179,123 @@ class Workspace:
         pages: list[int] | None = None,
         sheet_name: str | None = None,
         scan: bool = True,
+        cursor: dict | None = None,
+        notes: str = "",
     ):
-        """Read sections, PDF pages, slides, or worksheet cells with source locations."""
+        """Read a bounded file window. Continue with next_cursor, including inside long
+        paragraphs/cells. In segments, path identifies the original field and start
+        its character offset. Pass notes to retain source-based chapter findings.
+        For a full summary/comparison, continue until coverage is complete.
+        """
         if offset < 0 or (offset and pages is not None):
             raise DocumentError("请提供非负偏移量或指定页码")
         file, data = await self.load(file_id, *OFFICE_FORMATS, "pdf", *TEXT_FORMATS)
+        scope = cursor_scope(str(file_id), file.version, pages, sheet_name)
+        validate_cursor(cursor, scope)
+        context = execution_context.get()
+        from app.modules.agents.context_budget import reading_characters
+
+        maximum = reading_characters(context)
+        options = {"cursor": cursor, "max_characters": maximum}
+        start = cursor["offset"] if cursor else offset
         if sheet_name and file.format != "xlsx":
             raise DocumentError("只有 Excel 文件可以指定工作表")
         if file.format == "xlsx":
-            result = await asyncio.to_thread(sheet_info, data, sheet_name=sheet_name, offset=offset)
+            result = await asyncio.to_thread(
+                sheet_info, data, sheet_name=sheet_name, offset=offset, **options
+            )
         elif file.format == "pptx":
-            result = await asyncio.to_thread(slides_info, data, offset=offset)
+            result = await asyncio.to_thread(slides_info, data, offset=offset, **options)
         elif file.format == "docx":
             if pages is not None:
                 raise DocumentError("Word 使用段落偏移量读取")
-            result = await asyncio.to_thread(word_info, data, offset=offset)
+            result = await asyncio.to_thread(word_info, data, offset=offset, **options)
         elif file.format == "pdf":
-            result = await asyncio.to_thread(pdf_info, data, pages=pages, offset=offset)
+            # OCR precedes windowing, so long recognized pages have the same cursor contract.
+            result = await asyncio.to_thread(
+                pdf_info, data, pages=pages, offset=start, max_characters=10_000_000
+            )
             if scan:
                 await fill_scanned_pages(result, data, self.renderer)
+            window = read_window(
+                result["pages"],
+                offset=start,
+                cursor=cursor,
+                max_characters=maximum,
+                total=len(pages) if pages is not None else result["page_count"],
+            )
+            result.update(pages=window.pop("records"), **window)
         else:
             if pages is not None:
                 raise DocumentError("文本文件使用行偏移量读取")
             lines = data.decode("utf-8-sig").splitlines()
-            selected = []
-            remaining = 14000
-            for index, line in enumerate(lines[offset : offset + 100], offset + 1):
-                visible = line[: min(remaining, 2000)]
-                selected.append(
-                    {"locator": f"第 {index} 行", "text": visible, "truncated": visible != line}
+            selected = [
+                {"locator": f"第 {index} 行", "text": line}
+                for index, line in enumerate(lines[start : start + 100], start + 1)
+            ]
+            window = read_window(
+                selected, offset=start, cursor=cursor, max_characters=maximum, total=len(lines)
+            )
+            result = {"lines": window.pop("records"), **window}
+        if result.get("next_cursor"):
+            result["next_cursor"]["scope"] = scope
+            result["message"] = (
+                "已读取部分内容，请使用 next_cursor 继续；segments 保留长内容的原字段路径。"
+            )
+        if context:
+            unavailable = [
+                warning
+                for warning in result.get("warnings", [])
+                if any(word in warning for word in ("不可用", "未识别", "无法渲染"))
+            ]
+            if unavailable:
+                context.state.setdefault("collection_limits", []).extend(
+                    f"{file.filename}：{warning}" for warning in unavailable
                 )
-                remaining -= len(visible)
-                if remaining == 0:
-                    break
-            end = offset + len(selected)
-            result = {"lines": selected, "next_offset": end if end < len(lines) else None}
+            progress = context.state.setdefault("reading_progress", {})
+            actual_sheet = result.get("sheet", sheet_name)
+            key = f"{file_id}:{actual_sheet or ''}:{pages}"
+            signature = cursor_scope(key, start, cursor)
+            repeats = context.state.setdefault("read_observation_counts", {})
+            repeats[signature] = repeats.get(signature, 0) + 1
+            if repeats[signature] >= 3:
+                context.state["finishing"] = True
+                context.state.setdefault("collection_limits", []).append(
+                    "相同文件位置已重复读取，已停止扩展读取并保留已有内容。"
+                )
+            previous = progress.get(key)
+            contiguous = (start == 0 and not cursor) or bool(
+                previous and previous.get("contiguous") and previous.get("next_cursor") == cursor
+            )
+            progress[key] = {
+                "file_id": str(file_id),
+                "filename": file.filename,
+                "sheet_name": sheet_name,
+                "pages": pages,
+                "whole_file": pages is None
+                or set(pages) == set(range(1, result.get("page_count", 0) + 1)),
+                "next_cursor": result.get("next_cursor"),
+                "contiguous": contiguous,
+                "complete": contiguous and result.get("next_cursor") is None,
+            }
+            for other_sheet in result.get("sheets", []):
+                other_key = f"{file_id}:{other_sheet}:{pages}"
+                progress.setdefault(
+                    other_key,
+                    {
+                        "file_id": str(file_id),
+                        "filename": file.filename,
+                        "sheet_name": other_sheet,
+                        "pages": pages,
+                        "complete": False,
+                        "next_cursor": None,
+                    },
+                )
+            if notes:
+                context.state.setdefault("reading_notes", {})[key] = notes[:8000]
+            if context.state.get("reading_notes"):
+                result["reading_notes"] = context.state["reading_notes"]
+            result["coverage"]["complete"] = progress[key]["complete"]
         self.read_ids.add(file_id)
         return {**self.describe(file), **result}
 
@@ -550,9 +633,13 @@ class Workspace:
                     value = await method(**kwargs)
                 except DocumentError as error:
                     return ToolResult(
-                        ok=False, code=error.code, message=str(error), retryable=error.retryable
+                        ok=False,
+                        code=error.code,
+                        message=str(error),
+                        retryable=error.retryable
+                        or error.code in {"invalid_cursor", "invalid_arguments"},
                     )
-                return ToolResult(ok=True, data=value)
+                return normalize_tool_result(value)
 
             tool = StructuredTool.from_function(coroutine=method, name=name)
             tool.coroutine = invoke

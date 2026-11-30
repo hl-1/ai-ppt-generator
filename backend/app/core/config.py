@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     preview_pdftoppm: str = "pdftoppm"
     document_pandoc: str = "pandoc"
     document_visual_review: bool = True
+    document_task_tokens: int = Field(default=240_000, ge=16_000, le=2_000_000)
+    document_context_tokens: int = Field(default=64_000, ge=8_000, le=1_000_000)
+    document_read_tokens: int = Field(default=8_000, ge=512, le=64_000)
+    document_recovery_attempts: int = Field(default=2, ge=0, le=3)
     # Local-only access is enabled explicitly for one authenticated owner and directory.
     local_files_root: str = ""
     local_files_owner: str = ""
