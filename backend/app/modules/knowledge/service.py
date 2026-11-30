@@ -17,6 +17,7 @@ from app.modules.knowledge.models import (
     KnowledgeJob,
     KnowledgeMembership,
     KnowledgeParse,
+    KnowledgeSearchIndex,
     KnowledgeSource,
     KnowledgeSpace,
     KnowledgeVersion,
@@ -449,6 +450,13 @@ async def search(session, user_id, body, *, frozen=None, overview=False):
     lookup = {parse.id: (item, version, parse) for item, version, parse in versions}
     if not lookup:
         return {"matches": [], "warnings": warnings, "partial": bool(warnings), "scope": []}
+    retrieval = {"backend": "postgresql", "mode": "overview" if overview else "lexical"}
+    hybrid = None
+    if not overview:
+        from app.modules.knowledge.hybrid import retrieve
+
+        hybrid, search_warnings, retrieval = await retrieve(session, user_id, body, lookup)
+        warnings.extend(search_warnings)
     statement = select(KnowledgeChunk).where(KnowledgeChunk.parse_id.in_(lookup))
     words = terms(body.query)
     if not overview and words:
@@ -456,10 +464,14 @@ async def search(session, user_id, body, *, frozen=None, overview=False):
         statement = statement.where(
             or_(KnowledgeChunk.terms.overlap(words), KnowledgeChunk.parse_id.in_(title_ids))
         )
-    chunks = list(
-        await session.scalars(
-            statement.order_by(KnowledgeChunk.parse_id, KnowledgeChunk.position).limit(5001)
+    chunks = (
+        list(
+            await session.scalars(
+                statement.order_by(KnowledgeChunk.parse_id, KnowledgeChunk.position).limit(5001)
+            )
         )
+        if hybrid is None
+        else []
     )
     if len(chunks) > 5000:
         warnings.append("候选片段超过本次处理上限，请缩小范围或细化查询")
@@ -469,6 +481,10 @@ async def search(session, user_id, body, *, frozen=None, overview=False):
         item, version, parse = lookup[chunk.parse_id]
         weight = score(body.query, item.title + " " + chunk.heading, chunk.text)
         if weight or overview:
+            candidates.append((weight, item, version, parse, chunk))
+    if hybrid is not None:
+        for weight, chunk in hybrid:
+            item, version, parse = lookup[chunk.parse_id]
             candidates.append((weight, item, version, parse, chunk))
     candidates.sort(key=lambda row: (-row[0], str(row[1].id), row[4].position))
     selected, spans, counts = [], [], {}
@@ -506,11 +522,14 @@ async def search(session, user_id, body, *, frozen=None, overview=False):
     for item, _, _ in versions:
         if overview and not any(entry["item_id"] == str(item.id) for entry in selected):
             warnings.append(f"{item.title}：本次未选入有效证据")
+    # ES/Embedding requests can take seconds; permission changes during them apply immediately.
+    await resolve_scope(session, user_id, body.scope, frozen=snapshot(versions))
     return {
         "matches": selected,
         "warnings": list(dict.fromkeys(warnings)),
         "partial": bool(warnings),
         "scope": snapshot(versions),
+        "retrieval": retrieval,
     }
 
 
@@ -588,6 +607,14 @@ async def remove_item(session, item):
                     parse.status = "cancelled"
     parses = (
         select(KnowledgeParse.id).join(KnowledgeVersion).where(KnowledgeVersion.item_id == item.id)
+    )
+    await session.execute(
+        update(KnowledgeSearchIndex)
+        .where(
+            KnowledgeSearchIndex.parse_id.in_(parses),
+            KnowledgeSearchIndex.status != "deleted",
+        )
+        .values(status="deleting", lease_id=None, attempts=0, retry_at=None)
     )
     await session.execute(delete(KnowledgeChunk).where(KnowledgeChunk.parse_id.in_(parses)))
     await session.commit()

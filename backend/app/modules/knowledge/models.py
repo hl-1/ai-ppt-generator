@@ -155,6 +155,31 @@ class KnowledgeChunk(Record, Base):
     terms: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
 
 
+class KnowledgeSearchIndex(Record, Base):
+    __tablename__ = "knowledge_search_indexes"
+    __table_args__ = (UniqueConstraint("parse_id", "generation"),)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    parse_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("knowledge_parse_runs.id", ondelete="CASCADE"), index=True
+    )
+    generation: Mapped[str] = mapped_column(String(64))
+    index_name: Mapped[str] = mapped_column(String(180))
+    title: Mapped[str] = mapped_column(String(240), default="")
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    lexical_cursor: Mapped[int] = mapped_column(Integer, default=0)
+    vector_cursor: Mapped[int] = mapped_column(Integer, default=0)
+    lexical_ready: Mapped[bool] = mapped_column(default=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    lease_id: Mapped[uuid.UUID | None]
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class KnowledgeJob(Record, Base):
     __tablename__ = "knowledge_jobs"
     __table_args__ = (UniqueConstraint("user_id", "request_key"),)

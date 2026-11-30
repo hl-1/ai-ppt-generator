@@ -66,6 +66,16 @@ class Settings(BaseSettings):
     embedding_api_key: SecretStr = SecretStr("")
     embedding_base_url: str = ""
     embedding_model: str = ""
+    knowledge_es_url: str = ""
+    knowledge_es_index_prefix: str = "aippt_knowledge"
+    knowledge_es_api_key: SecretStr = SecretStr("")
+    knowledge_es_username: str = ""
+    knowledge_es_password: SecretStr = SecretStr("")
+    knowledge_es_timeout_seconds: float = Field(default=5, ge=1, le=30)
+    knowledge_embedding_dimensions: int = Field(default=0, ge=0, le=4096)
+    knowledge_embedding_batch_size: int = Field(default=8, ge=1, le=64)
+    knowledge_embedding_timeout_seconds: float = Field(default=45, ge=1, le=120)
+    knowledge_vector_similarity: float = Field(default=0.35, ge=0, le=1)
     # 单份 PPT 同时生成的页数。调高能缩短总时长，但容易触发供应商限流，
     # 且失败会成片出现；3 是延迟与稳定性之间比较稳妥的取值。
     slide_concurrency: int = 3

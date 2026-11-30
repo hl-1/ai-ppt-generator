@@ -585,6 +585,25 @@ async def search(body: SearchInput, session: SessionDep, current_user: CurrentUs
     return await service.search(session, current_user.id, body)
 
 
+@router.get("/search/status")
+async def search_status(session: SessionDep, current_user: CurrentUser):
+    from app.modules.knowledge.indexing import status
+
+    return await status(session, current_user.id)
+
+
+@router.post("/search/reindex", status_code=202)
+async def reindex(session: SessionDep, current_user: CurrentUser):
+    from app.modules.knowledge.indexing import retry_indexes
+    from app.modules.knowledge.search_backend import SearchUnavailable
+
+    try:
+        await retry_indexes(session, current_user.id)
+    except SearchUnavailable as error:
+        raise HTTPException(409, str(error)) from error
+    return {"status": "queued"}
+
+
 @router.post("/read")
 async def read_scoped(body: ReadInput, session: SessionDep, current_user: CurrentUser):
     return await service.scoped_read(session, current_user.id, body)

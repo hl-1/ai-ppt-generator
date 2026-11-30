@@ -23,6 +23,7 @@ from app.modules.knowledge.models import (
     KnowledgeMembership,
     KnowledgeParse,
     KnowledgeRendition,
+    KnowledgeSearchIndex,
     KnowledgeSource,
     KnowledgeSpace,
     KnowledgeVersion,
@@ -34,6 +35,7 @@ from app.modules.travel.models import TravelResearch
 from app.modules.workbench.models import WorkbenchConversation, WorkbenchTask
 
 __all__ = [
+    "KnowledgeSearchIndex",
     "KnowledgeBackfill",
     "KnowledgeIngestEvent",
     "KnowledgeRendition",

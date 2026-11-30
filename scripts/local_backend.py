@@ -33,6 +33,9 @@ def configure():
     os.environ.setdefault("APP_ENV", "development")
     if project.get("DATABASE_URL"):
         os.environ.setdefault("DATABASE_URL", project["DATABASE_URL"])
+    for name, value in project.items():
+        if name.startswith("KNOWLEDGE_ES_") and value is not None:
+            os.environ.setdefault(name, value)
 
 
 def main():
@@ -44,15 +47,13 @@ def main():
 
         uvicorn.run("app.main:app", host="127.0.0.1", port=39800)
     elif mode == "worker":
-        from arq.worker import run_worker
-
         from app.worker.settings import WorkerSettings
+        from arq.worker import run_worker
 
         run_worker(WorkerSettings)
     elif mode == "migrate":
-        from alembic.config import Config
-
         from alembic import command
+        from alembic.config import Config
 
         command.upgrade(Config("alembic.ini"), "head")
     elif mode == "exec":
@@ -73,9 +74,8 @@ def main():
         async def check_idle():
             queue = await get_arq_pool()
             if mode == "check-infra":
-                from sqlalchemy import text
-
                 from app.infrastructure.database.session import engine
+                from sqlalchemy import text
 
                 async with engine.connect() as connection:
                     await connection.execute(text("SELECT 1"))

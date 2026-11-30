@@ -258,6 +258,9 @@ async def execute_knowledge_import(worker, job_id):
                 ):
                     item.published_version_id = version.id
                 job.error = ""
+                from app.modules.knowledge.indexing import schedule_parse
+
+                await schedule_parse(session, item, parse)
                 await session.commit()
     except Exception as error:
         message = (
@@ -413,6 +416,7 @@ async def execute_rag_query(worker, run_id):
                     "warnings": data["warnings"],
                     "model": request["model_config"].get("model"),
                     "evidence_characters": sum(len(entry["text"]) for entry in evidence),
+                    "retrieval": data.get("retrieval"),
                 }
                 run.status = "completed"
                 await session.commit()
@@ -480,3 +484,10 @@ async def reconcile_knowledge_jobs(worker):
                     else:
                         row.result = {"message": "问答任务中断，请重试", "retryable": True}
         await session.commit()
+    from app.modules.knowledge.indexing import discover_indexes
+
+    try:
+        for identifier in await discover_indexes():
+            await dispatch(worker["redis"], "execute_knowledge_index", identifier)
+    except Exception as error:
+        logger.warning("Knowledge search reconciliation pending (%s)", type(error).__name__)

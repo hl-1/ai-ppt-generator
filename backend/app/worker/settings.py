@@ -14,6 +14,7 @@ from app.modules.image_decks.preparation_jobs import (
     prepare_outline_content,
     reconcile_content_preparation,
 )
+from app.modules.knowledge.indexing import execute_knowledge_index
 from app.modules.knowledge.tasks import (
     execute_knowledge_import,
     execute_rag_query,
@@ -55,6 +56,7 @@ class WorkerSettings:
         func(isolated(execute_document_run), timeout=365, max_tries=30, keep_result=0),
         isolated(generate_slide_images),
         func(isolated(execute_knowledge_import), timeout=330, max_tries=1, keep_result=0),
+        func(isolated(execute_knowledge_index), timeout=270, max_tries=1, keep_result=0),
         func(isolated(execute_rag_query), timeout=330, max_tries=1, keep_result=0),
         isolated(generate_travel_research),
         func(
