@@ -113,7 +113,7 @@ def prepare_delivery(project, state, *, require_review=True):
 async def ensure_delivery(session, project, state, *, require_review=True, origin="automatic"):
     from sqlalchemy import select
 
-    from app.infrastructure.storage import get_storage
+    from app.infrastructure.storage.media_cache import load_object
     from app.modules.projects.artifact_models import ProjectArtifact
     from app.modules.projects.artifacts import publish_artifact
 
@@ -126,7 +126,7 @@ async def ensure_delivery(session, project, state, *, require_review=True, origi
         )
     )
     if record:
-        payload = await asyncio.to_thread(get_storage().load, record.storage_key)
+        payload = await asyncio.to_thread(load_object, record.storage_key)
         if hashlib.sha256(payload).hexdigest() != record.sha256:
             raise ValueError("已归档 PPTX 校验失败")
     else:
@@ -147,7 +147,7 @@ async def ensure_delivery(session, project, state, *, require_review=True, origi
             page_count=len(state["pages"]),
         )
         if hashlib.sha256(payload).hexdigest() != record.sha256:
-            payload = await asyncio.to_thread(get_storage().load, record.storage_key)
+            payload = await asyncio.to_thread(load_object, record.storage_key)
             if hashlib.sha256(payload).hexdigest() != record.sha256:
                 raise ValueError("已归档 PPTX 校验失败")
     state["delivery"] = {

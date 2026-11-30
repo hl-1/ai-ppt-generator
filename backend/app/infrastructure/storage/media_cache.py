@@ -40,6 +40,18 @@ def read(key):
         return None
 
 
+def load_object(key):
+    from app.infrastructure.storage import get_storage
+
+    with resource_lock(key):
+        cached = read(key)
+        if cached is not None:
+            return cached
+        data = get_storage().load(key)
+        write(key, data)
+        return data
+
+
 def write(key, data):
     settings = get_settings()
     limit = settings.media_cache_max_mb * 1024 * 1024

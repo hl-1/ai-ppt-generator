@@ -10,7 +10,7 @@ from pptx import Presentation
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.infrastructure.storage import get_storage
+from app.infrastructure.storage import get_storage, media_cache
 from app.modules.projects.artifact_models import ProjectArtifact
 
 
@@ -37,6 +37,7 @@ def persist_blob(project, payload, key, expected_pages):
     saved = storage.load(key)
     if hashlib.sha256(saved).hexdigest() != digest:
         raise ValueError("PPTX 存储回读校验失败")
+    media_cache.write(key, saved)
     return key, digest, pages
 
 

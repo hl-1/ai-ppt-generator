@@ -14,6 +14,7 @@ from app.engine.pptx.pptx import PPTX_MEDIA_TYPE, render_deck_to_pptx
 from app.engine.pptx.verify import verify_pptx
 from app.engine.quality.export_check import ExportCheckReport
 from app.infrastructure.storage import get_storage
+from app.infrastructure.storage.media_cache import load_object
 from app.modules.decks.preview import load_preview_status, preview_fingerprint, preview_key
 from app.modules.decks.quality import build_quality_report, project_to_content_deck
 from app.modules.decks.router._shared import SessionDep
@@ -84,7 +85,7 @@ async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingRe
             )
         )
         if archived:
-            payload = await asyncio.to_thread(get_storage().load, archived.storage_key)
+            payload = await asyncio.to_thread(load_object, archived.storage_key)
             if hashlib.sha256(payload).hexdigest() != archived.sha256:
                 raise ValueError("已归档 PPTX 校验失败")
         elif preview_ready:

@@ -91,7 +91,7 @@ async def test_failed_persistence_never_publishes_even_with_warm_cache(monkeypat
         )
 
 
-async def test_image_versions_follow_originals_order_and_notes_not_display_assets():
+async def test_image_versions_follow_originals_order_and_notes_not_display_assets(monkeypatch):
     async with async_session_factory() as session:
         row = await project(session)
         pages = []
@@ -118,7 +118,15 @@ async def test_image_versions_follow_originals_order_and_notes_not_display_asset
         automatic = await ensure_delivery(session, row, state)
         first = state["delivery"]["artifact_id"]
         pages[0]["display_assets"] = {"anything": "cache-only"}
-        repeated = await ensure_delivery(session, row, state, require_review=False, origin="manual")
+        with monkeypatch.context() as patch:
+
+            def forbidden_origin(_):
+                raise AssertionError("A warm archived file must not fetch COS again")
+
+            patch.setattr(get_storage(), "load", forbidden_origin)
+            repeated = await ensure_delivery(
+                session, row, state, require_review=False, origin="manual"
+            )
         assert repeated == automatic and state["delivery"]["artifact_id"] == first
         assert len(Presentation(BytesIO(repeated)).slides) == 2
         pages[0]["speaker_notes"] = "Updated speaker notes"

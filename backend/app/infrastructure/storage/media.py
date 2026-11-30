@@ -42,10 +42,4 @@ def store_image(
 def load_image(key: str) -> bytes:
     if not key.startswith(MEDIA_PREFIX):
         raise FileNotFoundError(key)
-    with media_cache.resource_lock(key):
-        cached = media_cache.read(key)
-        if cached is not None:
-            return cached
-        data = get_storage().load(key)
-        media_cache.write(key, data)
-        return data
+    return media_cache.load_object(key)
