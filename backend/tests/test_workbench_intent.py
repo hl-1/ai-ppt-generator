@@ -120,7 +120,7 @@ async def test_history_route_executes_without_generation_and_checks_ticket(monke
             assert done.json()["result"]["history"]["file_count"] == 0
             assert datetime.fromisoformat(
                 done.json()["request"]["submitted_at"]
-            ) <= datetime.fromisoformat(done.json()["created_at"])
+            ) == datetime.fromisoformat(routed.json()["submitted_at"])
             assert not done.json()["result"].get("files")
             retry = await client.post("/api/v1/documents/runs", headers=owner, json=payload)
             assert retry.json()["id"] == identifier
