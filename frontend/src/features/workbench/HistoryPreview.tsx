@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, FileText, Monitor } from 'lucide-react'
 import { useState } from 'react'
 import { request, requestBinary } from '@/api/client'
@@ -49,13 +49,14 @@ function ProjectPreview({ item }: { item: PresentationHistoryItem }) {
 }
 
 function NativePreview({ project }: { project: ProjectDetail }) {
+  const cache = useQueryClient()
   const deck = useDeck(project.id)
   const [selected, setSelected] = useState<string | null>(null)
   const [zoomIndex, setZoomIndex] = useState(ZOOM_STEPS.indexOf(1))
   const exporter = useMutation({ mutationFn: async () => {
     const response = await requestBinary(`/projects/${project.id}/deck/export`)
     saveBlob(await response.blob(), `${project.display_title}.pptx`)
-  } })
+  }, onSuccess: () => cache.invalidateQueries({ queryKey: ['presentation-history'] }) })
   if (deck.error) return <PreviewState name={project.display_title} message={errorMessage(deck.error, '预览加载失败。')} error />
   if (!deck.data) return <PreviewState name={project.display_title} message="正在加载页面…" />
   const slides = deck.data.slides
@@ -80,6 +81,7 @@ function NativePreview({ project }: { project: ProjectDetail }) {
 }
 
 function ImagePreview({ project }: { project: ProjectDetail }) {
+  const cache = useQueryClient()
   const deck = useImageDeck(project.id)
   const [selected, setSelected] = useState<string>()
   const [showNotes, setShowNotes] = useState(false)
@@ -87,7 +89,7 @@ function ImagePreview({ project }: { project: ProjectDetail }) {
   const exporter = useMutation({ mutationFn: async (format: 'pptx' | 'pdf') => {
     const response = await requestBinary(`/projects/${project.id}/image-deck/export?format=${format}`)
     saveBlob(await response.blob(), `${project.display_title}.${format}`)
-  } })
+  }, onSuccess: () => cache.invalidateQueries({ queryKey: ['presentation-history'] }) })
   if (deck.error) return <PreviewState name={project.display_title} message={errorMessage(deck.error, '预览加载失败。')} error />
   if (!deck.data) return <PreviewState name={project.display_title} message="正在加载页面…" />
   const pages = deck.data.pages

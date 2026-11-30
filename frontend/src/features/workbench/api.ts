@@ -7,9 +7,11 @@ export interface PresentationHistoryItem {
   id: string; kind: 'project' | 'file'; name: string; href: string;
   method: string; status: string; versions: number; created_at: string;
   file_id?: string; run_id?: string;
+  ready_pages?: number; total_pages?: number;
 }
 export interface PresentationHistory {
   items: PresentationHistoryItem[]; project_count: number; file_count: number; version_count: number;
+  queried_at?: string;
 }
 
 export interface IntentInput {
@@ -42,6 +44,7 @@ export interface WorkbenchHistory extends ConversationMetadata {
   sources: { kind: WorkbenchTask['kind']; id: string }[];
 }
 export const workbenchApi = {
+  presentationHistory: (runId: string) => request<{ history: PresentationHistory; message: string }>(`/workbench/presentation-history?run_id=${encodeURIComponent(runId)}`),
   route: (body: IntentInput) => request<ResolvedIntent>('/workbench/route', { method: 'POST', body: JSON.stringify(body) }),
   update: (id: string, patch: { title?: string; pinned?: boolean; is_unread?: boolean }) => request<ConversationMetadata>(`/workbench/conversations/${id}`, {
     method: 'PATCH', body: JSON.stringify(patch),

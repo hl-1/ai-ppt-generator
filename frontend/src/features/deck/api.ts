@@ -501,6 +501,7 @@ export function useDeckQuality(projectId: string, enabled: boolean) {
 }
 
 export function useExportDeck(projectId: string, fallbackName = 'export.pptx') {
+  const cache = useQueryClient()
   return useConversationMutation({
     mutationFn: async () => {
       const response = await requestBinary(`/projects/${projectId}/deck/export`)
@@ -511,5 +512,6 @@ export function useExportDeck(projectId: string, fallbackName = 'export.pptx') {
       )
       saveBlob(blob, filename)
     },
+    onSuccess: () => { void cache.invalidateQueries({ queryKey: ['presentation-history'] }) },
   }, '导出演示文稿', '文件已生成，已开始下载。')
 }

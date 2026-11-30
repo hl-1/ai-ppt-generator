@@ -13,6 +13,7 @@ from app.modules.auth.models import User
 from app.modules.documents.models import DocumentFile, DocumentRun
 from app.modules.documents.tasks import execute_document_run
 from app.modules.knowledge.models import KnowledgeIngestEvent, KnowledgeSource
+from app.modules.projects.artifact_models import ProjectArtifact
 from app.modules.projects.models import Project
 from app.modules.workbench.history import history_message, presentation_history
 from app.modules.workbench.intent import (
@@ -122,6 +123,15 @@ async def test_history_route_executes_without_generation_and_checks_ticket(monke
                 done.json()["request"]["submitted_at"]
             ) == datetime.fromisoformat(routed.json()["submitted_at"])
             assert not done.json()["result"].get("files")
+            snapshot = done.json()["result"]
+            endpoint = f"/api/v1/workbench/presentation-history?run_id={identifier}"
+            assert (await client.get(endpoint, headers=other)).status_code == 404
+            refreshed = await client.get(endpoint, headers=owner)
+            assert refreshed.status_code == 200
+            assert "PPTX" in refreshed.json()["message"]
+            assert refreshed.json()["history"]["queried_at"] >= snapshot["history"]["queried_at"]
+            unchanged = await client.get(f"/api/v1/documents/runs/{identifier}", headers=owner)
+            assert unchanged.json()["result"] == snapshot
             retry = await client.post("/api/v1/documents/runs", headers=owner, json=payload)
             assert retry.json()["id"] == identifier
     finally:
@@ -170,6 +180,29 @@ async def test_history_counts_only_owned_published_pptx_and_deduplicates_version
                     },
                 )
             )
+        # The inventory authority is the durable export registry, not search snapshots.
+        for key in ["content-1", "content-2"]:
+            session.add(
+                ProjectArtifact(
+                    project_id=projects[0].id,
+                    user_id=owner.id,
+                    format="pptx",
+                    content_fingerprint=key,
+                    storage_key=key + ".pptx",
+                    sha256="0" * 64,
+                    size_bytes=100,
+                    page_count=2,
+                    origin="manual",
+                )
+            )
+        projects[0].generation_method = "codex-ppt"
+        projects[0].image_deck = {
+            "pages": [
+                {"id": "page-1", "status": "ready", "url": "/api/v1/media/media/one.png"},
+                {"id": "page-2", "status": "ready", "url": "/api/v1/media/media/two.png"},
+                {"id": "page-3", "status": "failed"},
+            ]
+        }
         root = uuid.uuid4()
         for status, published, user, file_root in [
             ("completed", True, owner, root),
@@ -229,6 +262,9 @@ async def test_history_counts_only_owned_published_pptx_and_deduplicates_version
         )
         assert empty["total"] == 0
         assert "重复下载不重复计数" in history_message(result)
+        text = history_message(all_items)
+        assert "已完成 2/3 页" in text and "PPTX 尚未归档" in text
+        assert "0 个已记录版本" not in text
 
 
 @pytest.mark.parametrize("method", ["native", "codex-ppt", "baoyu-slide-deck"])

@@ -2,10 +2,11 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from app.modules.decks.models import Slide
 from app.modules.documents.models import DocumentFile, DocumentRun
-from app.modules.knowledge.models import KnowledgeIngestEvent, KnowledgeSource
+from app.modules.projects.artifact_models import ProjectArtifact
 from app.modules.projects.models import Project
 from app.modules.workbench.intent import HistoryFilter
 
@@ -21,7 +22,15 @@ def _matches(name, timestamp, query):
 async def presentation_history(session, user_id, query: HistoryFilter) -> dict:
     projects = list(await session.scalars(select(Project).where(Project.user_id == user_id)))
     entries = {}
-    project_ids = {str(project.id) for project in projects}
+    native_ready = dict(
+        (
+            await session.execute(
+                select(Slide.project_id, func.count())
+                .where(Slide.project_id.in_([p.id for p in projects]), Slide.status == "ready")
+                .group_by(Slide.project_id)
+            )
+        ).all()
+    )
     for project in projects:
         identifier = str(project.id)
         entries["project:" + identifier] = {
@@ -32,56 +41,26 @@ async def presentation_history(session, user_id, query: HistoryFilter) -> dict:
             "method": project.generation_method,
             "created_at": project.created_at,
             "href": f"/projects/{identifier}",
+            "ready_pages": native_ready.get(project.id, 0)
+            if project.generation_method == "native"
+            else sum(
+                page.get("status") == "ready" and bool(page.get("url"))
+                for page in (project.image_deck or {}).get("pages", [])
+            ),
+            "total_pages": (len(project.outline.pages) if project.outline else project.page_count)
+            if project.generation_method == "native"
+            else (len((project.image_deck or {}).get("pages", [])) or project.page_count),
             "versions": {},
         }
-        delivery = (project.image_deck or {}).get("delivery", {})
-        if delivery.get("key"):
-            # Only a successfully published immutable delivery is evidence of a PPTX.
-            from app.modules.image_decks.delivery import manifest
-
-            state = project.image_deck
-            if (
-                delivery.get("manifest") == manifest(state)
-                and state.get("pages")
-                and all(page.get("status") == "ready" for page in state["pages"])
-            ):
-                entries["project:" + identifier]["versions"][delivery["manifest"]] = (
-                    datetime.fromisoformat(delivery["available_at"])
-                    if delivery.get("available_at")
-                    else project.created_at
-                )
-
-    # Transactional export snapshots also cover native exports and prior image versions,
-    # without depending on the asynchronous knowledge search index being ready.
-    snapshots = await session.execute(
-        select(
-            KnowledgeSource.key,
-            KnowledgeIngestEvent.payload,
-            KnowledgeIngestEvent.created_at,
-        )
-        .join(KnowledgeIngestEvent, KnowledgeIngestEvent.source_id == KnowledgeSource.id)
-        .where(
-            KnowledgeSource.user_id == user_id,
-            KnowledgeSource.kind == "ppt",
+    records = await session.scalars(
+        select(ProjectArtifact).where(
+            ProjectArtifact.user_id == user_id, ProjectArtifact.format == "pptx"
         )
     )
-    for identifier, payload, created_at in snapshots:
-        if identifier not in project_ids:
-            continue
-        for asset in payload.get("assets", []):
-            if (
-                asset.get("filename", "").lower().endswith(".pptx")
-                and asset.get("storage_key")
-                and asset.get("details", {}).get("kind") in {"native_pptx", "image_pptx"}
-            ):
-                versions = entries["project:" + identifier]["versions"]
-                details = asset.get("details", {})
-                version_key = (
-                    details.get("manifest")
-                    or details.get("content_fingerprint")
-                    or asset["storage_key"]
-                )
-                versions[version_key] = min(versions.get(version_key, created_at), created_at)
+    for record in records:
+        entry = entries.get("project:" + str(record.project_id))
+        if entry:
+            entry["versions"][record.content_fingerprint] = record.created_at
 
     files = await session.execute(
         select(DocumentFile, DocumentRun)
@@ -156,7 +135,7 @@ async def presentation_history(session, user_id, query: HistoryFilter) -> dict:
         "offset": query.offset,
         "items": matching[query.offset : query.offset + query.limit],
         "next_offset": query.offset + query.limit if total > query.offset + query.limit else None,
-        "scope": "当前账号仍保留的项目、成功发布的文件和可确认的导出记录",
+        "scope": "当前账号仍保留的项目、已校验归档的 PPTX 和已发布的工作流文件",
         "queried_at": datetime.now(UTC).isoformat(),
     }
 
@@ -170,19 +149,29 @@ def history_message(result: dict) -> str:
     }
     lines = [
         f"当前可查到 **{result['project_count']} 个演示文稿项目**，"
-        f"**{result['file_count']} 份已生成的 PPTX**"
-        f"（共 {result['version_count']} 个已记录版本）。",
-        "重复下载不重复计数，上传的源文件及失败任务不计入已生成文件。",
-        f"统计范围：{result['scope']}。历史导出记录不完整时，无法还原全部累计生成数量。",
+        f"**{result['file_count']} 份已归档的 PPTX**"
+        f"（共 {result['version_count']} 个文件版本）。",
+        "页面完成数和 PPTX 归档版本分别统计；重复下载不重复计数。",
+        f"统计范围：{result['scope']}。没有文件归档证据的历史下载无法补计。",
     ]
     for item in result["items"]:
         # Escape user-controlled titles before embedding links in Markdown.
         name = item["name"].replace("\\", "\\\\")
         for character in "[]*_`<>\n\r":
             name = name.replace(character, " " if character in "\n\r" else "\\" + character)
+        progress = (
+            f"已完成 {item['ready_pages']}/{item['total_pages']} 页 · "
+            if item["kind"] == "project"
+            else ""
+        )
+        archive = f"PPTX 已归档 {item['versions']} 个版本" if item["versions"] else "PPTX 尚未归档"
+        status = (
+            ""
+            if item["kind"] == "project" and item["status"] == "ready"
+            else (labels.get(item["status"], item["status"]) + " · ")
+        )
         lines.append(
-            f"- [{name}]({item['href']}) · {item['created_at'][:10]} · "
-            f"{labels.get(item['status'], item['status'])} · {item['versions']} 个已记录版本"
+            f"- [{name}]({item['href']}) · {item['created_at'][:10]} · {status}{progress}{archive}"
         )
     if result["next_offset"] is not None:
         lines.append(

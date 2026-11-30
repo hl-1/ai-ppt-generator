@@ -187,6 +187,7 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       anchor.click()
       setTimeout(() => URL.revokeObjectURL(url), 10000)
     },
+    onSuccess: () => { void cache.invalidateQueries({ queryKey: ['presentation-history'] }) },
   }, '导出演示文稿', '文件已生成，已开始下载。')
   const busy = active || starting || action.isPending || unconfirm.isPending || resume.isPending || generate.isPending
   const sampleNeeded =

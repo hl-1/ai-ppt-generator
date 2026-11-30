@@ -15,6 +15,9 @@ import { artifactNames, remarkArtifactNames } from './remarkArtifactNames'
 import { remarkPrivateKnowledgeRefs } from '@/features/knowledge/remarkPrivateKnowledgeRefs'
 import { historyPreviewItem } from '@/features/workbench/historyLinks'
 import type { PresentationHistoryItem } from '@/features/workbench/api'
+import { workbenchApi } from '@/features/workbench/api'
+import { useQuery } from '@tanstack/react-query'
+import { errorMessage } from '@/lib/errors'
 
 export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, onOpenHistoryItem, linkableArtifacts, removedArtifacts, artifactHref, onRollback, actionBusy, rollbackRun, onCompare, onUndo, runs, undoPending, undoError }: {
   run: DocumentRun; cancelling: boolean; onCancel: () => void;
@@ -26,6 +29,11 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
   artifactHref: (artifact: WorkspaceArtifact, line?: number) => string;
   onOpenHistoryItem?: (item: PresentationHistoryItem) => void;
 }) {
+  const inventory = useQuery({ queryKey: ['presentation-history', run.id],
+    queryFn: () => workbenchApi.presentationHistory(run.id), enabled: !!run.result.history,
+    staleTime: 30_000 })
+  const history = inventory.data?.history ?? run.result.history
+  const message = inventory.data?.message ?? run.result.message
   const candidates = [...artifacts, ...linkableArtifacts]
   const names = artifactNames(artifacts, linkableArtifacts, removedArtifacts)
   const linkedArtifact = (href: string | undefined) => {
@@ -62,11 +70,17 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
     <div className="space-y-3">
       <DesktopRunActions run={run} />
       {(activeDocumentRun(run) || waiting) && <TaskStopControl pending={cancelling} onStop={onCancel} />}
-      {run.result.message && run.result.message !== run.result.pending_input?.prompt && run.result.message !== run.result.answered_input?.question.prompt && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm, remarkPrivateKnowledgeRefs, [remarkArtifactNames, names]]} skipHtml
+      {history && <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+        <span>{inventory.data ? '查询时间' : '历史快照'}：{history.queried_at ? new Date(history.queried_at).toLocaleString() : '未记录时间'}</span>
+        <button type="button" className="text-accent hover:underline disabled:opacity-50" disabled={inventory.isFetching}
+          onClick={() => void inventory.refetch()}>{inventory.isFetching ? '正在刷新…' : '刷新统计'}</button>
+        {inventory.error && <span role="alert">{errorMessage(inventory.error, '刷新失败，正在显示历史快照')}</span>}
+      </div>}
+      {message && message !== run.result.pending_input?.prompt && message !== run.result.answered_input?.question.prompt && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm, remarkPrivateKnowledgeRefs, [remarkArtifactNames, names]]} skipHtml
         urlTransform={(url) => linkedArtifact(url) || artifactLink(url, removedArtifacts) ? url : defaultUrlTransform(url)} components={{
         img: ({ alt }) => <span>{alt}</span>,
         a: ({ href, children }) => {
-          const historical = historyPreviewItem(href, run.result.history?.items)
+          const historical = historyPreviewItem(href, history?.items)
           if (historical && onOpenHistoryItem) return <a href={href} aria-controls="workspace-preview"
             className="workspace-file-reference" title={`预览 ${historical.name}`}
             onClick={(event) => { event.preventDefault(); onOpenHistoryItem(historical) }}>
@@ -80,7 +94,7 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
           if (artifactLink(href, removedArtifacts)) return <span title="文件已移入恢复区">{children}</span>
           return href && !/^\/(?:Users|home)\//.test(href) ? <a href={href}>{children}</a> : <span>{children}</span>
         },
-      }}>{run.result.message}</Markdown></div>}
+      }}>{message}</Markdown></div>}
       {action && (!['done', 'rolled_back'].includes(action.state) || action.rollback) && <section className="space-y-2 rounded-xl border border-line px-3 py-3 text-sm" aria-label="本地文件操作">
         <p className="font-medium">{action.rollback ? '回滚 · ' : ''}{actionLabel}</p>
         {localArtifact ? <a {...fileLink(localArtifact)} className="workspace-file-reference flex max-w-full items-center gap-2 text-left"

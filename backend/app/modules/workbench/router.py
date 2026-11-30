@@ -16,6 +16,26 @@ from app.modules.workbench.naming import conversation_sources, enqueue_title, me
 router = APIRouter(prefix="/workbench", tags=["workbench"])
 
 
+@router.get("/presentation-history")
+async def refresh_presentation_history(
+    run_id: uuid.UUID, session: SessionDep, current_user: CurrentUser
+):
+    from app.modules.documents.models import DocumentRun
+    from app.modules.workbench.history import history_message, presentation_history
+    from app.modules.workbench.intent import HistoryFilter
+
+    run = await session.scalar(
+        select(DocumentRun).where(DocumentRun.id == run_id, DocumentRun.user_id == current_user.id)
+    )
+    if not run or not run.result.get("history"):
+        raise HTTPException(404, "历史查询不存在")
+    saved = run.request.get("resolved_intent", {}).get("history") or {}
+    result = await presentation_history(
+        session, current_user.id, HistoryFilter.model_validate(saved)
+    )
+    return {"history": result, "message": history_message(result)}
+
+
 @router.post("/route")
 async def resolve_request(body: IntentRequest, session: SessionDep, current_user: CurrentUser):
     submitted_at = datetime.now(UTC)
