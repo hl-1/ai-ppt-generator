@@ -15,11 +15,15 @@ from app.modules.decks.models import Slide
 from app.modules.documents.models import DocumentFile, DocumentRun
 from app.modules.image_decks.content_models import ContentCheckpoint
 from app.modules.knowledge.models import (
+    KnowledgeBackfill,
     KnowledgeChunk,
+    KnowledgeIngestEvent,
     KnowledgeItem,
     KnowledgeJob,
     KnowledgeMembership,
     KnowledgeParse,
+    KnowledgeRendition,
+    KnowledgeSource,
     KnowledgeSpace,
     KnowledgeVersion,
     RagRun,
@@ -30,6 +34,10 @@ from app.modules.travel.models import TravelResearch
 from app.modules.workbench.models import WorkbenchConversation, WorkbenchTask
 
 __all__ = [
+    "KnowledgeBackfill",
+    "KnowledgeIngestEvent",
+    "KnowledgeRendition",
+    "KnowledgeSource",
     "WorkbenchConversation",
     "WorkbenchTask",
     "KnowledgeChunk",
@@ -60,3 +68,7 @@ __all__ = [
     "AgentRun",
     "AgentStep",
 ]
+
+from app.modules.knowledge.capture import install_capture
+
+install_capture()

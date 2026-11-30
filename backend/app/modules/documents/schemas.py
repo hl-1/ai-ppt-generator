@@ -42,6 +42,7 @@ class RunRequest(BaseModel):
     mode: Mode | Literal["auto"]
     plugin: Plugin = "auto"
     local_permission: Literal["ask", "auto", "full"] = "ask"
+    archive_to_knowledge: bool = Field(default=False, exclude_if=lambda value: not value)
     save_destination: Literal["workspace", "mac", "custom_path"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

@@ -249,6 +249,10 @@ async def save(project_id, kind, key, payload):
             )
             .on_conflict_do_nothing(constraint="uq_image_content_checkpoint")
         )
+        if kind == "approved_group" and payload.get("acceptable"):
+            from app.modules.knowledge.capture import capture_ppt
+
+            await session.run_sync(lambda sync: capture_ppt(sync.connection(), project_id))
         await session.commit()
     return await read(project_id, kind, key)
 

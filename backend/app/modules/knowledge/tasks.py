@@ -80,8 +80,68 @@ async def execute_knowledge_import(worker, job_id):
         await session.commit()
     try:
         async with asyncio.timeout(TIMEOUT):
-            if file_id:
+            async with async_session_factory() as session:
+                cached = (
+                    await session.execute(
+                        select(KnowledgeParse, KnowledgeVersion)
+                        .join(KnowledgeVersion, KnowledgeParse.version_id == KnowledgeVersion.id)
+                        .join(KnowledgeItem, KnowledgeVersion.item_id == KnowledgeItem.id)
+                        .where(
+                            KnowledgeItem.user_id == user_id,
+                            KnowledgeItem.deleted_at.is_(None),
+                            KnowledgeItem.format == kind,
+                            KnowledgeVersion.content_hash == version.content_hash,
+                            KnowledgeParse.parser_version == PARSER_VERSION,
+                            KnowledgeParse.status.in_(["ready", "partial"]),
+                        )
+                        .limit(1)
+                    )
+                ).first()
+            if cached:
+                prior, prior_version = cached
+                result = {
+                    "nodes": prior.nodes,
+                    "warnings": [
+                        w
+                        for w in prior.warnings
+                        if w not in prior_version.source.get("warnings", [])
+                    ],
+                    "coverage": prior.coverage,
+                    "status": prior.status,
+                }
+            elif "pages" in source:
+                extraction = Extracted()
+                for page in source["pages"]:
+                    locator = f"第 {page['position']} 页"
+                    page_identifier = f"page:{page['id']}"
+                    visible = page.get("visible_text", [])
+                    extraction.add(
+                        page_identifier,
+                        "slide",
+                        locator,
+                        "\n".join(visible) if isinstance(visible, list) else visible,
+                        heading=page.get("title", ""),
+                        data=page.get("data", {}),
+                    )
+                    extraction.add(
+                        page_identifier + ":notes",
+                        "speaker_notes",
+                        locator + " · 讲稿",
+                        page.get("speaker_notes", ""),
+                        heading=page.get("title", ""),
+                        parent=page_identifier,
+                    )
+                extraction.units = {
+                    "pages": len(source["pages"]),
+                    "expected_pages": source.get("expected_pages", len(source["pages"])),
+                }
+                extraction.partial = extraction.units["pages"] < extraction.units["expected_pages"]
+                result = extraction.result()
+            elif file_id:
                 raw = await asyncio.to_thread(get_storage().load, file_key(user_id, file_id))
+                result = await asyncio.to_thread(parse_document, kind, raw)
+            elif source.get("storage_key") and "sections" not in source:
+                raw = await asyncio.to_thread(get_storage().load, source["storage_key"])
                 result = await asyncio.to_thread(parse_document, kind, raw)
             elif "sections" in source:
                 extraction = Extracted()
@@ -110,6 +170,9 @@ async def execute_knowledge_import(worker, job_id):
                 result = await asyncio.to_thread(
                     parse_document, "txt", source.get("text", "").encode()
                 )
+            result["warnings"] = list(
+                dict.fromkeys([*result["warnings"], *source.get("warnings", [])])
+            )
             async with async_session_factory() as session:
                 job = await session.get(KnowledgeJob, identifier, with_for_update=True)
                 item = await session.get(KnowledgeItem, job.item_id, with_for_update=True)
@@ -151,7 +214,16 @@ async def execute_knowledge_import(worker, job_id):
                     if item.published_version_id
                     else None
                 )
-                if not published or version.version >= published.version:
+                version_time = version.source.get("captured_at") or version.created_at.isoformat()
+                published_time = (
+                    (published.source.get("captured_at") or published.created_at.isoformat())
+                    if published
+                    else ""
+                )
+                if not published or (version_time, version.source.get("capture_sequence", 0)) >= (
+                    published_time,
+                    published.source.get("capture_sequence", 0),
+                ):
                     item.published_version_id = version.id
                 job.error = ""
                 await session.commit()
@@ -326,8 +398,31 @@ async def execute_rag_query(worker, run_id):
 
 
 async def reconcile_knowledge_jobs(worker):
+    from app.modules.knowledge.archive import backfill_batch, drain_events
+
+    await backfill_batch()
+    for identifier in await drain_events():
+        await dispatch(worker["redis"], "execute_knowledge_import", identifier)
     async with async_session_factory() as session:
         now = datetime.now(UTC)
+        retryable = list(
+            await session.scalars(
+                select(KnowledgeJob)
+                .join(KnowledgeItem)
+                .where(
+                    KnowledgeJob.status == "failed",
+                    KnowledgeJob.attempts < 3,
+                    KnowledgeJob.updated_at < now - timedelta(seconds=60),
+                    KnowledgeItem.deleted_at.is_(None),
+                    KnowledgeItem.origin["automatic"].as_boolean().is_(True),
+                )
+                .limit(16)
+                .with_for_update(of=KnowledgeJob, skip_locked=True)
+            )
+        )
+        for job in retryable:
+            job.status = "queued"
+            await dispatch(worker["redis"], "execute_knowledge_import", job.id)
         for model, kind in (
             (KnowledgeJob, "execute_knowledge_import"),
             (RagRun, "execute_rag_query"),

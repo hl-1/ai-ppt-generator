@@ -15,11 +15,77 @@ class Record:
 
 class KnowledgeSpace(Record, Base):
     __tablename__ = "knowledge_spaces"
+    __table_args__ = (UniqueConstraint("user_id", "system_key"),)
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
     name: Mapped[str] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(Text, default="")
+    system_key: Mapped[str | None] = mapped_column(String(24))
+
+
+class KnowledgeSource(Record, Base):
+    """Stable business identity, capture cursor and explicit removal tombstone."""
+
+    __tablename__ = "knowledge_sources"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "key"),)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(24))
+    key: Mapped[str] = mapped_column(String(100))
+    capture_hash: Mapped[str] = mapped_column(String(64))
+    sequence: Mapped[int] = mapped_column(Integer, default=1)
+    item_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("knowledge_items.id", ondelete="SET NULL")
+    )
+    suppressed: Mapped[bool] = mapped_column(default=False)
+    removed_spaces: Mapped[list] = mapped_column(JSONB, default=list)
+
+
+class KnowledgeIngestEvent(Record, Base):
+    """Transactional outbox; contains immutable text or existing original references."""
+
+    __tablename__ = "knowledge_ingest_events"
+    __table_args__ = (UniqueConstraint("source_id", "sequence"),)
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("knowledge_sources.id", ondelete="CASCADE"), index=True
+    )
+    sequence: Mapped[int] = mapped_column(Integer)
+    payload: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("knowledge_item_versions.id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class KnowledgeRendition(Record, Base):
+    __tablename__ = "knowledge_renditions"
+    __table_args__ = (UniqueConstraint("version_id", "storage_key"),)
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("knowledge_item_versions.id", ondelete="CASCADE"), index=True
+    )
+    storage_key: Mapped[str] = mapped_column(String(512))
+    filename: Mapped[str] = mapped_column(String(255))
+    details: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
+class KnowledgeBackfill(Record, Base):
+    __tablename__ = "knowledge_backfills"
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    cursors: Mapped[dict] = mapped_column(JSONB, default=dict)
+    counts: Mapped[dict] = mapped_column(JSONB, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class KnowledgeItem(Record, Base):

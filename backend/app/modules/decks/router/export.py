@@ -100,6 +100,30 @@ async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingRe
             },
         )
 
+    import hashlib
+
+    from app.modules.knowledge.capture import capture_ppt
+
+    payload_hash = hashlib.sha256(payload).hexdigest()
+    archive_key = (
+        f"{cache_key}/deck.pptx"
+        if preview_ready
+        else f"knowledge/renditions/{project.user_id}/{project.id}/{payload_hash}.pptx"
+    )
+    if not preview_ready:
+        get_storage().save(archive_key, payload)
+    await session.run_sync(
+        lambda sync: capture_ppt(
+            sync.connection(),
+            project.id,
+            rendition={
+                "storage_key": archive_key,
+                "filename": f"{project.display_title}.pptx",
+                "details": {"kind": "native_pptx", "verified": True},
+            },
+        )
+    )
+    await session.commit()
     filename = quote(f"{project.display_title}.pptx")
     return StreamingResponse(
         BytesIO(payload),

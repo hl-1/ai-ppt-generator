@@ -20,9 +20,13 @@ from app.modules.documents.models import DocumentFile
 from app.modules.documents.storage import file_key, safe_filename
 from app.modules.knowledge import service
 from app.modules.knowledge.models import (
+    KnowledgeBackfill,
+    KnowledgeIngestEvent,
     KnowledgeItem,
     KnowledgeJob,
     KnowledgeMembership,
+    KnowledgeRendition,
+    KnowledgeSource,
     KnowledgeSpace,
     KnowledgeVersion,
     RagRun,
@@ -41,6 +45,186 @@ from app.modules.knowledge.tasks import dispatch
 from app.modules.projects.router import CurrentUser, QueueDep, SessionDep
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
+
+
+@router.get("/archive")
+async def archive_status(
+    session: SessionDep, current_user: CurrentUser, space_id: uuid.UUID | None = None
+):
+    events = dict(
+        (
+            await session.execute(
+                select(KnowledgeIngestEvent.status, func.count())
+                .join(KnowledgeSource)
+                .where(
+                    KnowledgeSource.user_id == current_user.id,
+                )
+                .group_by(KnowledgeIngestEvent.status)
+            )
+        ).all()
+    )
+    backfill = await session.scalar(
+        select(KnowledgeBackfill).where(KnowledgeBackfill.user_id == current_user.id)
+    )
+    statement = select(KnowledgeItem).where(
+        KnowledgeItem.user_id == current_user.id, KnowledgeItem.deleted_at.is_(None)
+    )
+    if space_id:
+        await service.own_space(session, space_id, current_user.id)
+        statement = statement.join(KnowledgeMembership).where(
+            KnowledgeMembership.space_id == space_id
+        )
+    latest_job = (
+        select(KnowledgeJob.status)
+        .where(
+            KnowledgeJob.item_id == KnowledgeItem.id,
+            KnowledgeJob.version_id == KnowledgeItem.latest_version_id,
+        )
+        .order_by(KnowledgeJob.created_at.desc(), KnowledgeJob.id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    recent = list(
+        await session.scalars(
+            statement.where(latest_job.in_(["queued", "parsing", "indexing", "failed"]))
+            .order_by(KnowledgeItem.created_at.desc())
+            .limit(20)
+        )
+    )
+    failures = (
+        await session.execute(
+            select(KnowledgeIngestEvent, KnowledgeSource)
+            .join(KnowledgeSource)
+            .where(
+                KnowledgeSource.user_id == current_user.id,
+                KnowledgeIngestEvent.status == "failed",
+            )
+            .order_by(KnowledgeIngestEvent.created_at.desc())
+            .limit(10)
+        )
+    ).all()
+    return {
+        "events": events,
+        "processing": [await service.item_info(session, item) for item in recent],
+        "failures": [
+            {"id": str(e.id), "title": e.payload["title"], "error": e.error} for e, _ in failures
+        ],
+        "backfill": {"status": backfill.status, "counts": backfill.counts} if backfill else None,
+    }
+
+
+@router.post("/archive/backfill", status_code=202)
+async def archive_backfill(session: SessionDep, current_user: CurrentUser):
+    from app.modules.knowledge.archive import start_backfill
+
+    row = await start_backfill(session, current_user.id)
+    return {"status": row.status, "counts": row.counts}
+
+
+@router.post("/archive/events/{event_id}/retry", status_code=202)
+async def archive_retry(event_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
+    row = await session.scalar(
+        select(KnowledgeIngestEvent)
+        .join(KnowledgeSource)
+        .where(
+            KnowledgeIngestEvent.id == event_id,
+            KnowledgeSource.user_id == current_user.id,
+        )
+        .with_for_update(of=KnowledgeIngestEvent)
+    )
+    if row is None:
+        raise HTTPException(404, "归档记录不存在")
+    if row.status == "failed":
+        row.status, row.attempts, row.error = "pending", 0, ""
+        await session.commit()
+    return {"status": row.status}
+
+
+@router.get("/versions/{version_id}/renditions")
+async def renditions(version_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
+    version = await session.get(KnowledgeVersion, version_id)
+    if not version:
+        raise HTTPException(404, "资料版本不存在")
+    await service.owned(session, KnowledgeItem, version.item_id, current_user.id)
+    rows = await session.scalars(
+        select(KnowledgeRendition).where(KnowledgeRendition.version_id == version_id)
+    )
+    return [
+        {
+            "id": str(r.id),
+            "filename": r.filename,
+            "kind": r.details.get("kind"),
+            "download": f"/knowledge/renditions/{r.id}/download",
+        }
+        for r in rows
+    ]
+
+
+@router.get("/versions/{version_id}/lineage")
+async def lineage(version_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
+    version = await session.get(KnowledgeVersion, version_id)
+    if not version:
+        raise HTTPException(404, "资料版本不存在")
+    await service.owned(session, KnowledgeItem, version.item_id, current_user.id)
+    result = []
+    for reference in version.source.get("lineage", []):
+        parent_id = reference.get("version_id")
+        if reference.get("event_id"):
+            captured = await session.scalar(
+                select(KnowledgeIngestEvent)
+                .join(KnowledgeSource)
+                .where(
+                    KnowledgeIngestEvent.id == uuid.UUID(reference["event_id"]),
+                    KnowledgeSource.user_id == current_user.id,
+                )
+            )
+            parent_id = str(captured.version_id) if captured and captured.version_id else parent_id
+        parent = await session.get(KnowledgeVersion, uuid.UUID(parent_id)) if parent_id else None
+        item = await session.get(KnowledgeItem, parent.item_id) if parent else None
+        available = bool(
+            item
+            and item.user_id == current_user.id
+            and not item.deleted_at
+            and await service.valid_origin(session, item, parent)
+        )
+        result.append(
+            {
+                "kind": reference["kind"],
+                "key": reference["key"],
+                "available": available,
+                "title": item.title if available else "来源尚未入库或已移除",
+                "version_id": str(parent.id) if available else None,
+                "version": parent.version if available else None,
+            }
+        )
+    return result
+
+
+@router.get("/renditions/{rendition_id}/download")
+async def download_rendition(
+    rendition_id: uuid.UUID, session: SessionDep, current_user: CurrentUser
+):
+    rendition = await session.get(KnowledgeRendition, rendition_id)
+    if not rendition:
+        raise HTTPException(404, "关联成品不存在")
+    version = await session.get(KnowledgeVersion, rendition.version_id)
+    item = await service.owned(session, KnowledgeItem, version.item_id, current_user.id)
+    if not await service.valid_origin(session, item, version):
+        raise HTTPException(404, "关联成品不可用")
+    try:
+        data = await asyncio.to_thread(get_storage().load, rendition.storage_key)
+    except FileNotFoundError as error:
+        raise HTTPException(404, "成品文件不存在") from error
+    return Response(
+        data,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''"
+            + quote(rendition.filename, safe=""),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/capabilities")
@@ -92,6 +276,7 @@ async def spaces(session: SessionDep, current_user: CurrentUser):
             "name": row.name,
             "description": row.description,
             "created_at": row.created_at,
+            "system_key": row.system_key,
         }
         for row in rows
     ]
@@ -169,6 +354,8 @@ async def items(
     q: str = "",
     format: str = "",
     tag: str = "",
+    source_kind: str = "",
+    status: str = "",
     offset: int = 0,
     limit: int = Query(default=50, ge=1, le=100),
 ):
@@ -190,6 +377,20 @@ async def items(
         statement = statement.where(KnowledgeItem.format == format)
     if tag:
         statement = statement.where(KnowledgeItem.tags.contains([tag]))
+    if source_kind:
+        statement = statement.where(KnowledgeItem.origin["kind"].astext == source_kind)
+    if status:
+        latest_status = (
+            select(KnowledgeJob.status)
+            .where(
+                KnowledgeJob.item_id == KnowledgeItem.id,
+                KnowledgeJob.version_id == KnowledgeItem.latest_version_id,
+            )
+            .order_by(KnowledgeJob.created_at.desc(), KnowledgeJob.id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        statement = statement.where(latest_status == status)
     rows = list(
         await session.scalars(
             statement.order_by(KnowledgeItem.created_at.desc(), KnowledgeItem.id)
@@ -219,6 +420,7 @@ async def edit_item(
         if not body.title.strip():
             raise HTTPException(422, "资料标题不能为空")
         row.title = body.title.strip()
+        row.origin = {**row.origin, "custom_title": True}
     if body.tags is not None:
         if any(len(tag) > 60 for tag in body.tags):
             raise HTTPException(422, "标签过长")
@@ -271,20 +473,39 @@ async def download(version_id: uuid.UUID, session: SessionDep, current_user: Cur
     if not row:
         raise HTTPException(404, "文件版本不存在")
     item = await service.owned(session, KnowledgeItem, row.item_id, current_user.id)
-    if not await service.valid_origin(session, item, row) or not row.file_id:
+    if not await service.valid_origin(session, item, row):
         raise HTTPException(404, "文件不可用")
-    file = await session.get(DocumentFile, row.file_id)
-    if not file or file.user_id != current_user.id:
-        raise HTTPException(404, "文件不存在")
+    filename, kind = (
+        row.source.get("filename", item.title),
+        row.source.get("file_format") or item.format,
+    )
+    key = row.source.get("storage_key")
+    if row.file_id:
+        file = await session.get(DocumentFile, row.file_id)
+        if not file or file.user_id != current_user.id:
+            raise HTTPException(404, "文件不存在")
+        key, filename, kind = file_key(current_user.id, file.id), file.filename, file.format
     try:
-        data = await asyncio.to_thread(get_storage().load, file_key(current_user.id, file.id))
+        if key:
+            data = await asyncio.to_thread(get_storage().load, key)
+        elif row.source.get("pages"):
+            from app.modules.knowledge.capture import copy_text
+
+            data = "\n\n".join(
+                f"第 {p['position']} 页：{p.get('title', '')}\n"
+                f"{copy_text(p.get('visible_text', ''))}\n讲稿：{p.get('speaker_notes', '')}"
+                for p in row.source["pages"]
+            ).encode()
+            filename, kind = item.title + "-定稿文字.txt", "txt"
+        else:
+            raise HTTPException(404, "此版本没有原文件")
     except FileNotFoundError as error:
         raise HTTPException(404, "文件不存在") from error
     return Response(
         data,
-        media_type=MIME_TYPES[file.format],
+        media_type=MIME_TYPES.get(kind, "application/octet-stream"),
         headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(file.filename, safe='')}",
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
@@ -332,6 +553,10 @@ async def remove_membership(
 ):
     await service.own_space(session, space_id, current_user.id)
     await service.owned(session, KnowledgeItem, item_id, current_user.id)
+    for binding in await session.scalars(
+        select(KnowledgeSource).where(KnowledgeSource.item_id == item_id).with_for_update()
+    ):
+        binding.removed_spaces = list(set([*binding.removed_spaces, str(space_id)]))
     await session.execute(
         delete(KnowledgeMembership).where(
             KnowledgeMembership.space_id == space_id, KnowledgeMembership.item_id == item_id

@@ -12,10 +12,12 @@ from app.modules.documents.models import DocumentFile
 from app.modules.documents.storage import file_key
 from app.modules.knowledge.models import (
     KnowledgeChunk,
+    KnowledgeIngestEvent,
     KnowledgeItem,
     KnowledgeJob,
     KnowledgeMembership,
     KnowledgeParse,
+    KnowledgeSource,
     KnowledgeSpace,
     KnowledgeVersion,
 )
@@ -96,6 +98,20 @@ async def item_info(session, item):
             select(KnowledgeMembership.space_id).where(KnowledgeMembership.item_id == item.id)
         )
     )
+    binding = await session.scalar(
+        select(KnowledgeSource).where(KnowledgeSource.item_id == item.id).limit(1)
+    )
+    captured = (
+        await session.scalar(
+            select(KnowledgeIngestEvent)
+            .where(KnowledgeIngestEvent.source_id == binding.id)
+            .order_by(KnowledgeIngestEvent.sequence.desc())
+            .limit(1)
+        )
+        if binding
+        else None
+    )
+    metadata = captured.payload.get("source", {}) if captured else (latest.source if latest else {})
     return {
         "id": str(item.id),
         "title": item.title,
@@ -114,6 +130,14 @@ async def item_info(session, item):
         "coverage": parse.coverage if parse else {},
         "available": await valid_origin(session, item),
         "retention": item.origin.get("retention", "managed"),
+        "automatic": bool(binding),
+        "source_kind": (latest.source.get("origin", item.origin) if latest else item.origin).get(
+            "kind", "user_document"
+        ),
+        "business_source": binding.kind if binding else "manual",
+        "quality": metadata.get("quality", "source_text"),
+        "lineage": (latest.source if latest else {}).get("lineage", []),
+        "archive_warnings": metadata.get("warnings", []),
     }
 
 
@@ -174,6 +198,14 @@ async def create_import(session, user, body):
         }.get(row.kind, "user_document")
         title = title or row.filename or "项目材料"
         digest = fingerprint(source)
+        if row.storage_key:
+            from pathlib import PurePath
+
+            source.update(
+                storage_key=row.storage_key,
+                filename=row.filename or title,
+                file_format=PurePath(row.filename or "").suffix.lstrip(".").lower(),
+            )
     else:
         source = {"text": body.text}
         origin["kind"] = "user_statement"
@@ -199,7 +231,9 @@ async def create_import(session, user, body):
             raise HTTPException(422, "更新版本的文件格式必须与原条目相同")
         previous = await session.get(KnowledgeVersion, item.latest_version_id)
         number = previous.version + 1
-        if previous.content_hash == digest and previous.source.get("origin") == origin:
+        if previous.content_hash == digest and (
+            previous.source.get("origin") == origin or item.origin.get("automatic")
+        ):
             version = previous
         else:
             version = KnowledgeVersion(
@@ -215,7 +249,8 @@ async def create_import(session, user, body):
         item.title = body.title.strip() or item.title
         if "tags" in body.model_fields_set:
             item.tags = body.tags
-        item.origin = origin
+        if not item.origin.get("automatic"):
+            item.origin = origin
     else:
         item = KnowledgeItem(
             id=uuid.uuid4(),
@@ -253,6 +288,18 @@ async def create_import(session, user, body):
         job.status, job.parse_id = parse.status, parse.id
         item.published_version_id = version.id
     session.add(job)
+    if (body.file_id or body.source_id) and body.retention == "managed":
+        binding = await session.scalar(
+            select(KnowledgeSource)
+            .where(
+                KnowledgeSource.user_id == user.id,
+                KnowledgeSource.kind == ("file" if body.file_id else "project_source"),
+                KnowledgeSource.key == str(file.root_id if body.file_id else body.source_id),
+            )
+            .with_for_update()
+        )
+        if binding and not binding.suppressed:
+            binding.item_id = item.id
     await session.commit()
     await session.refresh(job)
     return job
@@ -379,7 +426,9 @@ def match_info(item, version, parse, chunk, weight):
         "score": round(weight, 4),
         "warnings": parse.warnings,
         "source_kind": version.source.get("origin", item.origin).get("kind", "user_document"),
-        "download": f"/knowledge/versions/{version.id}/download" if version.file_id else None,
+        "download": f"/knowledge/versions/{version.id}/download"
+        if version.file_id or version.source.get("storage_key") or version.source.get("pages")
+        else None,
     }
 
 
@@ -493,6 +542,11 @@ async def read_content(
         "title": item.title,
         "format": item.format,
         "file_id": str(version.file_id) if version.file_id else None,
+        "downloadable": bool(
+            version.file_id or version.source.get("storage_key") or version.source.get("pages")
+        ),
+        "lineage": version.source.get("lineage", []),
+        "quality": version.source.get("quality", "source_text"),
         "version_id": str(version.id),
         "version": version.version,
         "parse_id": str(parse.id),
@@ -514,6 +568,11 @@ async def remove_item(session, item):
     )
     await session.refresh(item, with_for_update=True)
     item.deleted_at = datetime.now(UTC)
+    from sqlalchemy import update
+
+    await session.execute(
+        update(KnowledgeSource).where(KnowledgeSource.item_id == item.id).values(suppressed=True)
+    )
     for job in jobs:
         if job.status in {"queued", "parsing", "indexing"}:
             job.status = "cancelled"

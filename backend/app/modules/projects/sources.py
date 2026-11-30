@@ -121,7 +121,9 @@ async def add_document_source(
 
 
 async def delete_source(session: AsyncSession, source: ProjectSource) -> None:
-    if source.storage_key:
+    from app.modules.knowledge.archive import retains_blob
+
+    if source.storage_key and not await retains_blob(session, source.storage_key):
         get_storage().delete(source.storage_key)
     await session.delete(source)
     await session.commit()
