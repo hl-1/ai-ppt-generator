@@ -85,6 +85,12 @@ def content_identity(payload):
 async def resolve_lineage(session, user_id, references):
     resolved = []
     for ref in references:
+        if ref["kind"] == "knowledge_version":
+            version = await session.get(KnowledgeVersion, uuid.UUID(ref["version_id"]))
+            item = await session.get(KnowledgeItem, version.item_id) if version else None
+            if item and item.user_id == user_id:
+                resolved.append(ref)
+            continue
         if "event_id" in ref:
             event = (
                 await session.get(KnowledgeIngestEvent, uuid.UUID(ref["event_id"]))

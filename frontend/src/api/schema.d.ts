@@ -4584,8 +4584,33 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** KnowledgeOptions */
+        KnowledgeOptions: {
+            /**
+             * Mode
+             * @default auto
+             * @enum {string}
+             */
+            mode: "auto" | "required" | "off";
+            scope?: components["schemas"]["Scope"] | null;
+        };
+        /** Scope */
+        Scope: {
+            /**
+             * All Owned
+             * @default false
+             */
+            all_owned: boolean;
+            /** Space Ids */
+            space_ids?: string[];
+            /** Item Ids */
+            item_ids?: string[];
+            /** Version Ids */
+            version_ids?: string[];
+        };
         /** SkillStart */
         SkillStart: {
+            knowledge?: components["schemas"]["KnowledgeOptions"] | null;
             /** Skill */
             skill: string;
             /** Request Key */
@@ -4778,7 +4803,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "topic" | "text" | "document";
+            kind: "topic" | "text" | "document" | "knowledge";
             /** Filename */
             filename: string | null;
             /** Content Type */

@@ -341,7 +341,7 @@ async def resolve_scope(session, user_id, scope: Scope, *, frozen=None):
         )
     elif scope.item_ids:
         statement = statement.where(KnowledgeItem.id.in_(scope.item_ids))
-    else:
+    elif scope.version_ids:
         statement = statement.where(
             KnowledgeItem.id.in_(
                 select(KnowledgeVersion.item_id).where(KnowledgeVersion.id.in_(scope.version_ids))

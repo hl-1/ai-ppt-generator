@@ -145,11 +145,13 @@ async def source_data(session, user_id, task):
             WorkbenchTask.source_kind == "document",
         )
         removed = await removed_artifacts(session, user_id, DocumentRun.id.in_(ids), [source])
-        data = ConversationRunInfo.model_validate(source).model_copy(
+        from app.modules.knowledge.context import document_public
+
+        data = (await document_public(session, source, ConversationRunInfo)).model_copy(
             update={"removed_artifact_file_ids": removed.get(source.id, [])}
         )
         return (
-            source.status,
+            "unavailable" if data.result.get("code") == "knowledge_unavailable" else source.status,
             source.request.get("instruction", ""),
             source.updated_at,
             data.model_dump(mode="json"),

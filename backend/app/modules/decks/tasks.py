@@ -53,6 +53,12 @@ async def generate_deck(ctx: dict[str, Any], project_id: str, slide_ids: list[st
     """
     project_uuid = uuid.UUID(project_id)
     targets = [uuid.UUID(value) for value in slide_ids]
+    from app.modules.knowledge.context import prepare_project
+
+    context = await _load_context(project_uuid)
+    if context is None:
+        return
+    await prepare_project(project_uuid, ctx.get("chat_model"))
     context = await _load_context(project_uuid)
     if context is None:
         return
@@ -384,6 +390,10 @@ async def _save_ready(
                 .with_for_update()
             )
         ).scalar_one_or_none()
+        if project:
+            from app.modules.knowledge.context import validate_project
+
+            await validate_project(session, project)
         await session.refresh(slide, with_for_update=True)
         slide.layout_id = content.layout_id
         slide.blocks = [block.model_dump(mode="json") for block in content.blocks]

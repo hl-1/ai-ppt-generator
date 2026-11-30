@@ -1,4 +1,5 @@
 import { request, requestBinary } from '@/api/client'
+import type { KnowledgeOptions } from '@/features/knowledge/api'
 import type { WorkspacePlugin } from './plugins'
 import { filenameFromDisposition, saveBlob } from '@/lib/download'
 import type { ActivityEvent } from '@/features/agents/activity'
@@ -95,6 +96,7 @@ export interface DocumentRun {
   removed_artifact_file_ids?: string[]
   status: DocumentStatus
   request: {
+    knowledge?: KnowledgeOptions
     mode: DocumentMode; instruction: string; file_ids: string[];
     plugin?: Exclude<WorkspacePlugin, 'knowledge'> | 'auto'; parent_run_id?: string; reply_to?: string; conversation_id?: string;
     workbench_conversation_id?: string; context_task_ids?: string[]; batch_id?: string; operation?: string;

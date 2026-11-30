@@ -65,7 +65,7 @@ export function ProjectBrief({
         })}
       </p>
       {skillSession(project) && <SkillTranscript project={project} />}
-      {project.sources.filter((source) => !skillSession(project) || source.kind === 'document').map((source) => {
+      {project.sources.filter((source) => source.kind !== 'knowledge' && (!skillSession(project) || source.kind === 'document')).map((source) => {
         const message = sourceMessageText(source)
         return source.kind !== 'document' && !message ? null : (
         <div key={source.id} data-conversation-entry={`source:${source.id}`} className="flex justify-end">

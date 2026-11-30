@@ -498,6 +498,10 @@ async def initialize(run):
 
 
 async def finish_root(session, project, root, status, error=None):
+    if status == "completed" and root.input.get("knowledge_context_id"):
+        from app.modules.knowledge.context import validate_project
+
+        await validate_project(session, project)
     if (
         status == "completed"
         and root.input.get("delivery_id")

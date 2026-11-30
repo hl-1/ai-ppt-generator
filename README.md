@@ -120,7 +120,7 @@ docker compose --env-file deploy/.env.production -f deploy/docker-compose.prod.y
 - [Skill、任务恢复与迁移回退](docs/skill-agent-refactor.md)
 - [Baoyu / Codex PPT 图片式生成与配置](docs/image-deck-skills.md)
 - [多智能体架构、运行与回退](docs/multi-agent-architecture-preview.md)
-- [通用 RAG 与多格式知识库（实现与后续规划）](docs/rag-integration-preview.md)
+- [通用 RAG、Agent 自动取材与多格式知识库](docs/rag-integration-preview.md)
 - [多智能体验证记录](docs/multi-agent-validation.md)
 - [安装、开发、调试和测试](docs/development.md)
 - [配置位置与读取顺序](docs/configuration.md)
@@ -128,3 +128,5 @@ docker compose --env-file deploy/.env.production -f deploy/docker-compose.prod.y
 - [历史功能说明与实施记录](docs/archive/README-before-restructure.md)
 
 原生正文和图片式生成默认使用五类角色协作：总控、资料、内容、设计、审核。`MULTI_AGENT_ENABLED=false` 可切回新任务的单 Agent 默认路由；已有任务按保存的执行协议恢复。任务中心和图片工作台可查看角色进度、审核与修复记录。
+
+普通对话、文档、表格与演示任务已共用 Agent 自动取材：按需查找本人已有资料，承接同会话成果，直接输出自然回答与文件。实际搜索和读取复用折叠执行记录，来源关系保留在后台；无需先进入知识库或加载 RAG Skill。

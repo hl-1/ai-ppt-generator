@@ -21,6 +21,7 @@ def _core_payload(project: Project) -> dict:
                 "sections": source.sections,
             }
             for source in project.sources
+            if source.kind != "knowledge"
         ],
     }
     from app.engine.content.outline import ReportBrief

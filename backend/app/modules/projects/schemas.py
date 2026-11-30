@@ -14,7 +14,7 @@ from app.modules.travel.schemas import TravelConditions
 
 Tone = Literal["professional", "plain", "punchy"]
 ProjectStatus = Literal["draft", "outline_ready", "generating", "ready"]
-SourceKind = Literal["topic", "text", "document"]
+SourceKind = Literal["topic", "text", "document", "knowledge"]
 ContentDensity = Literal["concise", "medium", "detailed"]
 PageCountMode = Literal["fixed", "auto"]
 

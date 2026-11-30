@@ -8,6 +8,8 @@ import { activeDocumentRun, documentApi, type DocumentBatch, type DocumentRun, t
 import type { WorkspacePlugin } from './plugins'
 import { workbenchApi } from '@/features/workbench/api'
 
+import type { KnowledgeOptions } from '@/features/knowledge/api'
+
 type FileSelection = { id: string; name: string }
 
 export function useWorkspaceConversation(runId: string | null, batchId: string | null, conversationId: string | null = null) {
@@ -50,15 +52,15 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     refetchInterval: (query) => query.state.data?.runs.some(activeDocumentRun) ? 1200 : query.state.data?.runs.some((run) => run.status === 'waiting_user') ? 3000 : false,
   })
   const sendBatch = useMutation({
-    mutationFn: async ({ instruction, plugin, files, picks, template, contextTaskIds }: {
+    mutationFn: async ({ instruction, plugin, files, picks, template, contextTaskIds, knowledge }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate;
-      contextTaskIds?: string[];
+      contextTaskIds?: string[]; knowledge?: KnowledgeOptions;
     }) => {
       if (plugin === 'local-files' || plugin === 'knowledge') throw new Error('此能力请逐项提交。')
       const ids = await collectFiles(files, picks)
       if (ids.length < 2 || ids.length > 8) throw new Error('请选择 2–8 个不同的文件。')
       const items = ids.map((id): DocumentRun['request'] => ({
-        mode: template ? 'create' : 'auto', plugin: plugin ?? 'auto', instruction, file_ids: [id], save_destination: 'workspace',
+        knowledge, mode: template ? 'create' : 'auto', plugin: plugin ?? 'auto', instruction, file_ids: [id], save_destination: 'workspace',
         ...(template ? { template_id: template.template_id, template_version: template.version } : {}),
         ...(contextTaskIds?.length ? { context_task_ids: contextTaskIds } : {}),
       }))
@@ -88,19 +90,21 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     },
   })
   const send = useMutation({
-    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget, replyTo, renderOnly, contextTaskIds }: {
+    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget, replyTo, renderOnly, contextTaskIds, knowledge }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate; permission?: LocalPermission;
       conversionTarget?: PandocTarget; replyTo?: string; renderOnly?: boolean;
-      contextTaskIds?: string[];
+      contextTaskIds?: string[]; knowledge?: KnowledgeOptions;
     }) => {
       if (files.length + picks.length > 12) throw new Error('每条消息最多添加 12 个文件。')
       if (plugin === 'knowledge') throw new Error('知识问答请使用知识库入口。')
       const file_ids = await collectFiles(files, picks)
-      if (!replyTo && !conversionTarget && !file_ids.length && latest) {
+      if (!replyTo && !conversionTarget && !file_ids.length && latest && knowledge?.mode !== 'off'
+        && /刚才|刚刚|上述|上面|上一|这份|继续|沿用|把它|修改|改成|调整|接着/.test(instruction)) {
         const lastFiles = latest.result.files?.map((file) => file.file_id)
         file_ids.push(...(lastFiles?.length ? lastFiles : latest.request.file_ids).slice(0, 12))
       }
       const body: DocumentRun['request'] = {
+        knowledge,
         mode: renderOnly ? 'render' : conversionTarget ? 'convert' : template ? 'create' : 'auto',
         plugin: plugin ?? 'auto', instruction: renderOnly ? '' : instruction || '阅读这些文件并概括内容。',
         file_ids, local_permission: permission ?? 'ask', ...(latest ? { parent_run_id: latest.id } : {}),

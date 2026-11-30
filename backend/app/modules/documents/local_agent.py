@@ -180,6 +180,8 @@ async def _recent_local_path(history, inputs, user_id, root):
 
 
 def is_local_request(request, previous=None):
+    if request.get("local_read_completed"):
+        return False
     if request.get("local_action") or request.get("plugin") == "local-files":
         return True
     if requested_delete(request, previous) is not None:
@@ -336,6 +338,7 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key, 
             inputs,
             rollback=request.get("local_rollback", False),
         )
+        await continue_read_analysis(identifier, user_id, request)
         return
 
     role = load_agent(ROLE)
@@ -418,6 +421,65 @@ async def run_local_agent(identifier, user_id, request, inputs, model, api_key, 
             await session.commit()
         return
     await execute_action(identifier, service, action, inputs)
+    await continue_read_analysis(identifier, user_id, request)
+
+
+async def continue_read_analysis(identifier, user_id, request):
+    instruction = request.get("analysis_instruction") or request["instruction"]
+    # A filename such as /reports/分析报告.docx is not an analysis request.
+    intent = re.sub(
+        r"(?:[/~.][^\s，。；;]+|[^\s/]+\.(?:docx|pdf|xlsx|pptx|txt|md))", "", instruction
+    )
+    if not re.search(
+        r"总结|概括|分析|对比|比较|汇总|计算|生成|制作|summari|analy|compar", intent, re.I
+    ):
+        return
+    async with async_session_factory() as session:
+        run = await session.get(DocumentRun, identifier, with_for_update=True)
+        if (
+            not run
+            or run.user_id != user_id
+            or run.status != "completed"
+            or run.result.get("continuation_run_id")
+            or run.result.get("local_action", {}).get("operation") != "read"
+            or not run.result.get("files")
+        ):
+            return
+        child = DocumentRun(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            request_key=uuid.uuid5(identifier, "read-analysis"),
+            request={
+                "mode": "auto",
+                "plugin": "auto",
+                "instruction": instruction,
+                "file_ids": [f["file_id"] for f in run.result["files"]],
+                "local_read_completed": True,
+                "knowledge": request.get("knowledge"),
+                "parent_run_id": str(identifier),
+                "conversation_id": run.request.get("conversation_id") or str(identifier),
+                "save_destination": "workspace",
+            },
+        )
+        session.add(child)
+        from app.modules.workbench.service import bind_source
+
+        await bind_source(
+            session, user_id, "document", child, run.request.get("workbench_conversation_id")
+        )
+        run.result = {
+            **run.result,
+            "continuation_run_id": str(child.id),
+            "message": "本地文件已读取，正在继续分析并按需查找相关资料。",
+        }
+        await session.commit()
+    from app.infrastructure.redis.queue import get_arq_pool
+    from app.modules.documents.router import enqueue
+
+    try:
+        await enqueue(await get_arq_pool(), child.id)
+    except Exception:
+        pass  # The normal document reconciler dispatches durable queued work after Redis recovers.
 
 
 async def _plan_with_model(role, skill, service, request, inputs, model, api_key, record):
@@ -436,6 +498,7 @@ async def _plan_with_model(role, skill, service, request, inputs, model, api_key
                 {
                     "instruction": request["instruction"],
                     "authorized_root": str(service.root),
+                    "knowledge_material": request.get("knowledge_material", ""),
                     "available_files": [
                         {"file_id": str(key), "filename": file.filename}
                         for key, file in inputs.items()

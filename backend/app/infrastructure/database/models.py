@@ -17,6 +17,7 @@ from app.modules.image_decks.content_models import ContentCheckpoint
 from app.modules.knowledge.models import (
     KnowledgeBackfill,
     KnowledgeChunk,
+    KnowledgeContext,
     KnowledgeIngestEvent,
     KnowledgeItem,
     KnowledgeJob,
@@ -35,6 +36,7 @@ from app.modules.travel.models import TravelResearch
 from app.modules.workbench.models import WorkbenchConversation, WorkbenchTask
 
 __all__ = [
+    "KnowledgeContext",
     "KnowledgeSearchIndex",
     "KnowledgeBackfill",
     "KnowledgeIngestEvent",

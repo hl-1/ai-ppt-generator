@@ -47,6 +47,42 @@ from app.modules.projects.router import CurrentUser, QueueDep, SessionDep
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
 
+@router.get("/contexts/{owner_kind}/{owner_id}")
+async def task_context(
+    owner_kind: str, owner_id: uuid.UUID, session: SessionDep, current_user: CurrentUser
+):
+    from app.modules.knowledge.context import get_public
+
+    if owner_kind not in {"document", "project"}:
+        raise HTTPException(404, "资料上下文不存在")
+    if owner_kind == "document":
+        from app.modules.documents.models import DocumentRun
+
+        row = await session.get(DocumentRun, owner_id)
+        if row is None or row.user_id != current_user.id:
+            raise HTTPException(404, "任务不存在")
+        return await get_public(current_user.id, owner_kind, owner_id)
+    from app.modules.knowledge.models import KnowledgeContext
+    from app.modules.projects.models import Project
+
+    row = await session.get(Project, owner_id)
+    if row is None or row.user_id != current_user.id:
+        raise HTTPException(404, "任务不存在")
+    context = await session.scalar(
+        select(KnowledgeContext)
+        .where(
+            KnowledgeContext.user_id == current_user.id,
+            KnowledgeContext.owner_kind == "project",
+            KnowledgeContext.state["project_id"].astext == str(owner_id),
+        )
+        .order_by(KnowledgeContext.created_at.desc())
+        .limit(1)
+    )
+    from app.modules.knowledge.context import public_context
+
+    return await public_context(session, context)
+
+
 @router.get("/archive")
 async def archive_status(
     session: SessionDep, current_user: CurrentUser, space_id: uuid.UUID | None = None

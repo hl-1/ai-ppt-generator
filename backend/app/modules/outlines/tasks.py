@@ -58,6 +58,8 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
     attempt = int(ctx.get("job_try", 1))
     current_stage: OutlineStage = "load_input"
     try:
+        from app.modules.knowledge.context import prepare_project
+
         load_started = await _stage_started(
             project_uuid,
             job_id,
@@ -69,6 +71,7 @@ async def generate_outline(ctx: dict[str, Any], project_id: str, job_id: str) ->
         travel = await _is_active_travel_project(project_uuid, job_id)
         if travel is None:
             return
+        await prepare_project(project_uuid, ctx.get("chat_model"))
         loaded = None if travel else await _load_generation_input(project_uuid, job_id)
         await _stage_succeeded(
             project_uuid,
@@ -545,6 +548,10 @@ async def _save_completed(
 
         if project_input_signature(project) != input_signature:
             raise ValueError("生成期间输入已修改，请重新生成大纲")
+
+        from app.modules.knowledge.context import validate_project
+
+        await validate_project(session, project)
 
         outline.pages = [page.model_dump(mode="json") for page in pages]
         if travel_research_id or project.page_count_mode == "auto":

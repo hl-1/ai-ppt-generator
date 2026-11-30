@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.infrastructure.database.session import Base
 
 ProjectStatus = Literal["draft", "outline_ready", "generating", "ready"]
-SourceKind = Literal["topic", "text", "document"]
+SourceKind = Literal["topic", "text", "document", "knowledge"]
 
 
 class Project(Base):

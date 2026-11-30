@@ -11,7 +11,13 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
-from langchain_core.messages import HumanMessage, ToolMessage, messages_from_dict, messages_to_dict
+from langchain_core.messages import (
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+    messages_from_dict,
+    messages_to_dict,
+)
 from pydantic import BaseModel, Field, ValidationError
 
 from app.infrastructure.llm.errors import InvalidSlideEditOutputError
@@ -113,6 +119,12 @@ class ExecutionContext:
         self, estimated_tokens: int = 0, *, message: str = "正在整理内容"
     ) -> None:
         self.check_budget()
+        if self.state.get("knowledge_context_id"):
+            from app.modules.knowledge.context import validate_context
+
+            await validate_context(
+                self.state["knowledge_context_id"], self.state.get("knowledge_user_id")
+            )
         if self.usage["model_calls"] >= self.max_model_calls:
             raise BudgetExhausted(
                 "任务达到模型调用次数上限",
@@ -228,7 +240,22 @@ async def tool_loop(
 ) -> str:
     context = execution_context.get() or ExecutionContext(skill=skill)
     allowed = context.role_spec.tools_for(skill) if context.role_spec else set(skill.tools)
-    tool_map = {tool.name: tool for tool in tools if tool.name in allowed}
+    common_tools = []
+    if (
+        context.state.get("knowledge_context_id")
+        and context.state.get("knowledge_tools_enabled", True)
+        and not phase.startswith("document_repair_")
+    ):
+        import uuid
+
+        from app.modules.knowledge.context import GUIDANCE, build_context_tools
+
+        allowed |= {"search_knowledge", "read_knowledge"}
+        common_tools = build_context_tools(
+            uuid.UUID(str(context.state["knowledge_context_id"])),
+            uuid.UUID(str(context.state["knowledge_user_id"])),
+        )
+    tool_map = {tool.name: tool for tool in [*tools, *common_tools] if tool.name in allowed}
     bound = model.bind_tools(list(tool_map.values()))
     checkpoint = context.state.setdefault("loops", {}).get(phase)
     rounds = 0
@@ -243,6 +270,19 @@ async def tool_loop(
             messages[0] = system
         rounds = checkpoint["rounds"]
         pending = checkpoint.get("pending", [])
+
+    if common_tools and not any(
+        m.type == "system" and GUIDANCE in str(m.content) for m in messages
+    ):
+        if messages and messages[0].type == "system":
+            messages = [
+                messages[0].model_copy(
+                    update={"content": str(messages[0].content) + "\n" + GUIDANCE}
+                ),
+                *messages[1:],
+            ]
+        else:
+            messages = [SystemMessage(content=GUIDANCE), *messages]
 
     async def save(kind: str, data: dict) -> None:
         context.state.setdefault("loops", {})[phase] = {
@@ -291,12 +331,14 @@ async def tool_loop(
             if stop_when and stop_when():
                 return "completed"
             if tools_provider:
-                active_tools = tools_provider()
+                active_tools = [*tools_provider(), *common_tools]
                 allowed = (
                     context.role_spec.tools_for(context.skill)
                     if context.role_spec
                     else set(context.skill.tools)
                 )
+                if context.state.get("knowledge_context_id"):
+                    allowed |= {"search_knowledge", "read_knowledge"}
                 tool_map = {t.name: t for t in active_tools if t.name in allowed}
                 bound = model.bind_tools(list(tool_map.values()))
             if not pending:
@@ -330,7 +372,11 @@ async def tool_loop(
                         if context.role_spec
                         else set(context.skill.tools)
                     )
-                    tool_map = {t.name: t for t in tools_provider() if t.name in allowed}
+                    if context.state.get("knowledge_context_id"):
+                        allowed |= {"search_knowledge", "read_knowledge"}
+                    tool_map = {
+                        t.name: t for t in [*tools_provider(), *common_tools] if t.name in allowed
+                    }
                 if context.usage["tool_calls"] >= context.max_tool_calls:
                     raise BudgetExhausted(
                         "任务达到工具调用次数上限",

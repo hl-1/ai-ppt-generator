@@ -52,6 +52,7 @@ export interface KnowledgeContent {
   coverage: Record<string, unknown>
 }
 export interface KnowledgeMatch {
+  source_kind?: string
   ref: string
   chunk_id: string
   item_id: string
@@ -67,9 +68,26 @@ export interface KnowledgeMatch {
   download?: string | null
 }
 export interface KnowledgeScope {
+  all_owned?: boolean
   space_ids?: string[]
   item_ids?: string[]
   version_ids?: string[]
+}
+export interface KnowledgeOptions {
+  mode: 'auto' | 'required' | 'off'
+  scope?: KnowledgeScope
+}
+export interface TaskKnowledge {
+  id: string
+  policy: KnowledgeOptions['mode']
+  status: string
+  searches?: number
+  reads?: number
+  evidence: KnowledgeMatch[]
+  cited_refs?: string[]
+  inherited_tasks?: string[]
+  warnings: string[]
+  events: { type: string; message: string; query?: string; matches?: number; at: string; retrieval?: SearchResult['retrieval'] }[]
 }
 export interface SearchResult {
   matches: KnowledgeMatch[]
@@ -113,6 +131,7 @@ export interface ArchiveStatus {
 const post = <T>(path: string, value: unknown) =>
   request<T>(base + path, { method: 'POST', body: JSON.stringify(value) })
 export const knowledgeApi = {
+  context: (kind: 'document' | 'project', id: string) => request<TaskKnowledge | null>(base + `/contexts/${kind}/${id}`),
   searchStatus: () => request<SearchStatus>(base + '/search/status'),
   reindex: () => post('/search/reindex', {}),
   archive: (space?: string) => request<ArchiveStatus>(base + '/archive' + (space ? '?space_id=' + space : '')),

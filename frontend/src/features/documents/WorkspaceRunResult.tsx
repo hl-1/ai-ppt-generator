@@ -12,6 +12,7 @@ import { DocumentRunActivity } from './DocumentRunActivity'
 import { cn } from '@/lib/utils'
 import { artifactLink, type WorkspaceArtifact } from './workspaceArtifacts'
 import { artifactNames, remarkArtifactNames } from './remarkArtifactNames'
+import { remarkPrivateKnowledgeRefs } from '@/features/knowledge/remarkPrivateKnowledgeRefs'
 
 export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, linkableArtifacts, removedArtifacts, artifactHref, onRollback, actionBusy, rollbackRun, onCompare, onUndo, runs, undoPending, undoError }: {
   run: DocumentRun; cancelling: boolean; onCancel: () => void;
@@ -58,7 +59,7 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
     <div className="space-y-3">
       <DesktopRunActions run={run} />
       {(activeDocumentRun(run) || waiting) && <TaskStopControl pending={cancelling} onStop={onCancel} />}
-      {run.result.message && run.result.message !== run.result.pending_input?.prompt && run.result.message !== run.result.answered_input?.question.prompt && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm, [remarkArtifactNames, names]]} skipHtml
+      {run.result.message && run.result.message !== run.result.pending_input?.prompt && run.result.message !== run.result.answered_input?.question.prompt && <div className="workspace-markdown"><Markdown remarkPlugins={[remarkGfm, remarkPrivateKnowledgeRefs, [remarkArtifactNames, names]]} skipHtml
         urlTransform={(url) => linkedArtifact(url) || artifactLink(url, removedArtifacts) ? url : defaultUrlTransform(url)} components={{
         img: ({ alt }) => <span>{alt}</span>,
         a: ({ href, children }) => {

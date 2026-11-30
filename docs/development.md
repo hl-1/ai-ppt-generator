@@ -59,6 +59,17 @@ Python 测试固定从 `backend/tests/` 收集。`make test` 使用既有 Postgr
 每次创建独立 `aippt_test_*` 数据库和 `aippt:test:*` 命名空间，迁移后运行，结束仅清理本次资源。
 可用 `backend/.venv/bin/python scripts/test_local.py tests/test_agents.py -q` 运行专项测试。
 不要将直接运行的 pytest 指向业务数据库。现有项目数据库账号需要创建临时测试库的权限。
+
+自动取材专项：
+
+```bash
+backend/.venv/bin/python scripts/test_local.py -q tests/test_knowledge_context.py tests/test_document_workflow.py tests/test_workbench.py
+cd frontend
+node --experimental-strip-types --test tests/agent-activity.test.ts tests/private-knowledge-refs.test.ts
+```
+
+专项使用模拟模型和真实隔离数据库验证工具、固定版本、预算、会话原文件、权限撤销及统一执行记录，不调用付费生图。页面验证从 `http://localhost:39173/create` 的普通对话进入，输入“根据之前的资料……”即可验证自动取材；默认不展示来源卡片，展开“用时”查看真实搜索和读取。
+
 测试媒体使用临时目录，避免写入真实媒体存储。固定回归语料在
 `backend/regression/corpus/`，执行器在 `app/engine/quality/regression/`。
 

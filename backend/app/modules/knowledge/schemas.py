@@ -14,15 +14,24 @@ class SpaceInput(Input):
 
 
 class Scope(Input):
+    all_owned: bool = False
     space_ids: list[uuid.UUID] = Field(default_factory=list, max_length=30)
     item_ids: list[uuid.UUID] = Field(default_factory=list, max_length=100)
     version_ids: list[uuid.UUID] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
     def explicit_scope(self):
-        if sum(bool(v) for v in (self.space_ids, self.item_ids, self.version_ids)) != 1:
+        if (
+            sum(bool(v) for v in (self.all_owned, self.space_ids, self.item_ids, self.version_ids))
+            != 1
+        ):
             raise ValueError("请选择一种资料范围：知识库、条目或固定版本")
         return self
+
+
+class KnowledgeOptions(Input):
+    mode: Literal["auto", "required", "off"] = "auto"
+    scope: Scope | None = None
 
 
 class ImportInput(Input):

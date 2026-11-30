@@ -170,3 +170,20 @@ test('SSE parsing retains split messages and ignores heartbeat frames', () => {
   assert.equal(third.events[0].seq, 3)
   assert.equal(third.rest, '')
 })
+
+test('knowledge tools use the shared activity and preserve a failed preparation model', () => {
+  const rows = activityEntries([
+    { seq: 1, type: 'model_started', call_id: 'prepare', message: '正在判断资料需求' },
+    { seq: 2, type: 'model_completed', call_id: 'prepare', ok: true },
+    { seq: 3, type: 'tool_started', call_id: 'search', tool: 'search_knowledge' },
+    { seq: 4, type: 'tool_completed', call_id: 'search', tool: 'search_knowledge', ok: true },
+    { seq: 5, type: 'tool_started', call_id: 'read', tool: 'read_knowledge' },
+    { seq: 6, type: 'tool_completed', call_id: 'read', tool: 'read_knowledge', ok: true },
+    { seq: 7, type: 'model_started', call_id: 'retry', message: '正在判断资料需求' },
+    { seq: 8, type: 'model_completed', call_id: 'retry', ok: false },
+  ], false, 'completed')
+  assert.deepEqual(rows.map((e) => [e.label, e.status]), [
+    ['正在判断资料需求', 'completed'], ['查找相关资料', 'completed'], ['读取资料', 'completed'],
+    ['正在判断资料需求', 'failed'],
+  ])
+})

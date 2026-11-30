@@ -24,6 +24,28 @@ class KnowledgeSpace(Record, Base):
     system_key: Mapped[str | None] = mapped_column(String(24))
 
 
+class KnowledgeContext(Record, Base):
+    """One bounded, replayable evidence collection shared by a business task."""
+
+    __tablename__ = "knowledge_contexts"
+    __table_args__ = (UniqueConstraint("user_id", "owner_kind", "owner_id"),)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    owner_kind: Mapped[str] = mapped_column(String(24))
+    owner_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("workbench_conversations.id", ondelete="SET NULL")
+    )
+    policy: Mapped[str] = mapped_column(String(16), default="auto")
+    scope: Mapped[dict] = mapped_column(JSONB, default=dict)
+    snapshot: Mapped[list] = mapped_column(JSONB, default=list)
+    state: Mapped[dict] = mapped_column(JSONB, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class KnowledgeSource(Record, Base):
     """Stable business identity, capture cursor and explicit removal tombstone."""
 

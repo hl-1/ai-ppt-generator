@@ -13,6 +13,7 @@ from app.core.skill_catalog import PresentationSkill, page_limit
 from app.modules.agents.contracts import fingerprint
 from app.modules.agents.orchestrator import assert_admission
 from app.modules.image_decks.resources import selected_style, styles
+from app.modules.knowledge.schemas import KnowledgeOptions
 from app.modules.projects.models import Project
 from app.modules.projects.router import CurrentUser, OwnedProject, QueueDep, SessionDep
 from app.modules.projects.schemas import ProjectCreate, ProjectDetail, TextSourceCreate
@@ -23,6 +24,7 @@ router = APIRouter(tags=["skills"])
 
 
 class SkillStart(BaseModel):
+    knowledge: KnowledgeOptions | None = Field(default=None, exclude_if=lambda value: value is None)
     skill: PresentationSkill
     request_key: str = Field(min_length=1, max_length=100)
     instruction: str = Field(default="", max_length=20000)
@@ -121,6 +123,7 @@ async def start_skill(body: SkillStart, session: SessionDep, current_user: Curre
     instruction = body.instruction.strip()
     auto_generate, page_count, style = start_options(body)
     state = {
+        "knowledge": body.knowledge.model_dump(mode="json") if body.knowledge else None,
         "id": uuid.uuid4().hex,
         "skill": body.skill,
         "request_key": body.request_key,

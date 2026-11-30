@@ -134,6 +134,8 @@ async def _child(session, current_user, original, action, *, rollback=False):
             "local_action": action,
             "local_rollback": rollback,
             "local_origin_id": str(original.id),
+            "knowledge": original.request.get("knowledge"),
+            "analysis_instruction": original.request.get("instruction", ""),
         },
     )
     session.add(row)

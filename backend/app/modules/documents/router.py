@@ -292,7 +292,7 @@ async def undo_file_change(
 
 @router.get("/runs", response_model=list[RunInfo])
 async def list_runs(session: SessionDep, current_user: CurrentUser, offset: int = 0):
-    return list(
+    rows = list(
         await session.scalars(
             select(DocumentRun)
             .where(DocumentRun.user_id == current_user.id)
@@ -301,6 +301,9 @@ async def list_runs(session: SessionDep, current_user: CurrentUser, offset: int 
             .limit(30)
         )
     )
+    from app.modules.knowledge.context import document_public
+
+    return [await document_public(session, row) for row in rows]
 
 
 async def _validate_inputs(session, user_id, file_ids):
@@ -693,7 +696,9 @@ async def _batch_rows(session, batch, *, lock=False):
     return [rows[key] for key in identifiers]
 
 
-def _batch_info(batch, rows):
+async def _batch_info(session, batch, rows):
+    from app.modules.knowledge.context import document_public
+
     states = {row.status for row in rows}
     if len(states) == 1:
         status = rows[0].status
@@ -701,7 +706,12 @@ def _batch_info(batch, rows):
         status = "running"
     else:
         status = "partial"
-    return BatchInfo(id=batch.id, status=status, runs=rows, created_at=batch.created_at)
+    return BatchInfo(
+        id=batch.id,
+        status=status,
+        runs=[await document_public(session, row) for row in rows],
+        created_at=batch.created_at,
+    )
 
 
 async def _get_batch(session, user_id, batch_id):
@@ -780,13 +790,13 @@ async def start_batch(
         rows = await _batch_rows(session, batch)
     await session.commit()
     await _dispatch(queue, rows)
-    return _batch_info(batch, rows)
+    return await _batch_info(session, batch, rows)
 
 
 @router.get("/batches/{batch_id}", response_model=BatchInfo)
 async def get_batch(batch_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
     batch = await _get_batch(session, current_user.id, batch_id)
-    return _batch_info(batch, await _batch_rows(session, batch))
+    return await _batch_info(session, batch, await _batch_rows(session, batch))
 
 
 @router.get("/batches", response_model=list[BatchSummary])
@@ -879,8 +889,10 @@ async def get_conversation(run_id: uuid.UUID, session: SessionDep, current_user:
         rollback_row = await _owned(session, current_user.id, uuid.UUID(rollback_id))
         rows.append(rollback_row)
     removed = await removed_artifacts(session, current_user.id, conversation, rows)
+    from app.modules.knowledge.context import document_public
+
     return [
-        ConversationRunInfo.model_validate(row).model_copy(
+        (await document_public(session, row, ConversationRunInfo)).model_copy(
             update={"removed_artifact_file_ids": removed.get(row.id, [])}
         )
         for row in sorted(rows, key=lambda row: (row.created_at, row.id))
@@ -889,7 +901,9 @@ async def get_conversation(run_id: uuid.UUID, session: SessionDep, current_user:
 
 @router.get("/runs/{run_id}", response_model=RunInfo)
 async def get_run(run_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
-    return await _owned(session, current_user.id, run_id)
+    from app.modules.knowledge.context import document_public
+
+    return await document_public(session, await _owned(session, current_user.id, run_id))
 
 
 @router.post("/runs/{run_id}/force-stop", response_model=RunInfo)
@@ -959,7 +973,7 @@ async def cancel_batch(
     active = [row.id for row in rows if row.status in (*ACTIVE, "waiting_user")]
     for identifier in active:
         await _force_stop_run(session, current_user.id, queue, identifier)
-    return _batch_info(batch, await _batch_rows(session, batch))
+    return await _batch_info(session, batch, await _batch_rows(session, batch))
 
 
 @router.get("/runs/{run_id}/previews/{file_id}/{page}")

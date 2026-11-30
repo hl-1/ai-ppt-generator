@@ -978,11 +978,26 @@ async def execute_multi_agent_run(worker, run_id):
         )
         async with asyncio.timeout(max(1, context.timeout_seconds - context.elapsed)):
             if not run.root_run_id:
+                from app.modules.knowledge.context import prepare_agent_run
+
+                await prepare_agent_run(run, worker)
+                if run.input.get("knowledge_context_id"):
+                    context.state.update(
+                        knowledge_context_id=run.input["knowledge_context_id"],
+                        knowledge_user_id=run.input["knowledge_user_id"],
+                        knowledge_tools_enabled=run.input.get("knowledge_tools_enabled", True),
+                    )
                 await context.emit(
                     "running", {"skill": run.skill_name, "message": "协调 Agent 开始分派任务"}
                 )
                 await initialize(run)
             else:
+                if root.input.get("knowledge_context_id"):
+                    context.state.update(
+                        knowledge_context_id=root.input["knowledge_context_id"],
+                        knowledge_user_id=root.input["knowledge_user_id"],
+                        knowledge_tools_enabled=root.input.get("knowledge_tools_enabled", True),
+                    )
                 kind, result = await perform(run, root, refs, worker)
                 await finish_child(run, context, refs, kind, result)
     except CapacityDeferred as error:

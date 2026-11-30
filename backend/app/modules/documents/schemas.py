@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
+from app.modules.knowledge.schemas import KnowledgeOptions
+
 Mode = Literal["read", "create", "edit", "convert", "pdf", "render"]
 Plugin = Literal["auto", "documents", "pdf", "spreadsheets", "presentations", "local-files"]
 Status = Literal["queued", "running", "completed", "partial", "failed", "cancelled", "waiting_user"]
@@ -42,6 +44,7 @@ class RunRequest(BaseModel):
     mode: Mode | Literal["auto"]
     plugin: Plugin = "auto"
     local_permission: Literal["ask", "auto", "full"] = "ask"
+    knowledge: KnowledgeOptions | None = Field(default=None, exclude_if=lambda value: value is None)
     archive_to_knowledge: bool = Field(default=False, exclude_if=lambda value: not value)
     save_destination: Literal["workspace", "mac", "custom_path"] | None = Field(
         default=None, exclude_if=lambda value: value is None

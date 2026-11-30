@@ -27,6 +27,10 @@ async def inputs_for(session, run):
 
 async def publish(session, run, kind, payload, refs):
     context = execution_context.get()
+    if context and context.state.get("knowledge_context_id"):
+        from app.modules.knowledge.context import validate_context
+
+        await validate_context(context.state["knowledge_context_id"])
     cache = {
         key: context.state[key]
         for key in (

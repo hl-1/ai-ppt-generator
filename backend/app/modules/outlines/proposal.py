@@ -244,9 +244,18 @@ def proposal_payload(project: Project) -> dict:
 
 
 async def generate_outline_proposal(worker: dict, project_id: str, job_id: str):
+    from app.modules.knowledge.context import prepare_project
+
     identity = uuid.UUID(project_id)
     try:
         async with asyncio.timeout(90):
+            async with async_session_factory() as session:
+                project = await session.get(Project, identity)
+                if not project or project.outline_proposal.get("job_id") != job_id:
+                    return
+                if project.outline_proposal.get("status") != "generating":
+                    return
+            await prepare_project(identity, worker.get("chat_model"))
             async with async_session_factory() as session:
                 project = await session.get(Project, identity, with_for_update=True)
                 if not project or project.outline_proposal.get("job_id") != job_id:
@@ -320,6 +329,9 @@ async def _save_proposal(identity, job_id, *, draft: ProposalDraft | None = None
         if error:
             state.update(status="failed", error=error)
         else:
+            from app.modules.knowledge.context import validate_project
+
+            await validate_project(session, project)
             state.update(status="draft", error=None, **draft.model_dump(mode="json"))
         project.outline_proposal = state
         await session.commit()

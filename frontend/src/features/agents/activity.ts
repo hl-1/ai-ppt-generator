@@ -54,6 +54,7 @@ export function statusLabel(status: string, failure?: AgentRun['failure']) {
 }
 
 export const toolLabels: Record<string, string> = {
+  search_knowledge: '查找相关资料', read_knowledge: '读取资料',
   list_capabilities: '查看可用能力', load_skill: '加载任务技能', delegate_task: '委派专业任务', get_task_results: '查看任务结果', request_review: '安排独立审核', submit_result: '提交角色成果', read_task_artifact: '读取任务材料', build_content_baseline: '建立共享依据', review_content_plan: '审核整稿计划', review_page_dependencies: '核对跨页关系', draft_page_content: '准备页面文案', plan_visual_slide: '准备页面设计', review_visual_slide: '检查页面图片',
   generate_outline: '生成大纲', validate_outline: '检查大纲',
   inspect_slide_text: '识别页面文字', edit_slide_regions: '修改选中内容',
@@ -165,7 +166,7 @@ export function activityEntries(events: ActivityEvent[], active: boolean, runSta
     } else if (event.type === 'model_completed') {
       const pending = entries.filter((entry) => entry.kind === 'model' && entry.status === 'running' && (!event.call_id || entry.id === event.call_id))
       // Without call ids, associate only an unambiguous request.
-      if (pending.length === 1) pending[0].status = 'completed'
+      if (pending.length === 1) pending[0].status = event.ok === false ? 'failed' : 'completed'
     } else if (event.type === 'skill_loaded') {
       entries.push({ id: `skill-${event.seq}`, kind: 'skill', name: event.skill,
         label: event.message || `已加载 ${event.skill ?? '任务技能'}${event.version ? ` · v${event.version}` : ''}`, status: 'completed' })

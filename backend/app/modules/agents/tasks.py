@@ -205,6 +205,16 @@ async def _execute(worker, run, connection):
             "running", {"message": "正在执行任务", "skill": skill.name, "version": skill.version}
         )
         async with asyncio.timeout(max(1, context.timeout_seconds - context.elapsed)):
+            from app.modules.knowledge.context import prepare_agent_run
+
+            await prepare_agent_run(run, worker)
+            if run.input.get("knowledge_context_id"):
+                context.state.update(
+                    knowledge_context_id=run.input["knowledge_context_id"],
+                    knowledge_user_id=run.input["knowledge_user_id"],
+                    knowledge_tools_enabled=run.input.get("knowledge_tools_enabled", True),
+                    sources=run.input["sources"],
+                )
             if local_repair:
                 model = None  # Local pixel repair never constructs a model client.
             elif image_deck or is_image_method(run.input.get("generation_method")):
@@ -337,6 +347,10 @@ async def _execute(worker, run, connection):
 
 
 async def _finish(run_id, context, status, result=None, error=None):
+    if status == "completed" and context.state.get("knowledge_context_id"):
+        from app.modules.knowledge.context import validate_context
+
+        await validate_context(context.state["knowledge_context_id"])
     async with async_session_factory() as session:
         from app.modules.projects.models import Project
 

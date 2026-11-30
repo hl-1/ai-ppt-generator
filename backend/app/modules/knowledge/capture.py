@@ -9,7 +9,7 @@ from sqlalchemy import event, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.modules.knowledge.models import KnowledgeIngestEvent, KnowledgeSource
+from app.modules.knowledge.models import KnowledgeContext, KnowledgeIngestEvent, KnowledgeSource
 
 
 def digest(value):
@@ -86,6 +86,9 @@ def table_rows(connection, model, *conditions):
 def freeze_lineage(connection, user_id, references):
     result = []
     for ref in references:
+        if ref["kind"] == "knowledge_version":
+            result.append(ref)
+            continue
         statement = (
             select(KnowledgeIngestEvent.__table__)
             .join(KnowledgeSource)
@@ -106,6 +109,38 @@ def freeze_lineage(connection, user_id, references):
         )
         row = connection.execute(statement.order_by(*order).limit(1)).mappings().first()
         result.append({**ref, "event_id": str(row["id"]) if row else None})
+    return result
+
+
+def context_lineage(connection, user_id, *, context_id=None, project_id=None):
+    query = select(KnowledgeContext.__table__).where(KnowledgeContext.user_id == user_id)
+    if context_id:
+        query = query.where(KnowledgeContext.id == uuid.UUID(str(context_id)))
+    elif project_id:
+        query = query.where(KnowledgeContext.state["project_id"].astext == str(project_id))
+    else:
+        return []
+    context = (
+        connection.execute(query.order_by(KnowledgeContext.created_at.desc()).limit(1))
+        .mappings()
+        .first()
+    )
+    result = [
+        {
+            "kind": "knowledge_version",
+            "key": e["version_id"],
+            "version_id": e["version_id"],
+            "parse_id": e["parse_id"],
+            "node_id": e["node_id"],
+            "ref": e["ref"],
+            "relation": "retrieved",
+        }
+        for e in (context or {}).get("state", {}).get("evidence", [])
+    ]
+    result += [
+        {"kind": "file", "key": identifier}
+        for identifier in (context or {}).get("state", {}).get("inherited_file_ids", [])
+    ]
     return result
 
 
@@ -140,6 +175,11 @@ def capture_file(connection, file):
     ]
     if file["parent_id"]:
         lineage.append({"kind": "file", "key": str(file["parent_id"])})
+    lineage += context_lineage(
+        connection,
+        file["user_id"],
+        context_id=(run or {}).get("result", {}).get("knowledge_context_id"),
+    )
     capture(
         connection,
         file["user_id"],
@@ -168,6 +208,8 @@ def capture_file(connection, file):
 
 
 def capture_source(connection, source):
+    if source["kind"] == "knowledge":
+        return  # Fixed excerpts retain their original lineage; do not recursively archive copies.
     from app.modules.projects.models import Project
 
     project = (
@@ -399,7 +441,9 @@ def capture_ppt(connection, project_id, *, rendition=None):
             "content_hash": digest({"sections": s["sections"]}),
         }
         for s in table_rows(connection, ProjectSource, ProjectSource.project_id == project_id)
+        if s["kind"] != "knowledge"
     ]
+    lineage += context_lineage(connection, project["user_id"], project_id=project_id)
     warnings = []
     if expected and len(pages) < len(expected):
         warnings.append(f"已归档 {len(pages)}/{len(expected)} 页定稿文字，其余页面尚未定稿")
