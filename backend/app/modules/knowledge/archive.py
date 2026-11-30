@@ -11,7 +11,13 @@ from app.infrastructure.database.session import async_session_factory
 from app.infrastructure.storage import get_storage
 from app.modules.auth.models import User
 from app.modules.documents.models import DocumentFile
-from app.modules.knowledge.capture import capture_file, capture_ppt, capture_source, digest
+from app.modules.knowledge.capture import (
+    capture_file,
+    capture_ppt,
+    capture_source,
+    digest,
+    snapshot_order,
+)
 from app.modules.knowledge.models import (
     KnowledgeBackfill,
     KnowledgeIngestEvent,
@@ -148,16 +154,30 @@ async def materialize_event(session, event):
     source["origin"] = origin
     source["captured_at"] = event.created_at.isoformat()
     source["capture_sequence"] = event.sequence
-    processed_sequence = (
-        await session.scalar(
-            select(func.max(KnowledgeIngestEvent.sequence)).where(
-                KnowledgeIngestEvent.source_id == binding.id,
-                KnowledgeIngestEvent.status == "completed",
-            )
+    processed = await session.scalar(
+        select(KnowledgeIngestEvent)
+        .where(
+            KnowledgeIngestEvent.source_id == binding.id,
+            KnowledgeIngestEvent.status == "completed",
         )
-        or 0
+        .order_by(
+            KnowledgeIngestEvent.payload["source"]["business_version"]
+            .as_integer()
+            .desc()
+            .nulls_last(),
+            KnowledgeIngestEvent.sequence.desc(),
+        )
+        .limit(1)
     )
-    source["historical_only"] = event.sequence < processed_sequence
+    source["historical_only"] = bool(
+        processed
+        and snapshot_order(source)
+        < snapshot_order(
+            processed.payload.get("source", {}),
+            processed.created_at.isoformat(),
+            processed.sequence,
+        )
+    )
     source["lineage"] = await resolve_lineage(session, binding.user_id, source.get("lineage", []))
     if payload.get("storage_key"):
         source["storage_key"] = payload["storage_key"]
@@ -219,7 +239,10 @@ async def materialize_event(session, event):
             }
         )
     )
-    if latest and (latest.content_hash == content_hash or same_snapshot):
+    same_basis = not file_id or (
+        latest and latest.source.get("lineage", []) == source.get("lineage", [])
+    )
+    if latest and ((latest.content_hash == content_hash and same_basis) or same_snapshot):
         version = latest
     else:
         number = (
@@ -239,12 +262,10 @@ async def materialize_event(session, event):
             source=source,
         )
         session.add(version)
-        latest_time = (
-            (latest.source.get("captured_at") or latest.created_at.isoformat()) if latest else ""
-        )
-        if not source["historical_only"] and (source["captured_at"], event.sequence) >= (
-            latest_time,
-            latest.source.get("capture_sequence", 0) if latest else 0,
+        if not source["historical_only"] and (
+            not latest
+            or snapshot_order(source)
+            >= snapshot_order(latest.source, latest.created_at.isoformat())
         ):
             item.latest_version_id = version.id
         await session.flush()

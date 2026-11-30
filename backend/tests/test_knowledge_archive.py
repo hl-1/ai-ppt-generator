@@ -598,3 +598,116 @@ async def test_repeated_latest_bytes_keep_cursor_ahead_of_delayed_different_cont
     after = (await client.get(BASE + "/items", headers=headers)).json()["items"][0]
     assert after["latest_version_id"] == before["latest_version_id"]
     assert after["published_version_id"] == before["published_version_id"]
+
+
+@pytest.mark.asyncio
+async def test_history_file_order_preserves_business_latest_and_repeated_scan_is_idempotent(client):
+    headers = await user(client)
+    uid = await owner_id(client, headers)
+    root = uuid.UUID(int=2)
+    async with async_session_factory() as session:
+        for identifier, number, raw in ((1, 3, b"Newest"), (2, 1, b"First"), (3, 2, b"Middle")):
+            file_id = uuid.UUID(int=identifier)
+            await session.execute(
+                insert(DocumentFile).values(
+                    id=file_id,
+                    user_id=uid,
+                    root_id=root,
+                    version=number,
+                    filename=f"历史{number}.txt",
+                    format="txt",
+                    size=len(raw),
+                )
+            )
+            get_storage().save(file_key(uid, file_id), raw)
+        await session.commit()
+        await start_backfill(session, uid)
+    for _ in range(6):
+        await backfill_batch(user_id=uid, limit=1)
+        await finish(uid)
+    before = (await client.get(BASE + "/items", headers=headers)).json()["items"][0]
+    async with async_session_factory() as session:
+        latest = await session.get(KnowledgeVersion, uuid.UUID(before["latest_version_id"]))
+        assert latest.source["business_version"] == 3
+        assert before["published_version_id"] == before["latest_version_id"]
+        await start_backfill(session, uid)
+    for _ in range(6):
+        await backfill_batch(user_id=uid, limit=1)
+        await finish(uid)
+    after = (await client.get(BASE + "/items", headers=headers)).json()["items"][0]
+    assert after["latest_version_id"] == before["latest_version_id"]
+    assert after["published_version_id"] == before["published_version_id"]
+    async with async_session_factory() as session:
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(KnowledgeIngestEvent)
+                .join(KnowledgeSource)
+                .where(KnowledgeSource.user_id == uid)
+            )
+            == 3
+        )
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(KnowledgeVersion)
+                .where(KnowledgeVersion.item_id == uuid.UUID(before["id"]))
+            )
+            == 3
+        )
+
+
+@pytest.mark.asyncio
+async def test_same_bytes_with_new_input_basis_preserve_fixed_lineage(client):
+    headers = await user(client)
+    uid = await owner_id(client, headers)
+    root, edited = uuid.uuid4(), uuid.uuid4()
+    async with async_session_factory() as session:
+        session.add(
+            DocumentFile(
+                id=root,
+                user_id=uid,
+                root_id=root,
+                version=1,
+                filename="原稿.txt",
+                format="txt",
+                size=10,
+            )
+        )
+        get_storage().save(file_key(uid, root), b"Same content")
+        await session.commit()
+    await finish(uid)
+    before = (await client.get(BASE + "/items", headers=headers)).json()["items"][0]
+    async with async_session_factory() as session:
+        run = DocumentRun(
+            id=uuid.uuid4(),
+            user_id=uid,
+            request_key=uuid.uuid4(),
+            status="completed",
+            request={},
+            result={"files": [{"file_id": str(edited)}]},
+        )
+        session.add(run)
+        await session.flush()
+        session.add(
+            DocumentFile(
+                id=edited,
+                user_id=uid,
+                root_id=root,
+                parent_id=root,
+                run_id=run.id,
+                version=2,
+                filename="采用原稿.txt",
+                format="txt",
+                size=10,
+            )
+        )
+        get_storage().save(file_key(uid, edited), b"Same content")
+        await session.commit()
+    await finish(uid)
+    after = (await client.get(BASE + "/items", headers=headers)).json()["items"][0]
+    assert after["latest_version_id"] != before["latest_version_id"]
+    lineage = (
+        await client.get(BASE + f"/versions/{after['latest_version_id']}/lineage", headers=headers)
+    ).json()
+    assert lineage[0]["version_id"] == before["latest_version_id"]

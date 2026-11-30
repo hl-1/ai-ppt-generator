@@ -105,7 +105,13 @@ async def item_info(session, item):
         await session.scalar(
             select(KnowledgeIngestEvent)
             .where(KnowledgeIngestEvent.source_id == binding.id)
-            .order_by(KnowledgeIngestEvent.sequence.desc())
+            .order_by(
+                KnowledgeIngestEvent.payload["source"]["business_version"]
+                .as_integer()
+                .desc()
+                .nulls_last(),
+                KnowledgeIngestEvent.sequence.desc(),
+            )
             .limit(1)
         )
         if binding

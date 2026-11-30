@@ -15,6 +15,7 @@ from app.infrastructure.llm.client import (
 )
 from app.infrastructure.storage import get_storage
 from app.modules.documents.storage import file_key
+from app.modules.knowledge.capture import snapshot_order
 from app.modules.knowledge.models import (
     KnowledgeChunk,
     KnowledgeIngestEvent,
@@ -216,40 +217,44 @@ async def execute_knowledge_import(worker, job_id):
                     if item.published_version_id
                     else None
                 )
-                version_time = version.source.get("captured_at") or version.created_at.isoformat()
-                published_time = (
-                    (published.source.get("captured_at") or published.created_at.isoformat())
+                published_order = (
+                    snapshot_order(published.source, published.created_at.isoformat())
                     if published
-                    else ""
+                    else (0, "", 0)
                 )
-                published_sequence = 0
                 origin = version.source.get("origin", {})
                 if published and origin.get("automatic"):
-                    published_sequence = (
-                        await session.scalar(
-                            select(func.max(KnowledgeIngestEvent.sequence))
-                            .join(KnowledgeSource)
-                            .where(
-                                KnowledgeSource.user_id == user_id,
-                                KnowledgeSource.kind == origin.get("source_kind"),
-                                KnowledgeSource.key == origin.get("source_key"),
-                                KnowledgeIngestEvent.version_id == published.id,
-                                KnowledgeIngestEvent.status == "completed",
-                            )
+                    published_event = await session.scalar(
+                        select(KnowledgeIngestEvent)
+                        .join(KnowledgeSource)
+                        .where(
+                            KnowledgeSource.user_id == user_id,
+                            KnowledgeSource.kind == origin.get("source_kind"),
+                            KnowledgeSource.key == origin.get("source_key"),
+                            KnowledgeIngestEvent.version_id == published.id,
+                            KnowledgeIngestEvent.status == "completed",
                         )
-                        or 0
+                        .order_by(
+                            KnowledgeIngestEvent.payload["source"]["business_version"]
+                            .as_integer()
+                            .desc()
+                            .nulls_last(),
+                            KnowledgeIngestEvent.sequence.desc(),
+                        )
+                        .limit(1)
                     )
-                is_late = (
-                    version.source.get("historical_only")
-                    or version.source.get("capture_sequence", 0) < published_sequence
-                )
-                if not is_late and (
-                    not published
-                    or (version_time, version.source.get("capture_sequence", 0))
-                    >= (
-                        published_time,
-                        published.source.get("capture_sequence", 0),
-                    )
+                    if published_event:
+                        published_order = max(
+                            published_order,
+                            snapshot_order(
+                                published_event.payload.get("source", {}),
+                                published_event.created_at.isoformat(),
+                                published_event.sequence,
+                            ),
+                        )
+                if not version.source.get("historical_only") and (
+                    snapshot_order(version.source, version.created_at.isoformat())
+                    >= published_order
                 ):
                     item.published_version_id = version.id
                 job.error = ""

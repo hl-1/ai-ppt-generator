@@ -18,10 +18,34 @@ def digest(value):
     ).hexdigest()
 
 
+def snapshot_order(source, created_at="", sequence=0):
+    return (
+        source.get("business_version", 0),
+        source.get("captured_at") or created_at,
+        source.get("capture_sequence", sequence),
+    )
+
+
 def capture(connection, user_id, kind, key, payload):
     # Atomic source cursor serializes concurrent writers. Identical retries don't create events.
     payload = json.loads(json.dumps(payload, default=str))
     fingerprint = digest(payload)
+    if kind == "file":
+        # Files are immutable; history scans can revisit earlier versions in any ID order.
+        previous = connection.execute(
+            select(KnowledgeIngestEvent.id)
+            .join(KnowledgeSource)
+            .where(
+                KnowledgeSource.user_id == user_id,
+                KnowledgeSource.kind == kind,
+                KnowledgeSource.key == str(key),
+                KnowledgeIngestEvent.payload["file_id"].astext == payload["file_id"],
+                KnowledgeIngestEvent.payload == payload,
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        if previous:
+            return None
     table = KnowledgeSource.__table__
     statement = insert(table).values(
         id=uuid.uuid4(),
@@ -75,15 +99,12 @@ def freeze_lineage(connection, user_id, references):
             statement = statement.where(
                 KnowledgeSource.kind == ref["kind"], KnowledgeSource.key == ref["key"]
             )
-        row = (
-            connection.execute(
-                statement.order_by(
-                    KnowledgeIngestEvent.created_at.desc(), KnowledgeIngestEvent.sequence.desc()
-                ).limit(1)
-            )
-            .mappings()
-            .first()
+        order = (
+            (KnowledgeIngestEvent.created_at.asc(), KnowledgeIngestEvent.sequence.asc())
+            if ref["kind"] == "file"
+            else (KnowledgeIngestEvent.created_at.desc(), KnowledgeIngestEvent.sequence.desc())
         )
+        row = connection.execute(statement.order_by(*order).limit(1)).mappings().first()
         result.append({**ref, "event_id": str(row["id"]) if row else None})
     return result
 
