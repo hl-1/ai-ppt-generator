@@ -38,7 +38,7 @@ JOB_NAMES = (
     AGENT_JOBS
     | PROJECT_JOBS
     | KNOWLEDGE_JOBS
-    | {"generate_travel_research", "execute_document_run"}
+    | {"generate_travel_research", "execute_document_run", "generate_conversation_title"}
 )
 REGISTER = """
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end

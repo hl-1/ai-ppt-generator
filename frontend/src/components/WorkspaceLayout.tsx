@@ -14,6 +14,7 @@ import { SidebarToggle } from '@/components/AppShell'
 import { cn } from '@/lib/utils'
 import { WorkspaceContext, type WorkspacePane } from './workspaceContext'
 import { useConversationTasks } from './conversationTaskContext'
+import { useConversationTitle } from '@/features/workbench/titleContext'
 
 const CHAT_WIDTH_KEY = 'aippt.workspace.chat-width'
 const PREVIEW_OPEN_KEY = 'aippt.workspace.preview-open'
@@ -303,13 +304,14 @@ export function ConversationHeader({
   showStatus?: boolean
   badge?: string | null
 }) {
+  const displayTitle = useConversationTitle() ?? title
   const current = STAGES[stage]
   return (
     <>
       <header className="workspace-panel-header">
         <SidebarToggle />
-        <h1 className="min-w-0 flex-1 break-words text-base font-semibold leading-5" title={title}>
-          {title}
+        <h1 className="min-w-0 flex-1 break-words text-base font-semibold leading-5" title={displayTitle}>
+          {displayTitle}
         </h1>
         {badge && <span className="rounded-md bg-surface-soft px-1.5 py-1 text-[12px] text-ink-muted">
           {badge}

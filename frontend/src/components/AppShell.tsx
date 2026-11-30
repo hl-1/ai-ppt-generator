@@ -5,20 +5,22 @@ import {
   BookOpen,
   FolderOpen,
   LogOut,
-  MessageSquare,
   PanelLeft,
   Search,
   Settings2,
   SquarePen,
 } from 'lucide-react'
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router'
 import { BrandMark } from '@/components/BrandMark'
 import { useAuthStore } from '@/features/auth/store'
 import { useProjects } from '@/features/projects/api'
 import { documentApi } from '@/features/documents/api'
-import { workbenchApi } from '@/features/workbench/api'
+import { workbenchApi, type ConversationMetadata, type WorkbenchConversation, type WorkbenchHistory } from '@/features/workbench/api'
+import { groupConversations, type HistoryItem } from '@/features/workbench/history'
+import { ConversationHistoryItem } from '@/features/workbench/ConversationHistoryItem'
+import { ConversationTitleContext } from '@/features/workbench/titleContext'
 import { ConversationTasksProvider } from './ConversationTasks'
 import { cn } from '@/lib/utils'
 
@@ -42,36 +44,6 @@ export function SidebarToggle() {
   )
 }
 
-interface HistoryItem {
-  id: string
-  href: string
-  title: string
-  updatedAt: string
-  running: boolean
-}
-
-function groupConversations(items: HistoryItem[]) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const yesterday = new Date(today)
-  yesterday.setDate(yesterday.getDate() - 1)
-  const week = new Date(today)
-  week.setDate(week.getDate() - 7)
-  const groups = ['今天', '昨天', '最近 7 天', '更早'].map((label) => ({
-    label,
-    items: [] as HistoryItem[],
-  }))
-  for (const project of [...items].sort(
-    (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
-  )) {
-    const date = Date.parse(project.updatedAt)
-    groups[date >= +today ? 0 : date >= +yesterday ? 1 : date >= +week ? 2 : 3].items.push(
-      project,
-    )
-  }
-  return groups.filter((group) => group.items.length)
-}
-
 /** 所有创作阶段共用历史导航，切换大纲与画布时保留外壳。 */
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation()
@@ -88,6 +60,47 @@ export function AppShell({ children }: { children: ReactNode }) {
   const user = useAuthStore((state) => state.user)
   const logout = useAuthStore((state) => state.logout)
   const queryClient = useQueryClient()
+  const attemptedTitles = useRef(new Set<string>())
+  const readNavigation = useRef('')
+  const [historyError, setHistoryError] = useState('')
+  const syncMetadata = useCallback((updated: ConversationMetadata) => {
+    queryClient.setQueryData<WorkbenchHistory[]>(['workbench-history'], (items) => items?.map((item) => item.id === updated.id ? { ...item, ...updated } : item))
+    queryClient.setQueriesData<WorkbenchConversation>({ queryKey: ['workbench-conversation', updated.id] }, (item) => item && { ...item, ...updated })
+  }, [queryClient])
+  const activeItem = workbench.data?.find((item) => item.id === activeConversation || item.sources.some((source) =>
+    (source.kind === 'project' && location.pathname === `/projects/${source.id}`)
+    || (source.kind === 'document' && source.id === activeThread)))
+  const activeId = activeItem?.id
+  useEffect(() => {
+    if (!activeId || readNavigation.current === `${location.key}:${activeId}`) return
+    readNavigation.current = `${location.key}:${activeId}`
+    if (activeItem?.is_unread) {
+      void workbenchApi.update(activeId, { is_unread: false }).then(syncMetadata)
+        .catch((error: Error) => setHistoryError(error.message))
+    }
+  }, [activeId, activeItem?.is_unread, location.key, syncMetadata])
+  useEffect(() => {
+    for (const item of workbench.data?.filter((item) => item.needs_title_generation).slice(0, 3) ?? []) {
+      const key = `${item.id}:${item.title_generation_key}`
+      if (attemptedTitles.current.has(key)) continue
+      attemptedTitles.current.add(key)
+      void workbenchApi.name(item.id).then(syncMetadata).catch(() => {
+        attemptedTitles.current.delete(key)
+      })
+    }
+  }, [workbench.data, syncMetadata])
+  const updateConversation = async (item: HistoryItem, patch: { title?: string; pinned?: boolean; is_unread?: boolean }) => {
+    const id = item.conversationId ?? (await workbenchApi.resolve(item.source!.kind, item.source!.id)).conversation_id
+    if (patch.is_unread && (item.href === location.pathname
+      || item.href === `/create?thread=${activeThread}` || item.href === `/create?conversation=${activeConversation}`)) {
+      readNavigation.current = `${location.key}:${id}`
+    }
+    syncMetadata(await workbenchApi.update(id, patch))
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['workbench-history'] }),
+      queryClient.invalidateQueries({ queryKey: ['workbench-conversation', id] }),
+    ])
+  }
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem('aippt.sidebar-collapsed') === 'true'
@@ -147,6 +160,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [searchOpen, sidebarOpen])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]'))) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setCollapsed(false)
@@ -170,24 +184,20 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const term = search.trim().toLowerCase()
   const linkedSources = new Set(workbench.data?.flatMap((item) => item.sources.map((source) => `${source.kind}:${source.id}`)))
-  const workbenchTitle = (item: NonNullable<typeof workbench.data>[number]) => {
-    const project = item.sources.find((source) => source.kind === 'project')
-    const known = projects.data?.find((candidate) => candidate.id === project?.id)
-    return known && ['新建演示文稿', '新建对话'].includes(item.title) ? projectTitle(known) : item.title
-  }
   const groups = groupConversations([
-    ...(workbench.data ?? []).filter((item) => workbenchTitle(item).toLowerCase().includes(term)).map((item) => ({
-      id: item.id, title: workbenchTitle(item), updatedAt: item.updated_at, running: item.running, href: `/create?conversation=${item.id}`,
+    ...(workbench.data ?? []).filter((item) => item.display_title.toLowerCase().includes(term)).map((item) => ({
+      id: item.id, conversationId: item.id, title: item.display_title, updatedAt: item.updated_at,
+      pinnedAt: item.pinned_at, isUnread: item.is_unread, running: item.running, href: `/create?conversation=${item.id}`,
     })),
     ...(projects.data ?? []).filter((project) =>
       !linkedSources.has(`project:${project.id}`) && [projectTitle(project), project.title].some((title) => title.toLowerCase().includes(term)),
     ).map((project) => ({
       id: project.id, title: projectTitle(project), updatedAt: project.updated_at,
-      running: project.status === 'generating', href: `/projects/${project.id}`,
+      running: project.status === 'generating', href: `/projects/${project.id}`, source: { kind: 'project' as const, id: project.id },
     })),
     ...(workspace.data ?? []).filter((item) => !linkedSources.has(`document:${item.id}`) && !linkedSources.has(`document:${item.run_id}`) && item.title.toLowerCase().includes(term)).map((item) => ({
       id: item.id, title: item.title, updatedAt: item.updated_at,
-      running: item.status === 'queued' || item.status === 'running', href: `/create?thread=${item.run_id}`,
+      running: item.status === 'queued' || item.status === 'running', href: `/create?thread=${item.run_id}`, source: { kind: 'document' as const, id: item.run_id },
     })),
   ])
 
@@ -262,6 +272,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             className="scrollbar-slim min-h-0 flex-1 overflow-y-auto px-2 pb-4"
             aria-label="对话列表"
           >
+            {historyError && <p role="alert" className="px-3 py-2 text-sm text-negative">{historyError}</p>}
             {(projects.isPending || workspace.isPending || workbench.isPending) && (
               <p role="status" className="px-3 py-4 text-sm text-ink-muted">
                 正在加载对话…
@@ -295,20 +306,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     || (!!activeThread && item.href === `/create?thread=${activeThread}`)
                     || (!!activeConversation && item.href === `/create?conversation=${activeConversation}`)
                     || !!workbench.data?.find((conversation) => conversation.id === item.id)?.sources.some((source) => source.kind === 'project' && location.pathname === `/projects/${source.id}`)
-                  return <Link
-                    key={item.id}
-                    to={item.href}
-                    title={item.title}
-                    aria-current={active ? 'page' : undefined}
-                    className={cn(
-                      'mb-0.5 flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2.5 text-[15px] transition-colors hover:bg-black/4',
-                      active && 'bg-black/6 font-medium',
-                    )}
-                  >
-                    <MessageSquare className="size-3.5 shrink-0 text-ink-soft" />
-                    <span className="min-w-0 flex-1 break-words leading-5">{item.title}</span>
-                    {item.running && <span title="正在处理" className="size-1.5 shrink-0 animate-pulse rounded-full bg-orange-500" />}
-                  </Link>
+                  return <ConversationHistoryItem key={item.id} item={item} active={active} update={updateConversation}
+                    read={(selected) => {
+                      if (selected.isUnread) void updateConversation(selected, { is_unread: false })
+                        .catch((error: Error) => setHistoryError(error.message))
+                    }} />
                 })}
               </section>
             ))}
@@ -350,9 +352,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </aside>
         <main inert={!desktop && mobileOpen} className="min-h-0 min-w-0 flex-1 overflow-hidden">
+          <ConversationTitleContext value={activeItem?.display_title}>
           <ConversationTasksProvider key={user?.id} scope={location.pathname + '?' + ['conversation', 'thread', 'batch'].map((key) => new URLSearchParams(location.search).get(key) ?? '').join(':')}>
             {children}
           </ConversationTasksProvider>
+          </ConversationTitleContext>
         </main>
       </div>
     </SidebarContext>

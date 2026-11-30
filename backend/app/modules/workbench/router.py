@@ -1,13 +1,15 @@
 import uuid
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
-from app.modules.projects.router import CurrentUser, SessionDep
+from app.modules.projects.router import CurrentUser, QueueDep, SessionDep
 from app.modules.workbench import service
 from app.modules.workbench.models import WorkbenchConversation, WorkbenchTask
+from app.modules.workbench.naming import conversation_sources, enqueue_title, metadata
 
 router = APIRouter(prefix="/workbench", tags=["workbench"])
 
@@ -20,43 +22,25 @@ async def conversations(
     limit: int = Query(100, ge=1, le=100),
 ):
     # Source timestamps determine ordering, including work performed in specialized editors.
-    rows = (
-        await session.execute(
-            select(
-                WorkbenchConversation.id,
-                WorkbenchConversation.title,
-                WorkbenchConversation.created_at,
-            ).where(WorkbenchConversation.user_id == current_user.id)
+    rows = list(
+        await session.scalars(
+            select(WorkbenchConversation).where(WorkbenchConversation.user_id == current_user.id)
         )
-    ).all()
-    summaries = {}
-    for kind, model in service.SOURCES.items():
-        entries = (
-            await session.execute(
-                select(WorkbenchTask.conversation_id, model.id, model.status, model.updated_at)
-                .join(
-                    WorkbenchTask,
-                    (WorkbenchTask.source_id == model.id) & (WorkbenchTask.source_kind == kind),
-                )
-                .where(model.user_id == current_user.id)
-            )
-        ).all()
-        for conversation_id, identifier, status, updated_at in entries:
-            summaries.setdefault(conversation_id, []).append((kind, identifier, status, updated_at))
+    )
+    summaries = await conversation_sources(session, current_user.id, [row.id for row in rows])
     result = []
     for row in rows:
         updated = row.created_at
         statuses = []
         available = []
-        for kind, identifier, status, updated_at in summaries.get(row.id, []):
-            updated = max(updated, updated_at)
-            statuses.append(status)
-            available.append({"kind": kind, "id": identifier})
+        for task, source in summaries[row.id]:
+            updated = max(updated, source.updated_at)
+            statuses.append(source.status)
+            available.append({"kind": task.source_kind, "id": source.id})
         if available:
             result.append(
                 {
-                    "id": row.id,
-                    "title": row.title,
+                    **metadata(row, summaries[row.id]),
                     "updated_at": updated,
                     "running": any(
                         status in {"queued", "running", "generating"} for status in statuses
@@ -64,7 +48,14 @@ async def conversations(
                     "sources": available,
                 }
             )
-    result.sort(key=lambda row: (row["updated_at"], str(row["id"])), reverse=True)
+    result.sort(
+        key=lambda row: (
+            row["pinned_at"] is not None,
+            row["pinned_at"] or row["updated_at"],
+            str(row["id"]),
+        ),
+        reverse=True,
+    )
     return {
         "items": result[offset : offset + limit],
         "next_offset": offset + limit if len(result) > offset + limit else None,
@@ -75,6 +66,71 @@ class ResolveInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["document", "project", "knowledge"]
     source_id: uuid.UUID
+
+
+class ConversationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    pinned: bool | None = None
+    is_unread: bool | None = None
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clean_title(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("会话名称不能为空")
+        return " ".join(value.split())
+
+    @field_validator("pinned", "is_unread", mode="before")
+    @classmethod
+    def require_boolean(cls, value):
+        if not isinstance(value, bool):
+            raise ValueError("请选择有效状态")
+        return value
+
+
+async def locked_conversation(session, user_id, identity):
+    row = await session.scalar(
+        select(WorkbenchConversation)
+        .where(WorkbenchConversation.id == identity, WorkbenchConversation.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise HTTPException(404, "工作台会话不存在")
+    return row
+
+
+@router.patch("/conversations/{conversation_id}")
+async def update_conversation(
+    conversation_id: uuid.UUID,
+    body: ConversationUpdate,
+    session: SessionDep,
+    current_user: CurrentUser,
+):
+    row = await locked_conversation(session, current_user.id, conversation_id)
+    if "title" in body.model_fields_set:
+        row.custom_title = body.title
+    if "pinned" in body.model_fields_set:
+        row.pinned_at = (row.pinned_at or datetime.now(UTC)) if body.pinned else None
+    if "is_unread" in body.model_fields_set:
+        row.is_unread = body.is_unread
+    await session.commit()
+    sources = (await conversation_sources(session, current_user.id, [row.id]))[row.id]
+    return metadata(row, sources)
+
+
+@router.post("/conversations/{conversation_id}/title")
+async def name_conversation(
+    conversation_id: uuid.UUID,
+    session: SessionDep,
+    current_user: CurrentUser,
+    queue: QueueDep,
+):
+    row = await locked_conversation(session, current_user.id, conversation_id)
+    sources = (await conversation_sources(session, current_user.id, [row.id]))[row.id]
+    await enqueue_title(session, row, sources, queue)
+    return metadata(row, sources)
 
 
 @router.post("/resolve")
@@ -131,8 +187,7 @@ async def conversation(
             }
         )
     return {
-        "id": row.id,
-        "title": row.title,
+        **metadata(row, (await conversation_sources(session, current_user.id, [row.id]))[row.id]),
         "tasks": result,
         "next_offset": offset + limit if len(tasks) > limit else None,
     }

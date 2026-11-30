@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { type ReactNode, useEffect, useId, useRef } from 'react'
+import { type ReactNode, type RefObject, useEffect, useId, useRef } from 'react'
 import { cn } from '@/lib/utils'
 
 /** 轻量模态：只做遮罩、Esc、滚动锁与标题关联，样式交给调用方 */
@@ -11,6 +11,7 @@ export function Dialog({
   footer,
   className,
   withinConversation = false,
+  initialFocusRef,
 }: {
   title: string
   description?: string
@@ -19,6 +20,7 @@ export function Dialog({
   footer?: ReactNode
   className?: string
   withinConversation?: boolean
+  initialFocusRef?: RefObject<HTMLInputElement | null>
 }) {
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -27,7 +29,10 @@ export function Dialog({
   onCloseRef.current = onClose
 
   useEffect(() => {
-    closeRef.current?.focus()
+    if (initialFocusRef?.current) {
+      initialFocusRef.current.focus()
+      initialFocusRef.current.select()
+    } else closeRef.current?.focus()
     const previous = document.body.style.overflow
     if (!withinConversation) document.body.style.overflow = 'hidden'
     const onKeyDown = (event: KeyboardEvent) => {
@@ -40,7 +45,7 @@ export function Dialog({
       if (!withinConversation) document.body.style.overflow = previous
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [withinConversation])
+  }, [withinConversation, initialFocusRef])
 
   return (
     <div className={cn('inset-0 z-50 flex justify-center p-4', withinConversation ? 'absolute items-end' : 'fixed items-center')}>

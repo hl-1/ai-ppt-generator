@@ -209,9 +209,7 @@ export default function CreatePage() {
       (run.result.agent && run.result.agent !== 'text-assistant') ||
       (run.request.plugin && run.request.plugin !== 'auto') ||
       (run.request.mode !== 'auto' && run.request.mode !== 'read')))
-  const firstTask = workspace.timeline.data?.tasks[0]
-  const conversationTitle = (firstTask?.kind === 'project' ? firstTask.data?.title : undefined)
-    ?? workspace.timeline.data?.title ?? turns[0]?.request.instruction.slice(0, 45)
+  const conversationTitle = workspace.timeline.data?.display_title ?? turns[0]?.request.instruction.slice(0, 45)
   const lastStatus = workspace.latest?.status
   useEffect(() => {
     if (thread && lastStatus && !running) void cache.invalidateQueries({ queryKey: ['workspace-history'] })

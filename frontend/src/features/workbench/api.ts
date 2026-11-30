@@ -13,12 +13,20 @@ export type WorkbenchTask = TaskBase & (
   { kind: 'project'; data: ProjectTaskResult | null } |
   { kind: 'knowledge'; data: RagResult | null }
 )
-export interface WorkbenchConversation { id: string; title: string; tasks: WorkbenchTask[]; next_offset?: number }
-export interface WorkbenchHistory {
-  id: string; title: string; updated_at: string; running: boolean;
+export interface ConversationMetadata {
+  id: string; title: string; display_title: string; title_status: string; needs_title_generation: boolean; title_generation_key: string;
+  pinned_at: string | null; is_unread: boolean;
+}
+export interface WorkbenchConversation extends ConversationMetadata { tasks: WorkbenchTask[]; next_offset?: number }
+export interface WorkbenchHistory extends ConversationMetadata {
+  updated_at: string; running: boolean;
   sources: { kind: WorkbenchTask['kind']; id: string }[];
 }
 export const workbenchApi = {
+  update: (id: string, patch: { title?: string; pinned?: boolean; is_unread?: boolean }) => request<ConversationMetadata>(`/workbench/conversations/${id}`, {
+    method: 'PATCH', body: JSON.stringify(patch),
+  }),
+  name: (id: string) => request<ConversationMetadata>(`/workbench/conversations/${id}/title`, { method: 'POST' }),
   history: async () => {
     const items: WorkbenchHistory[] = []
     let offset: number | undefined = 0

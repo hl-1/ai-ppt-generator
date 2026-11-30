@@ -24,6 +24,7 @@ from app.modules.outlines.proposal import generate_outline_proposal
 from app.modules.outlines.tasks import generate_outline
 from app.modules.projects.naming import generate_project_title
 from app.modules.travel.research import generate_travel_research
+from app.modules.workbench.naming import generate_conversation_title
 from app.worker.context import shutdown, startup
 from app.worker.isolation import isolated
 from app.worker.retry import MAX_TRIES
@@ -32,6 +33,7 @@ from app.worker.retry import MAX_TRIES
 class WorkerSettings:
     functions = [
         func(isolated(generate_project_title), timeout=60, max_tries=1),
+        func(isolated(generate_conversation_title), timeout=60, max_tries=1),
         func(
             isolated(execute_multi_agent_run),
             timeout=max(
