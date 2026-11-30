@@ -3,7 +3,7 @@ import { ActivityDisclosure } from '@/features/agents/ExecutionActivity'
 import { useExecutionDisclosure } from '@/features/agents/useExecutionDisclosure'
 import type { KnowledgeItem } from './api'
 
-const labels: Record<string, string> = { queued: '等待处理', parsing: '正在解析资料', indexing: '正在建立索引', ready: '资料已可检索', partial: '部分内容可检索', failed: '资料处理失败', cancelled: '已取消' }
+const labels: Record<string, string> = { queued: '等待处理', parsing: '正在解析资料', indexing: '正在建立索引', ready: '资料已可检索', partial: '部分内容可检索', archived: '原件已归档，格式暂不支持索引', failed: '资料处理失败', cancelled: '已取消' }
 export function KnowledgeImportActivity({ item, onRetry, disabled }: { item: KnowledgeItem; onRetry: () => void; disabled: boolean }) {
   const active = ['queued', 'parsing', 'indexing'].includes(item.status)
   const status = item.status === 'ready' ? 'completed' : active ? item.status === 'queued' ? 'queued' : 'running' : item.status

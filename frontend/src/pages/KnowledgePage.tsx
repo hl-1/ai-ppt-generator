@@ -31,6 +31,7 @@ import {
   type KnowledgeScope,
 } from '@/features/knowledge/api'
 import { errorMessage } from '@/lib/errors'
+import { filenameFromDisposition, saveBlob } from '@/lib/download'
 import { cn } from '@/lib/utils'
 
 
@@ -48,6 +49,7 @@ export default function KnowledgePage() {
   const spaces = useQuery({
     queryKey: ['knowledge-spaces'],
     queryFn: knowledgeApi.spaces,
+    refetchInterval: 15000,
   })
   const [spaceId, setSpaceId] = useState('')
   const activeSpace = spaceId || spaces.data?.[0]?.id || ''
@@ -55,10 +57,12 @@ export default function KnowledgePage() {
   const [filter, setFilter] = useState('')
   const [format, setFormat] = useState('')
   const [tag, setTag] = useState('')
+  const [sourceKind, setSourceKind] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
   const [offset, setOffset] = useState(0)
   const items = useQuery({
-    queryKey: ['knowledge-items', activeSpace, filter, format, tag, offset],
-    queryFn: () => knowledgeApi.items(activeSpace, filter, format, tag, offset),
+    queryKey: ['knowledge-items', activeSpace, filter, format, tag, offset, sourceKind, statusFilter],
+    queryFn: () => knowledgeApi.items(activeSpace, filter, format, tag, offset, sourceKind, statusFilter),
     enabled: !!activeSpace,
     refetchInterval: (q) =>
       q.state.data?.items.some((i) =>
@@ -68,18 +72,21 @@ export default function KnowledgePage() {
         : false,
   })
   const processing = useQuery({
-    queryKey: ['knowledge-processing', activeSpace], enabled: !!activeSpace,
-    queryFn: async () => {
-      const records: KnowledgeItem[] = []
-      let next: number | undefined | null = 0
-      while (next !== undefined && next !== null) {
-        const page = await knowledgeApi.items(activeSpace, '', '', '', next)
-        records.push(...page.items)
-        next = page.next_offset
-      }
-      return records.filter((item) => !!item.job_id)
-    },
-    refetchInterval: (query) => query.state.data?.some((item) => ['queued', 'parsing', 'indexing'].includes(item.status)) ? 2000 : false,
+    queryKey: ['knowledge-processing', activeSpace],
+    queryFn: () => knowledgeApi.archive(activeSpace),
+    refetchInterval: 5000,
+  })
+  useEffect(() => {
+    void cache.invalidateQueries({ queryKey: ['knowledge-items'] })
+    void cache.invalidateQueries({ queryKey: ['knowledge-spaces'] })
+  }, [processing.dataUpdatedAt, cache])
+  const backfill = useMutation({
+    mutationFn: knowledgeApi.backfill,
+    onSuccess: () => cache.invalidateQueries({ queryKey: ['knowledge-processing'] }),
+  })
+  const retryArchive = useMutation({
+    mutationFn: knowledgeApi.retryArchive,
+    onSuccess: () => cache.invalidateQueries({ queryKey: ['knowledge-processing'] }),
   })
   const [selected, setSelected] = useState<string[]>([])
   const [newSpace, setNewSpace] = useState('')
@@ -130,6 +137,16 @@ export default function KnowledgePage() {
         preview!.node,
         previewOffset,
       ),
+    enabled: !!preview,
+  })
+  const renditions = useQuery({
+    queryKey: ['knowledge-renditions', preview?.version],
+    queryFn: () => knowledgeApi.renditions(preview!.version),
+    enabled: !!preview,
+  })
+  const lineage = useQuery({
+    queryKey: ['knowledge-lineage', preview?.version],
+    queryFn: () => knowledgeApi.lineage(preview!.version),
     enabled: !!preview,
   })
   const run = useQuery({
@@ -343,6 +360,20 @@ export default function KnowledgePage() {
       </header>
       <main className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8">
+          <section className="space-y-2 rounded-xl border border-line bg-white p-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p>自动归档已启用：上传资料、正式文档与 PPT 定稿文字将分别进入「项目资料」和「生成成果」。</p>
+              <button className={button} disabled={backfill.isPending || ['pending', 'running'].includes(processing.data?.backfill?.status || '')} onClick={() => backfill.mutate()}>
+                {['pending', 'running'].includes(processing.data?.backfill?.status || '') ? '正在补录历史资料…' : '补录历史资料'}
+              </button>
+            </div>
+            <p className="text-xs text-ink-muted">定稿文字独立于图片生成保存；仅调整样式不会重复创建文字版本。本地目录读取默认不入库，可在「已有文件」中主动收录。</p>
+            {!!processing.data?.events.pending && <p>待归档 {processing.data.events.pending} 条，后台将分批处理。</p>}
+            {processing.data?.backfill && <p className="text-xs text-ink-muted">历史扫描{processing.data.backfill.status === 'completed' ? '已完成，索引状态见资料列表' : processing.data.backfill.status === 'failed' ? '已中断，可点击补录继续' : '进行中'}：文件 {processing.data.backfill.counts.files || 0}，项目资料 {processing.data.backfill.counts.sources || 0}，PPT 项目 {processing.data.backfill.counts.projects || 0}</p>}
+            {processing.data?.backfill?.error && <p className="text-negative">{processing.data.backfill.error}</p>}
+            {processing.data?.failures.map((event) => <p key={event.id} className="text-negative">{event.title}：{event.error} <button className="text-accent" disabled={retryArchive.isPending} onClick={() => retryArchive.mutate(event.id)}>重试归档</button></p>)}
+            {(backfill.error || retryArchive.error) && <p role="alert" className="text-negative">{errorMessage(backfill.error || retryArchive.error)}</p>}
+          </section>
           <div className="flex flex-wrap items-center gap-3">
             <select
               aria-label="选择知识库"
@@ -404,7 +435,7 @@ export default function KnowledgePage() {
           {!!activeSpace && <section aria-label="资料处理对话" className="flex max-h-96 flex-col rounded-xl border border-line bg-surface">
             <ConversationLog projectId={`knowledge-imports:${activeSpace}`}>
               <h2 className="text-sm font-medium">资料处理记录</h2>
-              {processing.data?.map((item) => <KnowledgeImportActivity key={item.job_id} item={item} disabled={action.isPending} onRetry={() => action.mutate({ item, kind: 'retry' })} />)}
+              {processing.data?.processing.map((item) => <KnowledgeImportActivity key={item.job_id} item={item} disabled={action.isPending} onRetry={() => action.mutate({ item, kind: 'retry' })} />)}
               {processing.error && <p role="alert" className="text-sm text-negative">{errorMessage(processing.error)}</p>}
             </ConversationLog>
           </section>}
@@ -682,6 +713,16 @@ export default function KnowledgePage() {
                       }}
                     />
                   </div>
+                  <div className="flex flex-wrap gap-3">
+                    <select aria-label="筛选资料来源" className={field} value={sourceKind} onChange={(e) => { setSourceKind(e.target.value); setOffset(0) }}>
+                      <option value="">全部来源</option>
+                      {Object.entries(sourceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                    <select aria-label="筛选处理状态" className={field} value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setOffset(0) }}>
+                      <option value="">全部状态</option>
+                      {Object.entries({ ready: '可检索', partial: '部分可检索', queued: '等待解析', parsing: '正在解析', failed: '解析失败', archived: '仅归档原件' }).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </div>
                   <p className="text-xs text-ink-muted">
                     勾选资料可限定搜索与问答范围；未勾选时使用当前知识库。
                   </p>
@@ -721,6 +762,9 @@ export default function KnowledgePage() {
                           </h3>
                           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-muted">
                             <span>{item.format.toUpperCase()}</span>
+                            <span>{item.automatic ? '自动归档' : '手动收录'}</span>
+                            <span>{sourceLabels[item.source_kind] || '原始资料'}</span>
+                            {item.business_source === 'ppt' && <span>{item.quality === 'planned_text' ? '定稿文字 · 部分图片未核对' : item.quality === 'reviewed_image' ? '定稿文字 · 图片已核对' : '原生 PPT 文字'}</span>}
                             <span>版本 {item.latest_version}</span>
                             <span
                               className={
@@ -731,7 +775,7 @@ export default function KnowledgePage() {
                                     : 'text-positive'
                               }
                             >
-                              {item.published_version_id ? '可检索' : '未发布'}
+                              {!item.available ? '来源已失效' : item.status === 'archived' ? '仅归档 · 格式暂不支持索引' : item.status === 'partial' ? '部分内容可检索' : item.status === 'failed' ? '索引失败 · 原件已归档' : item.status === 'cancelled' ? '已取消' : item.published_version_id ? '可检索' : '处理中'}
                             </span>
                             {item.published_version &&
                               item.published_version !==
@@ -744,6 +788,8 @@ export default function KnowledgePage() {
                               <span key={t}>#{t}</span>
                             ))}
                           </div>
+                          {!!item.lineage.length && <p className="mt-2 text-xs text-ink-muted">关联 {item.lineage.length} 份来源资料；来源版本随本次内容保存。</p>}
+                          <Warnings warnings={item.archive_warnings || []} />
                           {item.warnings.length > 0 && (
                             <details className="mt-2 text-xs text-ink-muted">
                               <summary className="cursor-pointer">
@@ -759,6 +805,7 @@ export default function KnowledgePage() {
                         </div>
                       </div>
                       <div className="mt-3 flex flex-wrap justify-end gap-2">
+                        {item.status === 'archived' && <button className={button} onClick={() => void downloadKnowledge(`/knowledge/versions/${item.latest_version_id}/download`, item.title).catch((e) => setNotice(errorMessage(e)))}>下载归档原件</button>}
                         <button
                           className={button}
                           onClick={() => {
@@ -1198,6 +1245,10 @@ export default function KnowledgePage() {
                 </p>
               )}
               {content.data && <ContentView content={content.data} />}
+              {!!lineage.data?.length && <section className="space-y-2 rounded-xl border border-line p-3 text-sm">
+                <p className="font-medium">本次内容关联的输入版本</p>
+                {lineage.data.map((source) => <p key={source.kind + source.key}>{source.available && source.version_id ? <button className="text-accent" onClick={() => { setPreview({ version: source.version_id! }); setPreviewOffset(0); setHistoryItem(undefined) }}>{source.title} · v{source.version}</button> : <span className="text-ink-muted">{source.title}</span>}</p>)}
+              </section>}
               {content.data && (
                 <div className="flex flex-wrap gap-2">
                   {previewOffset > 0 && (
@@ -1220,29 +1271,18 @@ export default function KnowledgePage() {
                       继续读取
                     </button>
                   )}
-                  {content.data.file_id && (
+                  {content.data.downloadable && (
                     <button
                       className={button}
                       onClick={() => {
-                        void requestBinary(
-                          `/knowledge/versions/${preview.version}/download`,
-                        )
-                          .then(async (r) => {
-                            const url = URL.createObjectURL(await r.blob())
-                            const a = document.createElement('a')
-                            a.href = url
-                            a.download = content.data!.title.includes('.')
-                              ? content.data!.title
-                              : `${content.data!.title}.${content.data!.format}`
-                            a.click()
-                            setTimeout(() => URL.revokeObjectURL(url), 30000)
-                          })
+                        void downloadKnowledge(`/knowledge/versions/${preview.version}/download`, content.data!.title)
                           .catch((e) => setPreviewError(errorMessage(e)))
                       }}
                     >
-                      下载原文件
+                      {content.data.file_id ? '下载原文件' : '下载归档内容'}
                     </button>
                   )}
+                  {renditions.data?.map((asset) => <button key={asset.id} className={button} onClick={() => void downloadKnowledge(asset.download, asset.filename).catch((e) => setPreviewError(errorMessage(e)))}>下载成品：{asset.filename}</button>)}
                 </div>
               )}
             </div>
@@ -1251,6 +1291,11 @@ export default function KnowledgePage() {
       )}
     </div>
   )
+}
+const sourceLabels: Record<string, string> = { user_document: '用户文件', user_statement: '用户材料', external_document: '外部资料', derived_document: '生成／编辑成果', model_generated: '模型生成内容' }
+async function downloadKnowledge(path: string, filename: string) {
+  const response = await requestBinary(path)
+  saveBlob(await response.blob(), filenameFromDisposition(response.headers.get('Content-Disposition'), filename))
 }
 function Warnings({ warnings }: { warnings: string[] }) {
   return warnings.length ? (

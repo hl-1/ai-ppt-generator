@@ -4,6 +4,7 @@ export interface KnowledgeSpace {
   id: string
   name: string
   description: string
+  system_key?: string
 }
 export interface KnowledgeItem {
   id: string
@@ -22,6 +23,12 @@ export interface KnowledgeItem {
   coverage: Record<string, unknown>
   available: boolean
   retention: string
+  automatic: boolean
+  source_kind: string
+  business_source: string
+  quality: string
+  lineage: { kind: string; key: string; event_id?: string; version_id?: string }[]
+  archive_warnings: string[]
 }
 export interface KnowledgeNode {
   id: string
@@ -35,6 +42,7 @@ export interface KnowledgeContent {
   title: string
   format: string
   file_id?: string
+  downloadable?: boolean
   version: number
   version_id: string
   parse_id: string
@@ -86,12 +94,23 @@ export interface RagResult {
   }
 }
 const base = '/knowledge'
+export interface ArchiveStatus {
+  events: Record<string, number>
+  processing: KnowledgeItem[]
+  failures: { id: string; title: string; error: string }[]
+  backfill?: { status: string; counts: Record<string, number>; error?: string }
+}
 const post = <T>(path: string, value: unknown) =>
   request<T>(base + path, { method: 'POST', body: JSON.stringify(value) })
 export const knowledgeApi = {
+  archive: (space?: string) => request<ArchiveStatus>(base + '/archive' + (space ? '?space_id=' + space : '')),
+  backfill: () => post('/archive/backfill', {}),
+  retryArchive: (id: string) => post('/archive/events/' + id + '/retry', {}),
+  renditions: (version: string) => request<{ id: string; filename: string; kind: string; download: string }[]>(base + `/versions/${version}/renditions`),
+  lineage: (version: string) => request<{ kind: string; key: string; title: string; available: boolean; version_id?: string; version?: number }[]>(base + `/versions/${version}/lineage`),
   spaces: () => request<KnowledgeSpace[]>(base + '/spaces'),
   createSpace: (name: string) => post<KnowledgeSpace>('/spaces', { name }),
-  items: (space?: string, q = '', format = '', tag = '', offset = 0) =>
+  items: (space?: string, q = '', format = '', tag = '', offset = 0, source_kind = '', status = '') =>
     request<{ items: KnowledgeItem[]; next_offset?: number }>(
       base +
         '/items?' +
@@ -100,6 +119,8 @@ export const knowledgeApi = {
           q,
           format,
           tag,
+          source_kind,
+          status,
           offset: String(offset),
         }),
     ),
