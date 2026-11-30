@@ -14,6 +14,28 @@ from app.modules.workbench.naming import conversation_sources, enqueue_title, me
 router = APIRouter(prefix="/workbench", tags=["workbench"])
 
 
+@router.get("/capabilities")
+def available_capabilities(current_user: CurrentUser):
+    from app.core.capabilities import capabilities
+    from app.modules.documents.local_files import allowed_root
+
+    result = capabilities()
+    for item in result:
+        item["available"] = True
+        item["unavailable_reason"] = None
+        if item["id"] == "local-file-workflow" and not allowed_root(current_user.email):
+            item["available"] = False
+            item["unavailable_reason"] = "尚未配置授权的本地目录"
+    return result
+
+
+@router.get("/presentation-methods")
+def available_presentation_methods(current_user: CurrentUser):
+    from app.core.capabilities import presentation_methods
+
+    return presentation_methods()
+
+
 @router.get("/conversations")
 async def conversations(
     session: SessionDep,

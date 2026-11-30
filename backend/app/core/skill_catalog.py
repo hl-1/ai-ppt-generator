@@ -43,7 +43,18 @@ class PresentationCapabilities(BaseModel):
 
 @cache
 def skill_catalog() -> dict:
-    return json.loads((SHARED_DIR / "skills" / "catalog.json").read_text(encoding="utf-8"))
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Skill 注册表包含重复字段：{key}")
+            result[key] = value
+        return result
+
+    return json.loads(
+        (SHARED_DIR / "skills" / "catalog.json").read_text(encoding="utf-8"),
+        object_pairs_hook=unique,
+    )
 
 
 @cache

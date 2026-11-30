@@ -203,6 +203,11 @@
           "before_marker": "## STYLE_INSTRUCTIONS"
         }
       ]
+    },
+    "invocation": {
+      "name": "Baoyu 幻灯片",
+      "executor": "image-session",
+      "plugin": null
     }
   },
   "codex-ppt": {
@@ -248,6 +253,11 @@
           "before_marker": "## Assembly"
         }
       ]
+    },
+    "invocation": {
+      "name": "Codex 图片 PPT",
+      "executor": "image-session",
+      "plugin": null
     }
   },
   "slide-content": {
@@ -296,7 +306,12 @@
       "check_document",
       "request_user_input"
     ],
-    "output": "DocumentWorkflowResult"
+    "output": "DocumentWorkflowResult",
+    "invocation": {
+      "name": "办公文档",
+      "executor": "document",
+      "plugin": "auto"
+    }
   },
   "local-file-workflow": {
     "version": "1.0.0",
@@ -309,6 +324,11 @@
       "delete_local_file",
       "rollback_local_file"
     ],
-    "output": "LocalFileResult"
+    "output": "LocalFileResult",
+    "invocation": {
+      "name": "本地文件",
+      "executor": "document",
+      "plugin": "local-files"
+    }
   }
 }
