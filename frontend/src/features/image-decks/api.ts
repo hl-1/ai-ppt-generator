@@ -22,6 +22,7 @@ export function useGenerationMethods() {
 export interface ImageVersion {
   id: string
   url: string
+  display_assets?: DisplayAssets
   prompt: string
   speaker_notes: string
   width: number
@@ -40,6 +41,7 @@ export interface ImagePage {
   stage?: 'planning' | 'image' | 'reviewing' | 'repairing' | 'ready' | 'failed' | 'awaiting_review'
   failure_phase?: 'preparation' | 'image'
   url?: string
+  display_assets?: DisplayAssets
   prompt?: string
   speaker_notes: string
   error?: string
@@ -48,6 +50,23 @@ export interface ImagePage {
   source_review?: { acceptable: boolean; issues: { severity: string; message: string }[] }
   versions: ImageVersion[]
   review_attempt?: { status: 'passed' | 'rejected' | 'error'; run_id: string; version_id: string; error?: string }
+}
+export interface DisplayAsset {
+  url: string
+  width: number
+  height: number
+  bytes: number
+  sha256: string
+  mime: string
+}
+export interface DisplayAssets {
+  profile: string
+  original_sha256: string
+  thumbnail: DisplayAsset
+  preview: DisplayAsset
+}
+export function pageImageUrl(page: ImagePage, original = false) {
+  return (!original && page.display_assets?.preview.url) || page.url || ''
 }
 export function currentImageVersion(page?: ImagePage) {
   return page ? [...page.versions].reverse().find((version) => version.url === page.url) : undefined
@@ -70,6 +89,7 @@ export interface ImageEditTarget {
   selections: ImageSelection[]
 }
 export interface ImageDeck {
+  display_assets_pending?: boolean
   revision: number
   phase: string
   method: GenerationMethod
@@ -149,6 +169,7 @@ export function useImageDeck(id: string) {
   return useQuery({
     queryKey: imageDeckKey(id),
     queryFn: () => request<ImageDeck>(`/projects/${id}/image-deck`),
-    refetchInterval: (q) => (q.state.data?.active_run_id ? 1500 : 5000),
+    staleTime: 15_000,
+    refetchInterval: (q) => q.state.data?.active_run_id ? 1500 : q.state.data?.display_assets_pending ? 3000 : false,
   })
 }

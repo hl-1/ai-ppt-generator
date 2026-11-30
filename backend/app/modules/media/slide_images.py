@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
@@ -208,7 +209,8 @@ async def _resolve_one(
                     "image_error": error_message,
                 }
             )
-        key = store_image(
+        key = await asyncio.to_thread(
+            store_image,
             user_id=user_id,
             project_id=project_id,
             data=asset.data,

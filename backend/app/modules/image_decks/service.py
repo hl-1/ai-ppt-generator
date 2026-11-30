@@ -88,6 +88,34 @@ def public_deck(project) -> dict:
     state.setdefault("revision", 0)
     state.setdefault("phase", "draft")
     state.setdefault("pages", [])
+    from app.infrastructure.storage.display_assets import cached_assets, needs_assets, valid_assets
+    from app.infrastructure.storage.media import media_key_from_url
+
+    state["display_assets_pending"] = False
+    for page in state["pages"]:
+        page.pop("display_assets", None)
+        for version in page.get("versions", []):
+            assets = version.get("display_assets")
+            if not valid_assets(version, assets):
+                version.pop("display_assets", None)
+                key = media_key_from_url(version.get("url", ""))
+                assets = cached_assets(key) if key else None
+                if valid_assets(version, assets):
+                    version["display_assets"] = assets
+                else:
+                    assets = None
+            if assets and get_settings().media_cdn_base_url:
+                assets = copy.deepcopy(assets)
+                for role in ("thumbnail", "preview"):
+                    assets[role]["url"] = (
+                        get_settings().media_cdn_base_url.rstrip("/") + assets[role]["url"]
+                    )
+                version["display_assets"] = assets
+            if page.get("url") == version.get("url"):
+                if assets:
+                    page["display_assets"] = assets
+                elif needs_assets(version):
+                    state["display_assets_pending"] = True
     normalize_repaired_pages(state)
     state["repair_page_ids"] = invalidate_internal_ref_images(state)
     state["local_repair_available"] = available()

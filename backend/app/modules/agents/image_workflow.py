@@ -547,7 +547,8 @@ async def generate_image(run, root, plan, worker, feedback=None, previous_image=
                 raise
         provider_ms = round((time.monotonic() - started) * 1000, 2)
     width, height = validate_image(data)
-    key = store_image(
+    key = await asyncio.to_thread(
+        store_image,
         user_id=uuid.UUID(root.input["user_id"]),
         project_id=root.project_id,
         data=data,

@@ -334,8 +334,12 @@ async def execute_image_deck(run, worker, model):
                         version = {"id": uuid.uuid4().hex}
                     width, height = validate_image(data)
                     url = version.get("url") or media_url(
-                        store_image(
-                            user_id=user_id, project_id=run.project_id, data=data, extension=".png"
+                        await asyncio.to_thread(
+                            store_image,
+                            user_id=user_id,
+                            project_id=run.project_id,
+                            data=data,
+                            extension=".png",
                         )
                     )
                     version = {

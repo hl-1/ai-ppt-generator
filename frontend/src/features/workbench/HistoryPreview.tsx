@@ -7,7 +7,7 @@ import { useDeck } from '@/features/deck/api'
 import { documentApi } from '@/features/documents/api'
 import { WorkspaceFilePreview } from '@/features/documents/WorkspaceFilePreview'
 import { workspaceArtifactHref, workspaceArtifacts, type WorkspaceArtifact } from '@/features/documents/workspaceArtifacts'
-import type { ImageDeck } from '@/features/image-decks/api'
+import { useImageDeck } from '@/features/image-decks/api'
 import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
 import { Filmstrip } from '@/features/deck/Filmstrip'
@@ -80,7 +80,7 @@ function NativePreview({ project }: { project: ProjectDetail }) {
 }
 
 function ImagePreview({ project }: { project: ProjectDetail }) {
-  const deck = useQuery({ queryKey: ['history-image-deck', project.id], queryFn: () => request<ImageDeck>(`/projects/${project.id}/image-deck`) })
+  const deck = useImageDeck(project.id)
   const [selected, setSelected] = useState<string>()
   const [showNotes, setShowNotes] = useState(false)
   const [dialog, setDialog] = useState<'versions' | 'info'>()

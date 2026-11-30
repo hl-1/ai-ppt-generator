@@ -153,7 +153,10 @@ async def test_design_agent_preview_then_versioned_idempotent_save(client, monke
         "edit_slide_regions",
     }
     before_apply = await deck(client, base, headers)
-    assert before_apply["pages"] == (await deck_original(client, base, headers, original))["pages"]
+    assert (
+        content_pages(before_apply)
+        == (await deck_original(client, base, headers, original))["pages"]
+    )
     async with async_session_factory() as session:
         job = await session.get(AgentRun, uuid.UUID(run["id"]))
         assert job.status == "completed", job.error
@@ -168,7 +171,8 @@ async def test_design_agent_preview_then_versioned_idempotent_save(client, monke
     assert response.status_code == 200, response.text
     saved = response.json()
     page = saved["pages"][0]
-    assert len(page["versions"]) == 2 and page["versions"][0] == original["pages"][0]["versions"][0]
+    assert len(page["versions"]) == 2
+    assert content_pages(saved)[0]["versions"][0] == original["pages"][0]["versions"][0]
     assert page["versions"][-1]["repair"]["outside_pixels_unchanged"]
     assert recognize_fixture(load_image(media_key_from_url(page["url"]))) == []
     assert saved["workflow_review"] == original["workflow_review"]
@@ -214,6 +218,15 @@ async def test_agent_custom_replacement_and_clarification_without_implicit_save(
         assert "请框选" in job.result["message"] and not job.result.get("preview_url")
     assert (await apply(client, base, headers, second)).status_code == 409
     assert len((await deck(client, base, headers))["pages"][0]["versions"]) == 2
+
+
+def content_pages(state):
+    pages = copy.deepcopy(state["pages"])
+    for page in pages:
+        page.pop("display_assets", None)
+        for version in page.get("versions", []):
+            version.pop("display_assets", None)
+    return pages
 
 
 async def deck_original(client, base, headers, original):

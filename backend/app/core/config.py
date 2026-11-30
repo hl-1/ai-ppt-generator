@@ -157,6 +157,9 @@ class Settings(BaseSettings):
 
     storage_driver: Literal["local", "cos"] = "local"
     storage_local_dir: str = str(RUNTIME_DIR / "storage")
+    media_cache_enabled: bool = True
+    media_cache_max_mb: int = Field(default=1024, ge=0)
+    media_cdn_base_url: str = ""
     cos_bucket: str = ""
     cos_region: str = ""
     cos_secret_id: str = ""

@@ -1,6 +1,8 @@
+import asyncio
+import hashlib
 from pathlib import PurePosixPath
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from app.infrastructure.storage.media import MEDIA_PREFIX, load_image
 
@@ -15,21 +17,25 @@ CONTENT_TYPES = {
 
 
 @router.get("/{key:path}")
-async def get_media(key: str) -> Response:
+async def get_media(key: str, request: Request) -> Response:
     # 不鉴权：<img> 标签无法携带 Authorization 头；键包含随机 UUID 不可枚举，
     # 且端点只暴露 media/ 前缀，用户上传的原始文档存在 uploads/ 前缀下不受影响。
     if not key.startswith(MEDIA_PREFIX):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="资源不存在")
 
     try:
-        data = load_image(key)
+        data = await asyncio.to_thread(load_image, key)
     except FileNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="资源不存在") from error
 
     extension = PurePosixPath(key).suffix.lower()
     media_type = CONTENT_TYPES.get(extension, "application/octet-stream")
+    etag = '"' + hashlib.sha256(data).hexdigest() + '"'
+    headers = {"Cache-Control": "public, max-age=31536000, immutable", "ETag": etag}
+    if request.headers.get("if-none-match") in {etag, "*"}:
+        return Response(status_code=304, headers=headers)
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers=headers,
     )

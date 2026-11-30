@@ -83,9 +83,32 @@ def ensure_image_project(project):
 
 
 @router.get("/projects/{project_id}/image-deck")
-async def get_image_deck(project: OwnedProject, session: SessionDep):
+async def get_image_deck(project: OwnedProject, session: SessionDep, queue: QueueDep):
     ensure_image_project(project)
     state = public_deck(project)
+    from redis.exceptions import RedisError
+
+    from app.infrastructure.redis.namespace import redis_key
+    from app.infrastructure.storage.display_assets import needs_assets
+
+    missing = [
+        version.get("url")
+        for page in (project.image_deck or {}).get("pages", [])
+        for version in page.get("versions", [])
+        if needs_assets(version)
+    ]
+    if missing:
+        import hashlib
+
+        token = hashlib.sha256("|".join(sorted(missing)).encode()).hexdigest()[:20]
+        try:
+            await queue.enqueue_job(
+                "prepare_display_assets",
+                str(project.id),
+                _job_id=redis_key(f"display:{project.id}:{token}"),
+            )
+        except (RedisError, ConnectionError, OSError):
+            pass  # Original images remain usable while the worker is unavailable.
     # Legacy review runs stopped at the sample gate and copied its error to untouched pages.
     workflow = state.get("workflow_review", {})
     if workflow.get("status") == "failed" and workflow.get("run_id"):

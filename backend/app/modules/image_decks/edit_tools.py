@@ -199,7 +199,8 @@ def build_page_edit_tools(run, candidate=None):
             output = await asyncio.to_thread(render_operations, data, operations)
         except (ValueError, OSError) as error:
             return {"ok": False, "message": str(error)}
-        key = store_image(
+        key = await asyncio.to_thread(
+            store_image,
             user_id=uuid.UUID(run.input["user_id"]),
             project_id=run.project_id,
             data=output,

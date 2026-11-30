@@ -132,7 +132,8 @@ async def _save_repair(run, page_id, original, version, data):
         page = next(p for p in state["pages"] if p["id"] == page_id)
         if page.get("url") != original["url"]:
             raise ValueError("原图版本已变化，请刷新后重试")
-        key = store_image(
+        key = await asyncio.to_thread(
+            store_image,
             user_id=uuid.UUID(run.input["user_id"]),
             project_id=run.project_id,
             data=data,

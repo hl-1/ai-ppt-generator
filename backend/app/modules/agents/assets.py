@@ -1,5 +1,6 @@
 """Resolve native image blocks in candidates, with the same root operation ledger."""
 
+import asyncio
 import uuid
 
 import httpx
@@ -76,7 +77,8 @@ async def resolve_assets(run, root, candidate, worker):
                 asset = await original.fetch(request)
                 result = None
                 if asset:
-                    stored = store_image(
+                    stored = await asyncio.to_thread(
+                        store_image,
                         user_id=uuid.UUID(root.input["user_id"]),
                         project_id=root.project_id,
                         data=asset.data,

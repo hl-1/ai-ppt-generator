@@ -4,6 +4,8 @@ import { errorMessage } from '@/lib/errors'
 import { ImageDeckCanvas } from './ImageDeckCanvas'
 import { ImageDeckFilmstrip } from './ImageDeckFilmstrip'
 import type { ImageEditSelection, ImagePage, ImageSelection } from './api'
+import { pageImageUrl } from './api'
+import { prefetchImages } from './imageResources'
 
 /** The same presentation surface is used during generation and in history previews. */
 export function ImageDeckPreview({ pages, page, onSelectPage, toolbarActions, banner, stageFallback, emptyState,
@@ -21,6 +23,20 @@ export function ImageDeckPreview({ pages, page, onSelectPage, toolbarActions, ba
   const footer = useRef<HTMLElement>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const [fullscreenError, setFullscreenError] = useState('')
+  const stage = useRef<HTMLDivElement>(null)
+  const [requiredWidth, setRequiredWidth] = useState(0)
+  useEffect(() => {
+    if (!stage.current) return
+    const observer = new ResizeObserver(([entry]) => setRequiredWidth(entry.contentRect.width * window.devicePixelRatio))
+    observer.observe(stage.current)
+    return () => observer.disconnect()
+  }, [])
+  const original = fullscreen || selecting || (!!page?.display_assets && requiredWidth > page.display_assets.preview.width)
+  useEffect(() => {
+    prefetchImages([pages[pageIndex - 1], pages[pageIndex + 1]].filter((item): item is ImagePage => !!item?.url)
+      .map((item) => pageImageUrl(item, fullscreen || selecting)))
+    return () => prefetchImages([])
+  }, [pages, pageIndex, fullscreen, selecting])
   useEffect(() => {
     const update = () => setFullscreen(document.fullscreenElement === footer.current?.closest('.workspace-preview'))
     document.addEventListener('fullscreenchange', update)
@@ -46,9 +62,9 @@ export function ImageDeckPreview({ pages, page, onSelectPage, toolbarActions, ba
     </header>
     {banner}
     {fullscreenError && <p role="alert" className="px-4 py-2 text-sm text-negative">{fullscreenError}</p>}
-    <div className="image-deck-stage">
+    <div ref={stage} className="image-deck-stage">
       {stageFallback ?? (page ? <div className="image-deck-frame overflow-hidden rounded-sm bg-white shadow-slide">
-        {page.url ? <ImageDeckCanvas key={page.url} url={page.url} title={page.title} selecting={selecting}
+        {page.url ? <ImageDeckCanvas url={pageImageUrl(page, original)} title={page.title} selecting={selecting}
           selections={currentSelections} disabled={disabled} onRemove={onRemoveSelection} onSelect={onSelectRect} />
           : <div className="grid size-full place-items-center p-5 text-center text-ink-muted">
             <div className="flex max-w-sm flex-col items-center gap-3"><ImageIcon className="size-8 opacity-40" /><p className="text-sm leading-6">页面尚未生成</p></div>

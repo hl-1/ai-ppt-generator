@@ -10,6 +10,7 @@ from app.modules.agents.tasks import execute_agent_run, reconcile_agent_runs
 from app.modules.decks.preview_tasks import generate_preview
 from app.modules.decks.tasks import generate_deck
 from app.modules.documents.tasks import execute_document_run, reconcile_document_runs
+from app.modules.image_decks.display_tasks import prepare_display_assets
 from app.modules.image_decks.preparation_jobs import (
     prepare_outline_content,
     reconcile_content_preparation,
@@ -55,6 +56,7 @@ class WorkerSettings:
         isolated(generate_preview),
         func(isolated(execute_document_run), timeout=365, max_tries=30, keep_result=0),
         isolated(generate_slide_images),
+        func(prepare_display_assets, timeout=300, max_tries=2, keep_result=30),
         func(isolated(execute_knowledge_import), timeout=330, max_tries=1, keep_result=0),
         func(isolated(execute_knowledge_index), timeout=270, max_tries=1, keep_result=0),
         func(isolated(execute_rag_query), timeout=330, max_tries=1, keep_result=0),
