@@ -326,6 +326,24 @@ async def _validate_inputs(session, user_id, file_ids):
 
 async def _prepare_run(session, user_id, body: RunRequest):
     request = body.model_dump(mode="json")
+    if body.route_token:
+        from app.modules.workbench.intent import read_ticket
+
+        routed, intent = read_ticket(body.route_token, user_id)
+        if (
+            routed.instruction != body.instruction
+            or set(routed.file_ids) != set(body.file_ids)
+            or routed.plugin != body.plugin
+            or routed.workbench_conversation_id != body.workbench_conversation_id
+            or routed.context_task_ids != body.context_task_ids
+            or intent.action not in {"message", "history"}
+        ):
+            raise HTTPException(409, "路由内容与提交内容不一致，请重新发送")
+        if intent.route:
+            request["resolved_route"] = intent.route.model_dump()
+        request["resolved_intent"] = intent.model_dump(mode="json")
+        if intent.submitted_at:
+            request["submitted_at"] = intent.submitted_at.isoformat()
     if body.conversion_target:
         if body.mode != "convert" or body.plugin not in {"auto", "documents", "pdf"}:
             raise HTTPException(422, "Pandoc 目标格式仅用于文档转换")

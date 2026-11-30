@@ -5,7 +5,7 @@ import { MenuItem, MenuPopover } from '@/components/ui/MenuPopover'
 import { WORKSPACE_UPLOAD, workspacePlugins, type WorkspacePlugin } from '@/features/documents/plugins'
 import { cn } from '@/lib/utils'
 import { ACCEPTED_UPLOAD } from '@/features/projects/types'
-import { useGenerationMethods } from '@/features/image-decks/api'
+import { useCallableSkills } from '@/features/agents/capabilities'
 import { ModelPicker } from '@/features/agents/ModelPicker'
 import { useStartConversation } from '@/features/agents/newConversationSeed'
 import { matchingSkills, parseSkillCommand, type PresentationSkill } from '@/features/agents/skillCommands'
@@ -49,7 +49,7 @@ export function ConversationComposer({
   const input = textareaRef ?? localInput
   const defaultFiles = useRef<HTMLInputElement>(null)
   const files = filePicker?.ref ?? defaultFiles
-  const catalog = useGenerationMethods()
+  const catalog = useCallableSkills()
   const startConversation = useStartConversation()
   const commandListId = useId()
   const [highlight, setHighlight] = useState(0)
@@ -65,6 +65,7 @@ export function ConversationComposer({
     setCursor(selectionStart === selectionEnd ? selectionStart : null)
   }
   const pick = (item: PresentationSkill) => {
+    if ('available' in item && !item.available) return
     if (cursor === null) return
     const parsed = parseSkillCommand(value, skills)
     const instruction = parsed?.instruction ?? value.slice(cursor).trimStart()
@@ -91,11 +92,11 @@ export function ConversationComposer({
         className="rounded-2xl border border-line bg-surface p-1.5 shadow-card">
         <p className="px-3 pt-2 pb-1.5 text-xs text-ink-muted">{onSkillChange ? '技能' : '用技能开始新对话'}</p>
         {matches.map((skill, index) => <button type="button" key={skill.id} role="option"
-          title={`/${skill.id} · ${skill.description}`}
+          title={`/${skill.id} · ${skill.unavailable_reason ?? skill.description}`} disabled={!skill.available}
           id={`${commandListId}-${index}`} aria-selected={Math.min(highlight, matches.length - 1) === index}
           onMouseDown={(event) => event.preventDefault()} onClick={() => pick(skill)}
           onMouseEnter={() => setHighlight(index)}
-          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left ${Math.min(highlight, matches.length - 1) === index ? 'bg-surface-soft' : 'hover:bg-surface-soft'}`}>
+          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left disabled:opacity-40 ${Math.min(highlight, matches.length - 1) === index ? 'bg-surface-soft' : 'hover:bg-surface-soft'}`}>
           <Package className="activity-entity-icon-skill size-4 shrink-0" />
           <span className="shrink-0 text-[13px] text-ink-soft">{skill.name}</span>
           <span className="min-w-0 truncate text-[13px] text-ink-muted">{skill.description}</span>

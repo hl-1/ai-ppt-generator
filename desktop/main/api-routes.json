@@ -418,5 +418,30 @@
   ],
   "/api/v1/desktop/runs/{run_id}/proposals/{proposal_id}/receipt": [
     "POST"
+  ],
+  "/api/v1/workbench/route": [
+    "POST"
+  ],
+  "/api/v1/workbench/presentations": [
+    "POST"
+  ],
+  "/api/v1/workbench/capabilities": [
+    "GET"
+  ],
+  "/api/v1/workbench/presentation-methods": [
+    "GET"
+  ],
+  "/api/v1/workbench/conversations": [
+    "GET"
+  ],
+  "/api/v1/workbench/conversations/{conversation_id}": [
+    "GET",
+    "PATCH"
+  ],
+  "/api/v1/workbench/conversations/{conversation_id}/title": [
+    "POST"
+  ],
+  "/api/v1/workbench/resolve": [
+    "POST"
   ]
 }

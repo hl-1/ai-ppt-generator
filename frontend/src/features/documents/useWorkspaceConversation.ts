@@ -45,6 +45,14 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
   })
   const turns = conversationId ? { ...timeline, data: timeline.data?.tasks.flatMap((task) => task.kind === 'document' && task.data ? [task.data] : []) } : legacyTurns
   const latest = turns.data?.findLast((run) => !run.request.batch_id && !run.request.operation)
+  const prepareFileIds = async (instruction: string, files: File[], picks: FileSelection[]) => {
+    const ids = await collectFiles(files, picks)
+    if (!ids.length && latest && /刚才|刚刚|上述|上面|上一|这份|继续|沿用|把它|修改|改成|调整|接着/.test(instruction)) {
+      const lastFiles = latest.result.files?.map((file) => file.file_id)
+      ids.push(...(lastFiles?.length ? lastFiles : latest.request.file_ids).slice(0, 12))
+    }
+    return ids
+  }
   const batch = useQuery({
     queryKey: ['workspace-batch', batchId],
     queryFn: () => documentApi.batch(batchId!),
@@ -90,21 +98,23 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     },
   })
   const send = useMutation({
-    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget, replyTo, renderOnly, contextTaskIds, knowledge }: {
+    mutationFn: async ({ instruction, plugin, files, picks, template, permission, conversionTarget, replyTo, renderOnly, contextTaskIds, knowledge, routeToken, preparedFileIds }: {
       instruction: string; plugin?: WorkspacePlugin; files: File[]; picks: FileSelection[]; template?: DocumentTemplate; permission?: LocalPermission;
       conversionTarget?: PandocTarget; replyTo?: string; renderOnly?: boolean;
+      routeToken?: string; preparedFileIds?: string[];
       contextTaskIds?: string[]; knowledge?: KnowledgeOptions;
     }) => {
       if (files.length + picks.length > 12) throw new Error('每条消息最多添加 12 个文件。')
       if (plugin === 'knowledge') throw new Error('知识问答请使用知识库入口。')
-      const file_ids = await collectFiles(files, picks)
-      if (!replyTo && !conversionTarget && !file_ids.length && latest && knowledge?.mode !== 'off'
+      const file_ids = preparedFileIds ?? await collectFiles(files, picks)
+      if (!preparedFileIds && !replyTo && !conversionTarget && !file_ids.length && latest && knowledge?.mode !== 'off'
         && /刚才|刚刚|上述|上面|上一|这份|继续|沿用|把它|修改|改成|调整|接着/.test(instruction)) {
         const lastFiles = latest.result.files?.map((file) => file.file_id)
         file_ids.push(...(lastFiles?.length ? lastFiles : latest.request.file_ids).slice(0, 12))
       }
       const body: DocumentRun['request'] = {
         knowledge,
+        ...(routeToken ? { route_token: routeToken } : {}),
         mode: renderOnly ? 'render' : conversionTarget ? 'convert' : template ? 'create' : 'auto',
         plugin: plugin ?? 'auto', instruction: renderOnly ? '' : instruction || '阅读这些文件并概括内容。',
         file_ids, local_permission: permission ?? 'ask', ...(latest ? { parent_run_id: latest.id } : {}),
@@ -180,5 +190,5 @@ export function useWorkspaceConversation(runId: string | null, batchId: string |
     onSuccess: async () => { undoKey.current = null; await refreshLocal() },
     onError: async () => { await refreshLocal() },
   })
-  return { turns, latest, send, cancel, batch, sendBatch, cancelBatch, decision, rollback, answer, undo, timeline }
+  return { turns, latest, send, cancel, batch, sendBatch, cancelBatch, decision, rollback, answer, undo, timeline, prepareFileIds }
 }

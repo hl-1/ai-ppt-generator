@@ -3,14 +3,14 @@ import { Button } from '@/components/ui/Button'
 import { useConversationMutation } from '@/components/conversationTaskContext'
 import { projectTitle } from '@/features/projects/title'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Loader2, Maximize2, Minimize2, Scan, StickyNote } from 'lucide-react'
+import { Check, Image as ImageIcon, Loader2, Scan } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { request, requestBinary } from '@/api/client'
 import { WorkspaceLayout } from '@/components/WorkspaceLayout'
 import { ConversationConfirmation } from '@/components/ConversationConfirmation'
 import { Dialog } from '@/components/ui/Dialog'
 import { ImageDeckNotes } from './ImageDeckNotes'
-import { ImageDeckFilmstrip } from './ImageDeckFilmstrip'
+import { ImageDeckPreview } from './ImageDeckPreview'
 import { ImageDeckProjectHeader } from './ImageDeckProjectHeader'
 import { useAgentRecovery, useAgentRuns } from '@/features/agents/api'
 import { AgentRunDetails } from '@/features/agents/AgentRunDetails'
@@ -20,7 +20,6 @@ import type { ProjectDetail } from '@/features/projects/types'
 import { errorMessage } from '@/lib/errors'
 import { ImageDeckHeaderActions, type ImageDeckAction } from './ImageDeckHeaderActions'
 import { ImageDeckConversation } from './ImageDeckConversation'
-import { ImageDeckCanvas } from './ImageDeckCanvas'
 import { imageRunProgress, useImageRunClock } from './runProgress'
 import { reviewReasons } from './reviewReasons'
 import { ImageRunRecovery } from './ImageRunRecovery'
@@ -55,7 +54,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   useEffect(() => {
     if (showRecoveryDetails || confirmationRunId) setPaneRequest((previous) => ({ pane: 'chat', key: (previous?.key ?? 0) + 1 }))
   }, [showRecoveryDetails, confirmationRunId])
-  const [fullscreen, setFullscreen] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [notesDrafts, setNotesDrafts] = useState<Record<string, string>>({})
   const [selecting, setSelecting] = useState(false)
@@ -80,7 +78,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
     ?? (state?.auto_complete && state?.active_run_id ? pages.find((p) => p.status === 'ready') : undefined)
     ?? pages.find((p) => p.id === state?.sample_id)
     ?? pages[0]
-  const pageIndex = pages.findIndex((item) => item.id === page?.id)
   const currentVersion = currentImageVersion(page)
   const currentSelections = selections.filter((item) => item.pageId === page?.id && item.versionId === currentVersion?.id)
   const staleSelections = selections.some((item) => currentImageVersion(pages.find((p) => p.id === item.pageId))?.id !== item.versionId)
@@ -114,11 +111,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
   const retryKeys = useRef<Record<string, string>>({})
   const now = useImageRunClock(active)
   const starting = generation?.status === 'pending'
-  useEffect(() => {
-    const update = () => setFullscreen(document.fullscreenElement?.id === 'workspace-preview')
-    document.addEventListener('fullscreenchange', update)
-    return () => document.removeEventListener('fullscreenchange', update)
-  }, [])
   const refresh = () => refreshImageDeck(cache, project.id)
   const resume = useMutation({
     mutationFn: async ({ pageId, additionalImages = 0 }: { pageId?: string; additionalImages?: number } = {}) => {
@@ -380,12 +372,6 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
       }),
     })
   }
-  const toggleFullscreen = async () => {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen()
-      else await document.getElementById('workspace-preview')?.requestFullscreen()
-    } catch (cause) { setSelectionError(errorMessage(cause)) }
-  }
   const showDialog = async (setOpen: (value: boolean) => void) => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen()
@@ -477,94 +463,47 @@ export function ImageDeckWorkspace({ project }: { project: ProjectDetail }) {
           />
         }
       >
-        <header className="image-deck-preview-toolbar">
-          <h2 className="sr-only">页面预览</h2>
-          <div className="flex shrink-0 items-center">
-            <button type="button" aria-label="上一页" title="上一页" className="workspace-icon-button disabled:opacity-30"
-              disabled={pageIndex <= 0} onClick={() => setSelected(pages[pageIndex - 1].id)}><ArrowLeft className="size-4" /></button>
-            <button type="button" aria-label="下一页" title="下一页" className="workspace-icon-button disabled:opacity-30"
-              disabled={pageIndex < 0 || pageIndex >= pages.length - 1} onClick={() => setSelected(pages[pageIndex + 1].id)}><ArrowRight className="size-4" /></button>
-          </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
+        <ImageDeckPreview pages={pages} page={page} onSelectPage={setSelected}
+          selecting={selecting && !busy} selections={selections} currentSelections={currentSelections}
+          disabled={busy} onRemoveSelection={removeSelection} onSelectRect={(rect) => {
+            if (!currentVersion || !page) { setSelectionError('当前图片缺少可编辑版本，请刷新后重试。'); return }
+            if (rect.width * rect.height > .15 || currentSelections.reduce((sum, item) => sum + item.rect.width * item.rect.height, rect.width * rect.height) > .15) {
+              setSelectionError('本页选区总面积过大，请缩小选区或分批修改。'); return
+            }
+            if (currentSelections.length >= 20 || selections.length >= 60) { setSelectionError('每页最多 20 个选区，一次最多 60 个。'); return }
+            setSelections((items) => [...items, { id: crypto.randomUUID(), pageId: page.id, versionId: currentVersion.id, rect }])
+            setSelectionError(undefined)
+          }}
+          toolbarActions={<>
             <button type="button" disabled={busy || !page?.url} aria-pressed={selecting}
               aria-label={selecting ? '完成框选' : '框选修改内容'} title={selecting ? '完成框选' : '框选修改内容'}
               className="workspace-icon-button disabled:opacity-35" onClick={toggleSelecting}><Scan className="size-4" /></button>
-            <ImageDeckHeaderActions
-              exportDisabled={!ready || busy || exporter.isPending} exporting={exporter.isPending}
+            <ImageDeckHeaderActions exportDisabled={!ready || busy || exporter.isPending} exporting={exporter.isPending}
               onExport={(format) => exporter.mutate(format)} moreActions={moreActions.filter((item) => pageActionLabels.has(item.label))}
               notesOpen={showNotes} notesDisabled={!page || !hasStarted} onToggleNotes={() => setShowNotes(!showNotes)}
               versionLabel={currentVersion ? `当前版本 ${page!.versions.findIndex((version) => version.id === currentVersion.id) + 1}` : undefined}
-              versionsDisabled={!page?.versions.length} onShowVersions={() => void showDialog(setShowVersions)} onShowPageInfo={() => void showDialog(setShowPageInfo)}
-            />
-          </div>
-        </header>
-        {(selecting || !!selections.length) && <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent/5 px-5 py-2 text-xs text-accent">
-          <span className="min-w-0 flex-1">{selections.length ? `已选 ${editTargets.length} 页 · ${selections.length} 处，可继续框选或切页添加，然后在聊天框输入修改要求。` : '拖动框选内容，可连续选择多处，也可切页继续添加。'}</span>
-          {!!currentSelections.length && <button type="button" disabled={busy} onClick={() => { setSelections((items) => items.filter((item) => item.pageId !== page?.id)); setSelectionError(undefined) }}>清除本页</button>}
-          {!!selections.length && <button type="button" disabled={busy} onClick={() => { setSelections([]); setSelectionError(undefined) }}>清空全部</button>}
-          {selectionError && <p role="alert" className="w-full text-negative">{selectionError}</p>}
-        </div>}
-        <div className="image-deck-stage">
-          {deck.isError && !state ? (
-            <div role="alert" className="max-w-md p-6 text-center">
-              <p className="text-sm text-negative">页面加载失败，请重试。</p>
-              <button type="button" disabled={deck.isFetching} onClick={() => void deck.refetch()}
-                className="mt-3 text-sm text-accent hover:underline disabled:opacity-50">
-                {deck.isFetching ? '正在重试…' : '重试加载'}
-              </button>
-            </div>
-          ) : deck.isPending ? (
-            <Loader2 aria-label="正在加载页面" className="size-6 animate-spin text-ink-muted" />
-          ) : page ? (
-            <div className="image-deck-frame overflow-hidden rounded-sm bg-white shadow-slide">
-              {page.url ? (
-                <ImageDeckCanvas key={page.url} url={page.url} title={page.title} selecting={selecting && !busy} selections={currentSelections}
-                  disabled={busy} onRemove={removeSelection}
-                  onSelect={(rect) => {
-                    if (!currentVersion) { setSelectionError('当前图片缺少可编辑版本，请刷新后重试。'); return }
-                    if (rect.width * rect.height > .15 || currentSelections.reduce((sum, item) => sum + item.rect.width * item.rect.height, rect.width * rect.height) > .15) {
-                      setSelectionError('本页选区总面积过大，请缩小选区或分批修改。'); return
-                    }
-                    if (currentSelections.length >= 20 || selections.length >= 60) { setSelectionError('每页最多 20 个选区，一次最多 60 个。'); return }
-                    setSelections((items) => [...items, { id: crypto.randomUUID(), pageId: page.id, versionId: currentVersion.id, rect }])
-                    setSelectionError(undefined)
-                  }} />
-              ) : (
-                <div className="grid size-full place-items-center p-5 text-center text-ink-muted">
-                  <div className="flex max-w-sm flex-col items-center gap-3">
-                    <ImageIcon className="size-8 opacity-40" />
-                    <p className="text-sm leading-6">页面尚未生成</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="max-w-md p-6 text-center">
-              <ImageIcon className="mx-auto mb-4 size-9 text-ink-muted" />
-              <h2 className="text-lg font-semibold">大纲已确认</h2>
-              <p className="mt-3 text-sm leading-7 text-ink-muted">
-                {sampleNeeded
-                  ? '点击「生成代表样张」，先查看一页内容页的风格与文字效果。'
-                  : '点击「生成 PPT」，按已选风格生成整份图片式幻灯片。'}
-              </p>
-            </div>
-          )}
-        </div>
-        {showNotes && page && <ImageDeckNotes page={page} notes={notes} disabled={busy || !page.versions.length}
-          canSave={canSaveNotes} saving={action.isPending} onChange={(value) => setNotesDrafts((drafts) => ({ ...drafts, [notesKey]: value }))}
-          onSave={saveNotes} onClose={() => setShowNotes(false)} />}
-        {!!pages.length && <ImageDeckFilmstrip pages={pages} page={page} selections={selections} onSelect={setSelected} />}
-        <footer className="image-deck-preview-footer">
-          <button type="button" disabled={!page || !hasStarted} aria-label="演讲备注" aria-expanded={showNotes} aria-controls={showNotes ? 'image-deck-notes' : undefined}
-            onClick={() => setShowNotes(!showNotes)} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-ink-muted hover:bg-surface-soft disabled:opacity-35">
-            <StickyNote className="size-3.5" />备注{page && notes !== page.speaker_notes && <span aria-label="有未保存的备注" className="size-1.5 rounded-full bg-accent" />}
-          </button>
-          <span aria-label="当前页码" className="image-deck-page-count">{pageIndex >= 0 ? pageIndex + 1 : 0} / {pages.length}</span>
-          <button type="button" aria-label={fullscreen ? '退出全屏预览' : '全屏预览'} title={fullscreen ? '退出全屏预览' : '全屏预览'}
-            className="workspace-icon-button ml-auto" onClick={() => void toggleFullscreen()}>
-            {fullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-          </button>
-        </footer>
+              versionsDisabled={!page?.versions.length} onShowVersions={() => void showDialog(setShowVersions)} onShowPageInfo={() => void showDialog(setShowPageInfo)} />
+          </>}
+          banner={(selecting || !!selections.length) && <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent/5 px-5 py-2 text-xs text-accent">
+            <span className="min-w-0 flex-1">{selections.length ? `已选 ${editTargets.length} 页 · ${selections.length} 处，可继续框选或切页添加，然后在聊天框输入修改要求。` : '拖动框选内容，可连续选择多处，也可切页继续添加。'}</span>
+            {!!currentSelections.length && <button type="button" disabled={busy} onClick={() => { setSelections((items) => items.filter((item) => item.pageId !== page?.id)); setSelectionError(undefined) }}>清除本页</button>}
+            {!!selections.length && <button type="button" disabled={busy} onClick={() => { setSelections([]); setSelectionError(undefined) }}>清空全部</button>}
+            {selectionError && <p role="alert" className="w-full text-negative">{selectionError}</p>}
+          </div>}
+          stageFallback={deck.isError && !state ? <div role="alert" className="max-w-md p-6 text-center">
+            <p className="text-sm text-negative">页面加载失败，请重试。</p>
+            <button type="button" disabled={deck.isFetching} onClick={() => void deck.refetch()}
+              className="mt-3 text-sm text-accent hover:underline disabled:opacity-50">{deck.isFetching ? '正在重试…' : '重试加载'}</button>
+          </div> : deck.isPending ? <Loader2 aria-label="正在加载页面" className="size-6 animate-spin text-ink-muted" /> : undefined}
+          emptyState={<div className="max-w-md p-6 text-center">
+            <ImageIcon className="mx-auto mb-4 size-9 text-ink-muted" /><h2 className="text-lg font-semibold">大纲已确认</h2>
+            <p className="mt-3 text-sm leading-7 text-ink-muted">{sampleNeeded ? '点击「生成代表样张」，先查看一页内容页的风格与文字效果。' : '点击「生成 PPT」，按已选风格生成整份图片式幻灯片。'}</p>
+          </div>}
+          notesOpen={showNotes} notesDisabled={!page || !hasStarted} notesChanged={!!page && notes !== page.speaker_notes}
+          onToggleNotes={() => setShowNotes(!showNotes)}
+          notesPanel={showNotes && page && <ImageDeckNotes page={page} notes={notes} disabled={busy || !page.versions.length}
+            canSave={canSaveNotes} saving={action.isPending} onChange={(value) => setNotesDrafts((drafts) => ({ ...drafts, [notesKey]: value }))}
+            onSave={saveNotes} onClose={() => setShowNotes(false)} />} />
       </WorkspaceLayout>
       {confirmationRun && (confirmationRun.status === 'waiting_user' || !!confirmationRun.pending_image_decisions) && <ConversationProcessPanel title="确认生图重发" description="以下生图请求未能确认结果，请逐项决定是否重发。" onClose={() => setConfirmationRunId(null)}>
         <AgentRunDetails key={confirmationRun.id} projectId={project.id} run={confirmationRun} confirmationsOnly

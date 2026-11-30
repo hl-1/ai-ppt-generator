@@ -67,6 +67,7 @@ class RunRequest(BaseModel):
     conversion_target: Literal["docx", "pdf"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    route_token: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("instruction")
     @classmethod

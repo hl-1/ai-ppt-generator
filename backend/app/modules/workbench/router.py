@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import UTC, datetime
 from typing import Literal
@@ -8,10 +9,216 @@ from sqlalchemy import select
 
 from app.modules.projects.router import CurrentUser, QueueDep, SessionDep
 from app.modules.workbench import service
+from app.modules.workbench.intent import IntentRequest
 from app.modules.workbench.models import WorkbenchConversation, WorkbenchTask
 from app.modules.workbench.naming import conversation_sources, enqueue_title, metadata
 
 router = APIRouter(prefix="/workbench", tags=["workbench"])
+
+
+@router.post("/route")
+async def resolve_request(body: IntentRequest, session: SessionDep, current_user: CurrentUser):
+    submitted_at = datetime.now(UTC)
+    from app.modules.documents.models import DocumentFile, DocumentRun
+    from app.modules.workbench.intent import resolve_intent, ticket
+
+    files = list(
+        await session.scalars(
+            select(DocumentFile).where(
+                DocumentFile.user_id == current_user.id,
+                DocumentFile.id.in_(body.file_ids),
+            )
+        )
+    )
+    if len(files) != len(set(body.file_ids)):
+        raise HTTPException(404, "输入文件不存在")
+    history = []
+    if body.workbench_conversation_id:
+        await service.owned_conversation(session, current_user.id, body.workbench_conversation_id)
+        rows = list(
+            await session.scalars(
+                select(DocumentRun)
+                .join(
+                    WorkbenchTask,
+                    WorkbenchTask.source_id == DocumentRun.id,
+                )
+                .where(
+                    DocumentRun.user_id == current_user.id,
+                    WorkbenchTask.conversation_id == body.workbench_conversation_id,
+                    WorkbenchTask.source_kind == "document",
+                )
+                .order_by(DocumentRun.created_at.desc())
+                .limit(4)
+            )
+        )
+        history = [
+            {
+                "instruction": row.request.get("instruction", ""),
+                "answer": row.result.get("message", "")[:3000],
+            }
+            for row in reversed(rows)
+        ]
+    if body.context_task_ids:
+        if not body.workbench_conversation_id:
+            raise HTTPException(422, "请先选择参考任务所属的对话")
+        await service.context_text(
+            session, current_user.id, body.workbench_conversation_id, body.context_task_ids
+        )
+    from app.infrastructure.llm.errors import (
+        InvalidModelOutputError,
+        LLMNotConfiguredError,
+        LLMUnavailableError,
+    )
+
+    try:
+        async with asyncio.timeout(45):
+            result = await resolve_intent(
+                body, [{"name": f.filename, "format": f.format} for f in files], history
+            )
+    except (
+        TimeoutError,
+        LLMNotConfiguredError,
+        LLMUnavailableError,
+        InvalidModelOutputError,
+    ) as error:
+        raise HTTPException(503, "暂时无法识别请求，请重试。") from error
+    history_text = None
+    result.submitted_at = submitted_at
+    if result.history:
+        from app.modules.workbench.history import history_message, presentation_history
+
+        inventory = await presentation_history(session, current_user.id, result.history)
+        result.history_snapshot = inventory
+        history_text = history_message(inventory)
+    return {
+        **result.model_dump(mode="json"),
+        "route_token": ticket(body, result, current_user.id),
+        "history_message": history_text,
+    }
+
+
+class PresentationStart(BaseModel):
+    request_key: uuid.UUID
+    route_token: str
+    method: str
+
+
+@router.post("/presentations", status_code=201)
+async def start_presentation(
+    body: PresentationStart, session: SessionDep, current_user: CurrentUser
+):
+    from app.modules.projects.models import Project
+    from app.modules.projects.schemas import ProjectCreate, ProjectDetail, TextSourceCreate
+    from app.modules.projects.sources import add_text_source
+    from app.modules.workbench.intent import read_ticket, signature
+
+    request, intent = read_ticket(body.route_token, current_user.id)
+    if intent.action != "create-presentation" or body.method != "native":
+        raise HTTPException(422, "当前请求不适用于原生制作入口")
+    if intent.method and intent.method != body.method:
+        raise HTTPException(409, "制作方式与原始请求不一致")
+    await session.refresh(current_user, with_for_update=True)
+    project = await session.scalar(
+        select(Project).where(
+            Project.user_id == current_user.id,
+            Project.skill_session["request_key"].astext == str(body.request_key),
+        )
+    )
+    if project:
+        if project.skill_session.get("start_hash") != signature(request):
+            raise HTTPException(409, "请求标识已用于其他内容")
+    else:
+        project = Project(
+            user_id=current_user.id,
+            title_state={"automatic": True},
+            **ProjectCreate(
+                title=request.instruction[:100] or "新建演示文稿",
+                page_count_mode="auto",
+                discuss_before_outline=True,
+            ).model_dump(exclude={"auto_title", "discuss_before_outline"}),
+        )
+        project.outline_proposal = {"required": True}
+        project.skill_session = {
+            "request_key": str(body.request_key),
+            "start_hash": signature(request),
+            "resolved_intent": intent.model_dump(mode="json"),
+        }
+        session.add(project)
+        await session.flush()
+        await service.bind_source(
+            session, current_user.id, "project", project, request.workbench_conversation_id
+        )
+        if request.instruction:
+            await add_text_source(
+                session,
+                project,
+                TextSourceCreate(
+                    kind="topic",
+                    content=(
+                        f"{request.clarification_context}\n当前补充：{request.instruction}"
+                        if request.clarification_context
+                        else request.instruction
+                    ),
+                ),
+                commit=False,
+            )
+        await session.commit()
+    if not project.skill_session.get("intake_complete"):
+        await attach_request_sources(session, current_user.id, project, request, intent)
+        project.skill_session = {**project.skill_session, "intake_complete": True}
+        await session.commit()
+    await session.refresh(project)
+    return ProjectDetail.model_validate(project)
+
+
+async def attach_request_sources(session, user_id, project, request, intent):
+    from app.infrastructure.storage import get_storage
+    from app.modules.documents.models import DocumentFile
+    from app.modules.documents.storage import file_key
+    from app.modules.projects.schemas import TextSourceCreate
+    from app.modules.projects.sources import add_document_source, add_text_source
+
+    files = list(
+        await session.scalars(
+            select(DocumentFile).where(
+                DocumentFile.user_id == user_id, DocumentFile.id.in_(request.file_ids)
+            )
+        )
+    )
+    if len(files) != len(set(request.file_ids)):
+        raise HTTPException(404, "输入文件不存在")
+    for file in files:
+        data = get_storage().load(file_key(user_id, file.id))
+        await add_document_source(session, project, file.filename, None, data)
+    references = []
+    if request.context_task_ids:
+        from app.modules.workbench.service import task_link
+
+        link = await task_link(session, "project", project.id)
+        references.append(
+            await service.context_text(
+                session, user_id, link.conversation_id, request.context_task_ids
+            )
+        )
+    if intent.history:
+        from app.modules.workbench.history import history_message, presentation_history
+
+        references.append(
+            history_message(
+                intent.history_snapshot
+                or await presentation_history(session, user_id, intent.history)
+            )
+        )
+    if references:
+        await session.refresh(project, attribute_names=["sources"])
+        content = "以下是本轮查询及用户选择的参考数据：\n" + "\n".join(references)
+        from app.modules.projects.ingest.plain import PlainTextParser
+
+        sections = [
+            section.model_dump() for section in PlainTextParser().parse(content.encode()).sections
+        ]
+        if not any(source.sections == sections for source in project.sources):
+            await add_text_source(session, project, TextSourceCreate(kind="text", content=content))
 
 
 @router.get("/capabilities")

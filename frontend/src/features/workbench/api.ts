@@ -3,6 +3,25 @@ import type { DocumentRun } from '@/features/documents/api'
 import type { AgentRun } from '@/features/agents/api'
 import type { RagResult } from '@/features/knowledge/api'
 
+export interface PresentationHistoryItem {
+  id: string; kind: 'project' | 'file'; name: string; href: string;
+  method: string; status: string; versions: number; created_at: string;
+  file_id?: string; run_id?: string;
+}
+export interface PresentationHistory {
+  items: PresentationHistoryItem[]; project_count: number; file_count: number; version_count: number;
+}
+
+export interface IntentInput {
+  instruction: string; file_ids: string[]; plugin: string; selected_skill?: string;
+  explicit_command?: boolean; workbench_conversation_id?: string; context_task_ids?: string[];
+  clarification_context?: string;
+}
+export interface ResolvedIntent {
+  action: 'message' | 'history' | 'create-presentation' | 'clarify';
+  method?: string | null; route_token: string; clarification?: string; history_message?: string;
+}
+
 export interface ProjectTaskResult {
   id: string; title: string; status: string; skill: string; phase?: string;
   run?: AgentRun; message: string;
@@ -23,6 +42,7 @@ export interface WorkbenchHistory extends ConversationMetadata {
   sources: { kind: WorkbenchTask['kind']; id: string }[];
 }
 export const workbenchApi = {
+  route: (body: IntentInput) => request<ResolvedIntent>('/workbench/route', { method: 'POST', body: JSON.stringify(body) }),
   update: (id: string, patch: { title?: string; pinned?: boolean; is_unread?: boolean }) => request<ConversationMetadata>(`/workbench/conversations/${id}`, {
     method: 'PATCH', body: JSON.stringify(patch),
   }),

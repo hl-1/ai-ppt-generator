@@ -24,6 +24,7 @@ router = APIRouter(tags=["skills"])
 
 
 class SkillStart(BaseModel):
+    route_token: str | None = None
     knowledge: KnowledgeOptions | None = Field(default=None, exclude_if=lambda value: value is None)
     skill: PresentationSkill
     request_key: str = Field(min_length=1, max_length=100)
@@ -107,6 +108,19 @@ def start_options(body: SkillStart):
 
 @router.post("/skill-sessions", response_model=ProjectDetail, status_code=201)
 async def start_skill(body: SkillStart, session: SessionDep, current_user: CurrentUser):
+    routed = intent = None
+    if body.route_token:
+        from app.modules.workbench.intent import read_ticket
+
+        routed, intent = read_ticket(body.route_token, current_user.id)
+        if (
+            intent.action != "create-presentation"
+            or routed.instruction != body.instruction
+            or routed.workbench_conversation_id != body.workbench_conversation_id
+            or routed.context_task_ids != body.context_task_ids
+            or (intent.method and intent.method != body.skill)
+        ):
+            raise HTTPException(409, "制作请求与路由结果不一致")
     # Serializing this user's starts makes network retries return the same project.
     await session.refresh(current_user, with_for_update=True)
     old = await session.scalar(
@@ -115,10 +129,15 @@ async def start_skill(body: SkillStart, session: SessionDep, current_user: Curre
             Project.skill_session["request_key"].astext == body.request_key,
         )
     )
-    signature = fingerprint(body.model_dump())
+    signature = fingerprint(body.model_dump(exclude={"route_token"}))
     if old:
         if old.skill_session.get("start_hash") != signature:
             raise HTTPException(409, "请求标识已用于其他 Skill 或内容")
+        if routed:
+            from app.modules.workbench.router import attach_request_sources
+
+            await attach_request_sources(session, current_user.id, old, routed, intent)
+            await session.refresh(old)
         return old
     instruction = body.instruction.strip()
     auto_generate, page_count, style = start_options(body)
@@ -132,6 +151,8 @@ async def start_skill(body: SkillStart, session: SessionDep, current_user: Curre
         "replies": {},
         "messages": [],
     }
+    if intent:
+        state["resolved_intent"] = intent.model_dump(mode="json")
     message(state, "user", f"/{body.skill}" + (f" {instruction}" if instruction else ""))
     message(state, "assistant", f"已启用 {body.skill} skill。我们先确认制作要求。")
     ask(state, "style" if instruction else "material")
@@ -176,11 +197,24 @@ async def start_skill(body: SkillStart, session: SessionDep, current_user: Curre
         message(state, "assistant", f"自动制作 {page_count} 页，材料接收后开始生成。")
         project.skill_session = copy.deepcopy(state)
     if instruction:
+        source_instruction = (
+            f"{routed.clarification_context}\n当前补充：{instruction}"
+            if routed and routed.clarification_context
+            else instruction
+        )
         await add_text_source(
-            session, project, TextSourceCreate(kind="text", content=instruction), commit=False
+            session,
+            project,
+            TextSourceCreate(kind="text", content=source_instruction),
+            commit=False,
         )
     await session.commit()
     await session.refresh(project)
+    if routed:
+        from app.modules.workbench.router import attach_request_sources
+
+        await attach_request_sources(session, current_user.id, project, routed, intent)
+        await session.refresh(project)
     return project
 
 

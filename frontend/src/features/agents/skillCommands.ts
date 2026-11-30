@@ -30,9 +30,9 @@ export function parseSkillCommand(
   return { skill: match[1], instruction: (match[2] ?? '').trim() }
 }
 
-export function matchingSkills(
+export function matchingSkills<T extends PresentationSkill>(
   value: string,
-  skills: readonly PresentationSkill[],
+  skills: readonly T[],
   cursor = value.length,
 ) {
   const match = value.slice(0, cursor).trimStart().match(/^\/([^\s]*)$/)

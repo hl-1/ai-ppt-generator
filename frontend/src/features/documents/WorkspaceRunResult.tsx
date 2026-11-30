@@ -13,8 +13,10 @@ import { cn } from '@/lib/utils'
 import { artifactLink, type WorkspaceArtifact } from './workspaceArtifacts'
 import { artifactNames, remarkArtifactNames } from './remarkArtifactNames'
 import { remarkPrivateKnowledgeRefs } from '@/features/knowledge/remarkPrivateKnowledgeRefs'
+import { historyPreviewItem } from '@/features/workbench/historyLinks'
+import type { PresentationHistoryItem } from '@/features/workbench/api'
 
-export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, linkableArtifacts, removedArtifacts, artifactHref, onRollback, actionBusy, rollbackRun, onCompare, onUndo, runs, undoPending, undoError }: {
+export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancelling, onCancel, onOpenArtifact, onOpenHistoryItem, linkableArtifacts, removedArtifacts, artifactHref, onRollback, actionBusy, rollbackRun, onCompare, onUndo, runs, undoPending, undoError }: {
   run: DocumentRun; cancelling: boolean; onCancel: () => void;
   onRollback: () => void; actionBusy: boolean; rollbackRun?: DocumentRun;
   onCompare: (change: FileChange) => void; onUndo: (change: FileChange) => void;
@@ -22,6 +24,7 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
   artifacts: WorkspaceArtifact[]; selectedArtifact?: string; onOpenArtifact: (artifact: WorkspaceArtifact, line?: number) => void;
   linkableArtifacts: WorkspaceArtifact[]; removedArtifacts: WorkspaceArtifact[];
   artifactHref: (artifact: WorkspaceArtifact, line?: number) => string;
+  onOpenHistoryItem?: (item: PresentationHistoryItem) => void;
 }) {
   const candidates = [...artifacts, ...linkableArtifacts]
   const names = artifactNames(artifacts, linkableArtifacts, removedArtifacts)
@@ -63,6 +66,12 @@ export function WorkspaceRunResult({ run, artifacts, selectedArtifact, cancellin
         urlTransform={(url) => linkedArtifact(url) || artifactLink(url, removedArtifacts) ? url : defaultUrlTransform(url)} components={{
         img: ({ alt }) => <span>{alt}</span>,
         a: ({ href, children }) => {
+          const historical = historyPreviewItem(href, run.result.history?.items)
+          if (historical && onOpenHistoryItem) return <a href={href} aria-controls="workspace-preview"
+            className="workspace-file-reference" title={`预览 ${historical.name}`}
+            onClick={(event) => { event.preventDefault(); onOpenHistoryItem(historical) }}>
+            <FileText aria-hidden="true" className="workspace-file-reference-icon" />{children}
+          </a>
           const link = linkedArtifact(href)
           if (link) return <a {...fileLink(link.artifact, link.line)} className="workspace-file-reference"
             title={link.artifact.localPath ?? link.artifact.filename}>

@@ -8,7 +8,7 @@ import { ConversationQuestion, type ConversationQuestionSpec } from '@/component
 import { FileChangePreview } from '@/features/documents/FileChangePreview'
 import { ConversationComposer } from '@/components/ConversationComposer'
 import { ConversationLog } from '@/components/ConversationLog'
-import { useGenerationMethods } from '@/features/image-decks/api'
+import { useCallableSkills, usePresentationMethods } from '@/features/agents/capabilities'
 import { parseSkillCommand } from '@/features/agents/skillCommands'
 import { clearConversationSeed, useConversationSeed } from '@/features/agents/newConversationSeed'
 import type { ProjectDetail } from '@/features/projects/types'
@@ -23,7 +23,8 @@ import { WorkspaceFilePreview } from '@/features/documents/WorkspaceFilePreview'
 import { workspaceArtifactHref, workspaceArtifacts, type WorkspaceArtifact } from '@/features/documents/workspaceArtifacts'
 import { useWorkspaceConversation } from '@/features/documents/useWorkspaceConversation'
 import { workspaceAgents, workspacePlugins, type WorkspacePlugin } from '@/features/documents/plugins'
-import { workbenchApi } from '@/features/workbench/api'
+import { workbenchApi, type IntentInput, type ResolvedIntent, type PresentationHistoryItem } from '@/features/workbench/api'
+import { HistoryPreview } from '@/features/workbench/HistoryPreview'
 import { WorkbenchTaskResult } from '@/features/workbench/WorkbenchTaskResult'
 import { KnowledgeScopePicker } from '@/features/workbench/KnowledgeScopePicker'
 import { knowledgeApi } from '@/features/knowledge/api'
@@ -43,7 +44,8 @@ export default function CreatePage() {
   const workspace = useWorkspaceConversation(thread, batchId, conversationId)
   const capability = useQuery({ queryKey: ['local-files-capability'], queryFn: documentApi.localCapability })
   const [permission, setPermission] = useState<LocalPermission>('ask')
-  const catalog = useGenerationMethods()
+  const catalog = useCallableSkills()
+  const methods = usePresentationMethods()
   const skills = catalog.data ?? []
   const seed = useConversationSeed()
   const [draft, setDraft] = useState(seed?.instruction ?? '')
@@ -61,6 +63,7 @@ export default function CreatePage() {
   const [previewSelection, setPreviewSelection] = useState<{ scope: string; artifactKey: string; line?: number }>()
   const [changeSelection, setChangeSelection] = useState<{ scope: string; runId: string; change: FileChange }>()
   const [versionSelection, setVersionSelection] = useState<{ scope: string; artifact: WorkspaceArtifact }>()
+  const [historySelection, setHistorySelection] = useState<{ scope: string; item: PresentationHistoryItem }>()
   const seenUndo = useRef(new Set<string>())
   const [paneRequest, setPaneRequest] = useState<{ pane: 'preview'; key: number }>()
   const draftInput = useRef<HTMLTextAreaElement>(null)
@@ -68,13 +71,15 @@ export default function CreatePage() {
   const [chooseSkill, setChooseSkill] = useState(false)
   const pending = useRef<{ key: string; command: string; submittedAt: string } | null>(null)
   const created = useRef<ProjectDetail | null>(null)
-  const uploaded = useRef(new Set<File>())
+  const [routed, setRouted] = useState<{ input: IntentInput; result: ResolvedIntent }>()
+  const [clarification, setClarification] = useState('')
+  const routeCache = useRef<{ signature: string; result: ResolvedIntent } | undefined>(undefined)
   const seedId = seed?.id
   useEffect(() => { clearConversationSeed(seedId) }, [seedId])
   const currentConversation = async () => conversationId ?? (thread
     ? (await workbenchApi.resolve('document', thread)).conversation_id
     : undefined)
-  const clearInput = () => { setDraft(''); setFiles([]); setPicks([]); setContextTasks([]); setTemplate(undefined); setTemplatesOpen(false) }
+  const clearInput = () => { routeCache.current = undefined; setRouted(undefined); setClarification(''); setChooseSkill(false); setDraft(''); setFiles([]); setPicks([]); setContextTasks([]); setTemplate(undefined); setTemplatesOpen(false) }
   const refreshTimeline = () => {
     void cache.invalidateQueries({ queryKey: ['workbench-conversation'] })
     void cache.invalidateQueries({ queryKey: ['workbench-history'] })
@@ -95,55 +100,74 @@ export default function CreatePage() {
   })
 
   const start = useMutation({
-    mutationFn: async (selection: { skill: string; instruction: string }) => {
-      const command = JSON.stringify([selection, conversationId, contextTasks])
+    mutationFn: async (selection: { skill: string; input: IntentInput; result: ResolvedIntent }) => {
+      const command = JSON.stringify([selection.skill, selection.input])
       if (pending.current?.command !== command) {
         pending.current = { key: crypto.randomUUID(), command, submittedAt: new Date().toISOString() }
         created.current = null
-        uploaded.current.clear()
       }
-      let project = created.current
-      if (!project) {
-        project = await request<ProjectDetail>('/skill-sessions', {
-          method: 'POST', body: JSON.stringify({ ...selection, request_key: pending.current.key, submitted_at: selection.instruction || files.length ? pending.current.submittedAt : undefined,
-            workbench_conversation_id: await currentConversation(), context_task_ids: contextTasks }),
+      const project = selection.skill === 'native'
+        ? await request<ProjectDetail>('/workbench/presentations', {
+          method: 'POST', body: JSON.stringify({ request_key: pending.current.key, route_token: selection.result.route_token, method: 'native' }),
         })
-        created.current = project
-      }
-      const waiting = files.filter((file) => !uploaded.current.has(file))
-      const upload = async () => {
-        for (let file = waiting.shift(); file; file = waiting.shift()) {
-          const form = new FormData()
-          form.append('file', file)
-          await request(`/projects/${project.id}/sources/upload`, { method: 'POST', body: form })
-          uploaded.current.add(file)
-        }
-      }
-      const results = await Promise.allSettled(Array.from({ length: Math.min(3, waiting.length) }, upload))
-      const failed = results.find((result) => result.status === 'rejected')
-      if (failed?.status === 'rejected') throw failed.reason
-      if (project.skill_session.phase === 'receiving') {
-        return request<ProjectDetail>(`/projects/${project.id}/skill-session/submit`, { method: 'POST' })
-      }
-      if (files.length && project.skill_session.phase === 'material') {
-        project = await request<ProjectDetail>(`/projects/${project.id}/skill-session/reply`, {
-          method: 'POST', body: JSON.stringify({ request_key: `${pending.current.key}:files`, revision: project.skill_session.revision, value: '__uploaded__' }),
+        : await request<ProjectDetail>('/skill-sessions', {
+          method: 'POST', body: JSON.stringify({
+            skill: selection.skill, instruction: selection.input.instruction,
+            request_key: pending.current.key, route_token: selection.result.route_token,
+            workbench_conversation_id: selection.input.workbench_conversation_id,
+            context_task_ids: selection.input.context_task_ids ?? [],
+          }),
         })
-      }
+      created.current = project
       return project
     },
     onSuccess: (project) => {
+      clearInput()
       cache.setQueryData(['projects', project.id], project)
       void cache.invalidateQueries({ queryKey: ['projects'] })
       refreshTimeline()
       navigate(`/projects/${project.id}`)
     },
   })
+  const route = useMutation({
+    mutationFn: async () => {
+      const typed = !plugin && parseSkillCommand(draft, skills)
+      const skillId = typed ? typed.skill : selectedSkill
+      const entry = skills.find((item) => item.id === skillId)
+      if (skillId && (!entry || !entry.available)) throw new Error(entry?.unavailable_reason ?? '所选 Skill 暂不可用，请刷新或移除选择。')
+      const instruction = typed ? typed.instruction : draft.trim()
+      const submittedInstruction = instruction || (files.length || picks.length ? '阅读这些文件并概括内容。' : '')
+      const fileIds = await workspace.prepareFileIds(instruction, files, picks)
+      const selectedPlugin = plugin ?? (entry?.invocation?.plugin === 'local-files' ? 'local-files' : undefined)
+      const input: IntentInput = {
+        instruction: submittedInstruction, file_ids: fileIds, plugin: selectedPlugin ?? 'auto', selected_skill: skillId,
+        explicit_command: !!typed, workbench_conversation_id: await currentConversation(), context_task_ids: contextTasks,
+        clarification_context: routed && routed.input.instruction !== submittedInstruction && ['clarify', 'create-presentation'].includes(routed.result.action)
+          ? `此前请求：${routed.input.instruction}\n待补充事项：${routed.result.clarification ?? '选择演示文稿制作方式'}\n本轮输入为当前最新要求。`.slice(0, 8000)
+          : undefined,
+      }
+      const signature = JSON.stringify(input)
+      const result = routeCache.current?.signature === signature
+        ? routeCache.current.result : await workbenchApi.route(input)
+      routeCache.current = { signature, result }
+      setRouted({ input, result })
+      if (result.action === 'clarify') {
+        setClarification(result.clarification ?? '请补充具体要求。')
+      } else if (result.action === 'create-presentation') {
+        if (result.method) start.mutate({ skill: result.method, input, result })
+        else setChooseSkill(true)
+      } else {
+        await workspace.send.mutateAsync({ instruction: submittedInstruction, files: [], picks: [], plugin: selectedPlugin,
+          permission, contextTaskIds: contextTasks, preparedFileIds: fileIds, routeToken: result.route_token,
+        }, { onSuccess: clearInput })
+      }
+    },
+  })
   const recentBatches = useQuery({ queryKey: ['workspace-batches'], queryFn: documentApi.batches, enabled: batchMode })
   const batch = workspace.batch.data
   const running = !!workspace.turns.data?.some(activeDocumentRun) || !!batch?.runs.some(activeDocumentRun)
     || !!workspace.timeline.data?.tasks.some((task) => ['queued', 'running', 'waiting_dependencies'].includes(task.status))
-  const busy = start.isPending || askKnowledge.isPending || workspace.send.isPending || workspace.sendBatch.isPending || workspace.decision.isPending || workspace.rollback.isPending || workspace.answer.isPending || workspace.undo.isPending
+  const busy = route.isPending || start.isPending || askKnowledge.isPending || workspace.send.isPending || workspace.sendBatch.isPending || workspace.decision.isPending || workspace.rollback.isPending || workspace.answer.isPending || workspace.undo.isPending
   const localRoot = capability.data?.enabled ? capability.data.root : null
   const turns = useMemo(() => batchId ? batch?.runs ?? [] : workspace.turns.data ?? [], [batchId, batch?.runs, workspace.turns.data])
   const waitingRun = turns.find((run) => run.status === 'waiting_user') ?? turns.find((run) =>
@@ -193,6 +217,7 @@ export default function CreatePage() {
   const artifacts = versionSelection?.scope === previewScope && !baseArtifacts.some((item) => item.key === versionSelection.artifact.key)
     ? [...baseArtifacts, versionSelection.artifact] : baseArtifacts
   const selectedChange = changeSelection?.scope === previewScope ? changeSelection : undefined
+  const selectedHistory = historySelection?.scope === previewScope ? historySelection.item : undefined
   const linkedArtifactRemoved = removedArtifacts.some((item) => item.key === linkedArtifactKey)
   const selectedArtifact = (
     previewSelection?.scope === previewScope
@@ -204,7 +229,7 @@ export default function CreatePage() {
   const previewLine = previewSelection?.scope === previewScope && previewSelection.artifactKey === selectedArtifact?.key
     ? previewSelection.line : selectedArtifact?.key === linkedArtifactKey ? linkedLine : undefined
   const linkRequestedPane = useMemo(() => linkedArtifactKey ? { pane: 'preview' as const, key: 0 } : undefined, [linkedArtifactKey])
-  const previewAvailable = !!(batchId || (plugin && plugin !== 'knowledge') || pandoc || template || files.length || picks.length || artifacts.length || linkedArtifactRemoved ||
+  const previewAvailable = !!(selectedHistory || batchId || (plugin && plugin !== 'knowledge') || pandoc || template || files.length || picks.length || artifacts.length || linkedArtifactRemoved ||
     turns.some((run) => run.request.file_ids.length || run.request.template_id ||
       (run.result.agent && run.result.agent !== 'text-assistant') ||
       (run.request.plugin && run.request.plugin !== 'auto') ||
@@ -238,24 +263,12 @@ export default function CreatePage() {
       })
       return
     }
-    const typedCommand = !plugin && parseSkillCommand(draft, skills)
-    const wantsDeck = !plugin && !selectedSkill && !files.some((file) => /\.pptx$/i.test(file.name))
-      && /(?:制作|生成|做|新建|创建|create|make).{0,20}(?:PPT\b|演示文稿|幻灯片|presentation)/i.test(draft)
-    if (typedCommand) {
-      start.mutate(typedCommand)
-    } else if (selectedSkill && skills.some(({ id }) => id === selectedSkill)) {
-      start.mutate({ skill: selectedSkill, instruction: draft.trim() })
-    } else if (wantsDeck) {
-      setChooseSkill(true)
-    } else if (plugin === 'presentations' && !files.length && !picks.length
-      && /(?:制作|生成|做|新建|创建|create|make)/i.test(draft)
-      && skills.some((item) => item.id === 'codex-ppt')) {
-      start.mutate({ skill: 'codex-ppt', instruction: draft.trim() })
-    } else {
-      workspace.send.mutate({ instruction: draft.trim(), files, picks, plugin, template, permission, contextTaskIds: contextTasks }, {
-        onSuccess: clearInput,
-      })
-    }
+    setChooseSkill(false)
+    setClarification('')
+    if (template) {
+      workspace.send.mutate({ instruction: draft.trim(), files, picks, plugin, template, permission, contextTaskIds: contextTasks }, { onSuccess: clearInput })
+    } else route.mutate()
+
   }
 
   const onDownload = (id: string, name: string) => {
@@ -269,12 +282,14 @@ export default function CreatePage() {
     requestAnimationFrame(() => draftInput.current?.focus())
   }
   const onOpenArtifact = (artifact: WorkspaceArtifact, line?: number) => {
+    setHistorySelection(undefined)
     setDownloadError('')
     setChangeSelection(undefined)
     setPreviewSelection({ scope: previewScope, artifactKey: artifact.key, line })
     setPaneRequest((current) => ({ pane: 'preview', key: (current?.key ?? 0) + 1 }))
   }
   const onCompare = (runId: string, change: FileChange) => {
+    setHistorySelection(undefined)
     const artifact = artifacts.find((item) => item.fileId === change.after_file_id)
     if (artifact) setPreviewSelection({ scope: previewScope, artifactKey: artifact.key })
     setChangeSelection({ scope: previewScope, runId, change })
@@ -294,12 +309,12 @@ export default function CreatePage() {
     }
   }, [workspace.undo.data?.id, workspace.rollback.data?.id, turns, previewScope])
   const sendError = workspace.send.error || workspace.sendBatch.error
-  const messageError = start.error || askKnowledge.error || sendError || workspace.turns.error || workspace.cancel.error || workspace.batch.error || workspace.cancelBatch.error || workspace.decision.error || workspace.rollback.error || workspace.undo.error || workspace.answer.error
-  const showWelcome = !conversationId && !thread && !batchId && !chooseSkill && !start.isError && !sendError
+  const messageError = route.error || start.error || askKnowledge.error || sendError || workspace.turns.error || workspace.cancel.error || workspace.batch.error || workspace.cancelBatch.error || workspace.decision.error || workspace.rollback.error || workspace.undo.error || workspace.answer.error
+  const showWelcome = !conversationId && !thread && !batchId && !chooseSkill && !route.isPending && !start.isError && !sendError
   const timelineEntries = workspace.timeline.data?.tasks ?? turns.map((run) => ({ id: run.id, kind: 'document' as const, data: run }))
   return <WorkspaceLayout previewAvailable={previewAvailable} previewLabel="文件工作区" paneRequest={paneRequest ?? linkRequestedPane} chat={<>
     <ConversationHeader title={batchId ? '批量处理文件' : conversationTitle || '新建对话'} showStatus={false} badge={null} busy={busy || running}
-      detail={start.isPending ? '正在启动 Skill…' : undefined} error={!!messageError} />
+      detail={route.isPending ? '正在理解请求…' : start.isPending ? '正在准备演示文稿…' : undefined} error={!!messageError} />
     <ConversationLog projectId={conversationId ?? batchId ?? turns[0]?.request.conversation_id ?? thread ?? 'new'} className="create-conversation-scroll">
       <div className="mx-auto w-full max-w-3xl">
         {showWelcome && <div className="create-conversation-welcome">
@@ -346,6 +361,10 @@ export default function CreatePage() {
             </div>
             <AssistantMessage author={workspaceAgents[run.result.agent ?? run.events.find((event) => event.agent)?.agent ?? ''] ?? 'AI 助手'}>
               <WorkspaceRunResult run={run} onCancel={() => workspace.cancel.mutate(run.id)}
+                onOpenHistoryItem={(item) => {
+                  setHistorySelection({ scope: previewScope, item }); setChangeSelection(undefined)
+                  setPaneRequest((current) => ({ pane: 'preview', key: (current?.key ?? 0) + 1 }))
+                }}
                 cancelling={workspace.cancel.isPending}
                 artifacts={artifactsByRun.get(run.id) ?? []} selectedArtifact={selectedArtifact?.key} onOpenArtifact={onOpenArtifact}
                 linkableArtifacts={artifacts} removedArtifacts={removedArtifacts}
@@ -360,11 +379,21 @@ export default function CreatePage() {
             </AssistantMessage>
           </section>})}
         </div>}
-        {chooseSkill && <div className="space-y-5 py-6">
-          {draft.trim() && <div className="flex justify-end"><p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{draft}</p></div>}
+        {clarification && <AssistantMessage><p>{clarification}</p></AssistantMessage>}
+        {chooseSkill && routed && <div className="space-y-4 py-6">
+          <div className="flex justify-end"><p className="max-w-[94%] whitespace-pre-wrap rounded-xl bg-surface-soft px-3.5 py-2.5 text-[15px] leading-6">{routed.input.instruction}</p></div>
           <AssistantMessage>
-            <p>请在下方选择演示文稿制作方式。</p>
+            {routed.result.history_message && <p className="whitespace-pre-wrap">{routed.result.history_message}</p>}
+            <p>请选择演示文稿制作方式，也可以继续输入补充或纠正要求。</p>
           </AssistantMessage>
+          {methods.isPending && <p role="status">正在加载制作方式…</p>}
+          {methods.isError && <button type="button" onClick={() => void methods.refetch()}>加载失败，点击重试</button>}
+          <div className="flex flex-wrap gap-3">{methods.data?.map((method) => <button type="button" key={method.id}
+            disabled={busy || running} className="max-w-xs rounded-xl border border-line px-4 py-3 text-left hover:bg-surface-soft disabled:opacity-40"
+            onClick={() => start.mutate({ skill: method.id, ...routed })}>
+            <span className="block font-semibold">{method.name}</span><span className="mt-1 block text-sm text-ink-muted">{method.description}</span>
+          </button>)}</div>
+          <button type="button" disabled={busy} className="text-sm text-ink-muted hover:underline" onClick={() => { setChooseSkill(false); setRouted(undefined); routeCache.current = undefined }}>取消制作</button>
         </div>}
         {messageError && <div className="py-5">
           <p role="alert" className="text-sm text-negative">{errorMessage(messageError, sendError?.message || undefined)}</p>
@@ -379,11 +408,7 @@ export default function CreatePage() {
         if (waitingAction?.state === 'pending') workspace.decision.mutate({ id: waitingRun.id, approve: value.option_id === 'approve' })
         else if (waitingRun.result.pending_input?.question_id) workspace.answer.mutate({ id: waitingRun.id, question: pendingQuestion, value })
         else workspace.send.mutate({ instruction: value.text ?? '', files: [], picks: [], replyTo: waitingRun.id })
-      }} /> : chooseSkill ? <ConversationQuestion key="choose-skill" question={{ question_id: 'choose-skill', prompt: '选择一种演示文稿制作方式',
-        options: skills.map((skill) => ({ id: skill.id, label: skill.name })),
-      }} busy={start.isPending} error={start.error ? errorMessage(start.error) : null}
-        actions={<button type="button" className="text-ink-muted hover:underline" onClick={() => setChooseSkill(false)}>返回输入</button>}
-        onSubmit={({ option_id }) => { if (option_id) start.mutate({ skill: option_id, instruction: draft.trim() }) }} /> : <ConversationComposer value={draft} onChange={setDraft} onSend={send} busy={busy} disabled={running || awaitingApproval}
+      }} /> : <ConversationComposer value={draft} onChange={(value) => { setDraft(value); setChooseSkill(false); setClarification('') }} onSend={send} busy={busy} disabled={running || awaitingApproval}
       showTextInput={!pandoc}
       filePicker={pandoc ? { ref: pandocInput, accept: pandocExtensions.join(','), multiple: false } : undefined}
       localFilesEnabled={!!localRoot && !batchMode}
@@ -500,7 +525,11 @@ export default function CreatePage() {
         : (!thread || !!workspace.latest) && (!!selectedSkill || !!draft.trim() || (!template && (files.length > 0 || picks.length > 0)))}
       sendLabel={pandoc ? '开始转换' : '发送'} />}
   </>}>
-    {previewAvailable && (selectedChange ? <FileChangePreview runId={selectedChange.runId} change={
+    {previewAvailable && (selectedHistory ? <HistoryPreview item={selectedHistory} conversationId={conversationId}
+      onDownload={onDownload} onUseFile={onUseFile} onRender={(artifact) => {
+        setHistorySelection(undefined)
+        workspace.send.mutate({ instruction: '', files: [], picks: [{ id: artifact.fileId, name: artifact.filename }], renderOnly: true })
+      }} /> : selectedChange ? <FileChangePreview runId={selectedChange.runId} change={
       turns.find((run) => run.id === selectedChange.runId)?.result.file_changes?.find((change) => change.change_id === selectedChange.change.change_id)
       ?? (selectedChange.change.local_action ? { ...selectedChange.change, local_action: turns.find((run) => run.id === selectedChange.runId)?.result.local_action ?? selectedChange.change.local_action,
         undo: { ...selectedChange.change.undo, status: turns.find((run) => run.id === selectedChange.runId)?.result.local_action?.state === 'rolled_back' ? 'done' : selectedChange.change.undo.status } } : selectedChange.change)}

@@ -1637,6 +1637,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workbench/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Request */
+        post: operations["resolve_request_api_v1_workbench_route_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workbench/presentations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Presentation */
+        post: operations["start_presentation_api_v1_workbench_presentations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workbench/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Available Capabilities */
+        get: operations["available_capabilities_api_v1_workbench_capabilities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workbench/presentation-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Available Presentation Methods */
+        get: operations["available_presentation_methods_api_v1_workbench_presentation_methods_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1667,6 +1735,98 @@ export interface components {
             block?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** IntentRequest */
+        IntentRequest: {
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
+            /** File Ids */
+            file_ids?: string[];
+            /**
+             * Plugin
+             * @default auto
+             */
+            plugin: string;
+            /** Selected Skill */
+            selected_skill?: string | null;
+            /** Clarification Context */
+            clarification_context?: string | null;
+            /**
+             * Explicit Command
+             * @default false
+             */
+            explicit_command: boolean;
+            /** Workbench Conversation Id */
+            workbench_conversation_id?: string | null;
+            /** Context Task Ids */
+            context_task_ids?: string[];
+        };
+        /** PresentationStart */
+        PresentationStart: {
+            /**
+             * Request Key
+             * Format: uuid
+             */
+            request_key: string;
+            /** Route Token */
+            route_token: string;
+            /** Method */
+            method: string;
+        };
+        /** RunRequest */
+        RunRequest: {
+            /**
+             * Request Key
+             * Format: uuid
+             */
+            request_key: string;
+            /** Mode */
+            mode: ("read" | "create" | "edit" | "convert" | "pdf" | "render") | "auto";
+            /**
+             * Plugin
+             * @default auto
+             * @enum {string}
+             */
+            plugin: "auto" | "documents" | "pdf" | "spreadsheets" | "presentations" | "local-files";
+            /**
+             * Local Permission
+             * @default ask
+             * @enum {string}
+             */
+            local_permission: "ask" | "auto" | "full";
+            knowledge?: components["schemas"]["KnowledgeOptions"] | null;
+            /**
+             * Archive To Knowledge
+             * @default false
+             */
+            archive_to_knowledge: boolean;
+            /** Save Destination */
+            save_destination?: ("workspace" | "mac" | "custom_path") | null;
+            /** Destination Path */
+            destination_path?: string | null;
+            /** Parent Run Id */
+            parent_run_id?: string | null;
+            /** Workbench Conversation Id */
+            workbench_conversation_id?: string | null;
+            /** Context Task Ids */
+            context_task_ids?: string[];
+            /** Reply To */
+            reply_to?: string | null;
+            /** Instruction */
+            instruction: string;
+            /** File Ids */
+            file_ids?: string[];
+            /** Template Id */
+            template_id?: string | null;
+            /** Template Version */
+            template_version?: number | null;
+            /** Conversion Target */
+            conversion_target?: ("docx" | "pdf") | null;
+            /** Route Token */
+            route_token?: string | null;
         };
         /** AiEditHistoryTurn */
         AiEditHistoryTurn: {
@@ -4610,6 +4770,7 @@ export interface components {
         };
         /** SkillStart */
         SkillStart: {
+            route_token?: string;
             knowledge?: components["schemas"]["KnowledgeOptions"] | null;
             /** Skill */
             skill: string;
@@ -9584,6 +9745,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_request_api_v1_workbench_route_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_presentation_api_v1_workbench_presentations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresentationStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    available_capabilities_api_v1_workbench_capabilities_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    available_presentation_methods_api_v1_workbench_presentation_methods_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

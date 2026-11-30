@@ -3,6 +3,7 @@ import { ActivityDisclosure, ActivityRows } from '@/features/agents/ExecutionAct
 import { formatActivityDuration, statusLabel, type ActivityEvent } from '@/features/agents/activity'
 import { activeDocumentRun, type DocumentRun } from './api'
 import { useActivityClock } from '@/features/agents/useActivityClock'
+import { documentElapsedSeconds } from './documentTiming'
 
 export function DocumentRunActivity({ run }: { run: DocumentRun }) {
   const active = activeDocumentRun(run)
@@ -13,7 +14,7 @@ export function DocumentRunActivity({ run }: { run: DocumentRun }) {
   const role = run.result.agent ?? run.events.find((event) => event.type === 'agent_selected')?.agent
   const finishedAt = run.result.execution_finished_at ?? run.updated_at
   const duration = finishedAt
-    ? formatActivityDuration(Math.max(0, Math.floor(((active ? now : Date.parse(finishedAt)) - Date.parse(run.created_at)) / 1000)))
+    ? formatActivityDuration(documentElapsedSeconds(run, now))
     : ''
   const failure = run.result.code ? { code: run.result.code } : undefined
 

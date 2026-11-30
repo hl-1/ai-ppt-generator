@@ -15,13 +15,9 @@ from app.infrastructure.redis.queue import close_arq_pool
 async def lifespan(_app: FastAPI):
     # 启动时预热 Redis 连接池；退出时关闭，避免连接泄漏
     get_redis()
-    import json
+    from app.core.capabilities import capabilities
 
-    from app.core.paths import SHARED_DIR
-    from app.modules.agents.skills import load_skill
-
-    for name in json.loads((SHARED_DIR / "skills/catalog.json").read_text()):
-        load_skill(name)
+    capabilities()
     yield
     await close_arq_pool()
     await close_redis()

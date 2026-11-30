@@ -4,6 +4,7 @@ import type { WorkspacePlugin } from './plugins'
 import { filenameFromDisposition, saveBlob } from '@/lib/download'
 import type { ActivityEvent } from '@/features/agents/activity'
 import type { ConversationQuestionSpec, QuestionAnswer } from '@/components/ConversationQuestion'
+import type { PresentationHistory } from '@/features/workbench/api'
 
 export type DocumentMode = 'auto' | 'read' | 'create' | 'edit' | 'convert' | 'pdf' | 'render'
 export type PandocTarget = 'docx' | 'pdf'
@@ -97,6 +98,8 @@ export interface DocumentRun {
   status: DocumentStatus
   request: {
     knowledge?: KnowledgeOptions
+    route_token?: string
+    submitted_at?: string
     mode: DocumentMode; instruction: string; file_ids: string[];
     plugin?: Exclude<WorkspacePlugin, 'knowledge'> | 'auto'; parent_run_id?: string; reply_to?: string; conversation_id?: string;
     workbench_conversation_id?: string; context_task_ids?: string[]; batch_id?: string; operation?: string;
@@ -107,6 +110,7 @@ export interface DocumentRun {
   }
   events: (Omit<ActivityEvent, 'seq'> & { seq?: number; agent?: string })[]
   result: {
+    history?: PresentationHistory
     execution_finished_at?: string
     message?: string
     agent?: string

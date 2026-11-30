@@ -119,7 +119,11 @@ async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingRe
             rendition={
                 "storage_key": archive_key,
                 "filename": f"{project.display_title}.pptx",
-                "details": {"kind": "native_pptx", "verified": True},
+                "details": {
+                    "kind": "native_pptx",
+                    "verified": True,
+                    "content_fingerprint": preview_fingerprint(deck, theme),
+                },
             },
         )
     )

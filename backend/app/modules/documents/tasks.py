@@ -248,6 +248,32 @@ async def _execute_document(worker, identifier, user_id, request):
         await _event(identifier, {"type": kind, **data})
 
     knowledge = None
+    if resolved := request.get("resolved_intent"):
+        if resolved["action"] == "history":
+            from app.modules.workbench.history import history_message, presentation_history
+            from app.modules.workbench.intent import HistoryFilter
+
+            async with async_session_factory() as session:
+                result = resolved.get("history_snapshot") or await presentation_history(
+                    session, user_id, HistoryFilter.model_validate(resolved.get("history") or {})
+                )
+            await _event(
+                identifier,
+                {"type": "tool_completed", "tool": "query_presentation_history", "ok": True},
+            )
+            await _publish(
+                identifier,
+                Workspace(user_id, identifier, "read", inputs, None),
+                [],
+                [],
+                {
+                    "message": history_message(result),
+                    "history": result,
+                    "agent": "text-assistant",
+                    "issues": [],
+                },
+            )
+            return
     if (
         is_local_request(request, local_followup_result(history))
         and not any(
