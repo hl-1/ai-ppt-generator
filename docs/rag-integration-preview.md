@@ -144,7 +144,9 @@ KNOWLEDGE_ES_LIVE_TEST=1 backend/.venv/bin/python scripts/test_local.py -q tests
 
 历史索引已建立 40 个解析版本、1066 个正文片段，关键词和向量均为 1066，当前没有索引失败；ES 文档使用固定分片 ID。此处版本数包括可回读的历史解析，与资料条目数量分别统计。
 
-最后的后台验证补齐了隔离 Worker 对 `execute_knowledge_index` 的类型与状态登记；其状态契约及向量异常响应专项 11 项通过。真实子进程回归用例已加入，但在复测前本地 OrbStack 的 PostgreSQL、Redis、ES 和 Docker 接口均出现持续无响应，测试尚未执行。尝试连接在建测试库之前超时，未创建本轮临时测试库。已有服务仍运行旧进程，最新 Worker 登记修复需要在共享环境恢复后重启项目服务再验证；曾用于验证的一个解析版本已登记关键词索引重建，恢复后会幂等补齐，原有 ES 文档及向量保留。
+隔离 Worker 已登记 `execute_knowledge_index` 的任务类型与可执行状态。真实 ES 与 Worker 专项 22 项通过，包含真实隔离子进程建立索引；本次独立测试库、Redis 命名空间及 ES 临时索引均已清理。
+
+项目 API／Worker／Web 已在无业务任务排队或运行时重启并加载最新代码，后台补偿自动完成待办。最终核对 40 个解析版本全部为 `ready`，SQL 两路进度、ES 文档数与含向量文档数均为 1066，无索引失败，页面及 API 健康检查通过。继续复用项目 PostgreSQL、共享 Redis／ES 及现有 COS，未重启 OrbStack 或共享中间件，未创建额外容器。
 
 迁移 `q3l4m5n6o7p8` 只新增索引任务表；迁移前备份位于 `.local/backups/knowledge-es-20261130-110720/`（12,004,010 字节，已检查归档目录可读）。原文件存储、既有知识版本及此前备份继续保留。
 
