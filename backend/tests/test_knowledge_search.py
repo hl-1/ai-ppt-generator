@@ -440,3 +440,83 @@ async def test_shared_es_ik_knn_bulk_and_owner_filters(client, monkeypatch):
         assert not (await es.lexical(uid, [semantic["matches"][0]["parse_id"]], "采购", 10))[
             "hits"
         ]["hits"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    os.environ.get("KNOWLEDGE_ES_LIVE_TEST") != "1",
+    reason="Requires shared ES and an isolated worker",
+)
+async def test_real_isolated_worker_builds_es_index(client, monkeypatch):
+    from arq.connections import RedisSettings, create_pool
+    from arq.worker import Worker
+
+    from app.infrastructure.redis.namespace import redis_key
+    from app.worker.settings import WorkerSettings
+
+    monkeypatch.setenv("KNOWLEDGE_EMBEDDING_DIMENSIONS", "0")
+    monkeypatch.setattr(get_settings(), "knowledge_embedding_dimensions", 0)
+    headers, uid, library, _ = await imported(client)
+    jobs = await discover_indexes(user_id=uid)
+    name = redis_key("knowledge:test:index-worker")
+    pool = await create_pool(
+        RedisSettings.from_dsn(get_settings().redis_url), default_queue_name=name
+    )
+    worker = Worker(
+        WorkerSettings.functions,
+        redis_pool=pool,
+        queue_name=name,
+        burst=True,
+        poll_delay=0.01,
+        handle_signals=False,
+        log_results=False,
+    )
+    try:
+        for identifier in jobs:
+            await pool.enqueue_job("execute_knowledge_index", str(identifier))
+        await worker.async_run()
+        progress = (await client.get(BASE + "/search/status", headers=headers)).json()
+        assert progress["states"] == {"ready": 1}
+        assert progress["lexical_chunks"] == 1
+        assert (await search(client, headers, library, "合并采购"))["matches"]
+        assert worker.jobs_failed == 0
+    finally:
+        await worker.close()
+        await pool.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state,accepted",
+    [
+        ("queued", True),
+        ("partial", True),
+        ("failed", True),
+        ("deleting", True),
+        ("ready", False),
+        ("deleted", False),
+        ("indexing", False),
+    ],
+)
+async def test_index_worker_dispatch_recognizes_durable_states(monkeypatch, state, accepted):
+    from app.worker import isolation
+
+    identifier = uuid.uuid4()
+    row = SimpleNamespace(id=identifier, status=state)
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, model, key):
+            assert model is KnowledgeSearchIndex and key == identifier
+            return row
+
+    monkeypatch.setattr(isolation, "async_session_factory", Session)
+    resolved = await isolation.identity("execute_knowledge_index", [str(identifier)], "job")
+    assert bool(resolved) == accepted
+    if accepted:
+        assert resolved == (str(identifier), f"knowledge:execute_knowledge_index:{identifier}")

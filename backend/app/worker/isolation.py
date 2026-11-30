@@ -33,7 +33,7 @@ PROJECT_JOBS = {
     "generate_preview",
     "generate_slide_images",
 }
-KNOWLEDGE_JOBS = {"execute_knowledge_import", "execute_rag_query"}
+KNOWLEDGE_JOBS = {"execute_knowledge_import", "execute_rag_query", "execute_knowledge_index"}
 JOB_NAMES = (
     AGENT_JOBS
     | PROJECT_JOBS
@@ -74,12 +74,21 @@ async def identity(function, args, job_id, *, include_terminal=False):
                 return None
             return str(row.project_id), f"run:{row.root_run_id or row.id}"
     if function in KNOWLEDGE_JOBS:
-        from app.modules.knowledge.models import KnowledgeJob, RagRun
+        from app.modules.knowledge.models import KnowledgeJob, KnowledgeSearchIndex, RagRun
 
-        model = KnowledgeJob if function == "execute_knowledge_import" else RagRun
+        model = {
+            "execute_knowledge_import": KnowledgeJob,
+            "execute_rag_query": RagRun,
+            "execute_knowledge_index": KnowledgeSearchIndex,
+        }[function]
         async with async_session_factory() as session:
             row = await session.get(model, uuid.UUID(str(args[0])))
-            if row is None or (not include_terminal and row.status != "queued"):
+            accepted = (
+                {"queued", "partial", "failed", "deleting"}
+                if function == "execute_knowledge_index"
+                else {"queued"}
+            )
+            if row is None or (not include_terminal and row.status not in accepted):
                 return None
             return str(row.id), f"knowledge:{function}:{row.id}"
     if function == "execute_document_run":

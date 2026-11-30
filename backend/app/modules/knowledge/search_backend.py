@@ -263,7 +263,7 @@ class SearchClient:
             if response.status_code == 404:
                 return
             response.raise_for_status()
-            if response.json().get("failures"):
+            if response.json().get("failures") or response.json().get("timed_out"):
                 raise SearchUnavailable("搜索片段清理未完成，后台将重试")
         except (httpx.HTTPError, ValueError) as error:
             raise SearchUnavailable("搜索片段清理暂未完成") from error
