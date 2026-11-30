@@ -17,6 +17,7 @@ CONTENT_TYPES = {
 
 
 @router.get("/{key:path}")
+@router.head("/{key:path}")
 async def get_media(key: str, request: Request) -> Response:
     # 不鉴权：<img> 标签无法携带 Authorization 头；键包含随机 UUID 不可枚举，
     # 且端点只暴露 media/ 前缀，用户上传的原始文档存在 uploads/ 前缀下不受影响。
@@ -32,10 +33,14 @@ async def get_media(key: str, request: Request) -> Response:
     media_type = CONTENT_TYPES.get(extension, "application/octet-stream")
     etag = '"' + hashlib.sha256(data).hexdigest() + '"'
     headers = {"Cache-Control": "public, max-age=31536000, immutable", "ETag": etag}
-    if request.headers.get("if-none-match") in {etag, "*"}:
+    tags = {
+        tag.strip().removeprefix("W/")
+        for tag in request.headers.get("if-none-match", "").split(",")
+    }
+    if etag in tags or "*" in tags:
         return Response(status_code=304, headers=headers)
     return Response(
-        content=data,
+        content=b"" if request.method == "HEAD" else data,
         media_type=media_type,
-        headers=headers,
+        headers={**headers, "Content-Length": str(len(data))},
     )

@@ -80,4 +80,7 @@ def write(key, data):
         pass  # A cache failure must not make a persisted image unavailable.
     finally:
         if temporary:
-            Path(temporary).unlink(missing_ok=True)
+            try:
+                Path(temporary).unlink(missing_ok=True)
+            except OSError:
+                pass

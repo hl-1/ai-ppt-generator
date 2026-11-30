@@ -26,7 +26,9 @@ def valid_assets(version, assets=None):
 
 
 def needs_assets(version):
-    if not version.get("url") or valid_assets(version):
+    from app.infrastructure.storage.media import media_key_from_url
+
+    if not media_key_from_url(version.get("url", "")) or valid_assets(version):
         return False
     failure = version.get("display_assets_failure", {})
     return not (

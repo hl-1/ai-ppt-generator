@@ -107,7 +107,7 @@ async def get_image_deck(project: OwnedProject, session: SessionDep, queue: Queu
                 _job_id=redis_key(f"display:{project.id}:{token}"),
             )
         except (RedisError, ConnectionError, OSError):
-            pass  # Original images remain usable while the worker is unavailable.
+            state["display_assets_pending"] = False
     # Legacy review runs stopped at the sample gate and copied its error to untouched pages.
     workflow = state.get("workflow_review", {})
     if workflow.get("status") == "failed" and workflow.get("run_id"):

@@ -81,6 +81,13 @@ async def test_media_conditional_requests_and_origin_io_do_not_block_loop(monkey
             "/api/v1/media/media/test.png", headers={"If-None-Match": response.headers["etag"]}
         )
         assert cached.status_code == 304 and not cached.content
+        weak = await client.get(
+            "/api/v1/media/media/test.png",
+            headers={"If-None-Match": '"older", W/' + response.headers["etag"]},
+        )
+        assert weak.status_code == 304
+        head = await client.head("/api/v1/media/media/test.png")
+        assert not head.content and head.headers["content-length"] == "5"
 
 
 async def test_legacy_backfill_preserves_content_and_rejects_copied_assets(monkeypatch):
