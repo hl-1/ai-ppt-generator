@@ -32,7 +32,7 @@ from app.modules.image_decks.service import signature
 from app.modules.projects.models import Project
 
 
-async def _update(run, page_id, **changes):
+async def _update(run, page_id, *, publish_delivery=False, **changes):
     async with async_session_factory() as session:
         project = await session.get(Project, run.project_id, with_for_update=True)
         row = await session.get(AgentRun, run.id)
@@ -53,6 +53,10 @@ async def _update(run, page_id, **changes):
         page = next((p for p in state["pages"] if p["id"] == page_id), None)
         if page_id is None:
             state.update(changes)
+            if publish_delivery:
+                from app.modules.image_decks.delivery import ensure_delivery
+
+                await ensure_delivery(session, project, state)
         else:
             page.update(changes)
             if run.input.get("image_pipeline_version", 1) >= 5:
@@ -487,11 +491,7 @@ async def execute_image_deck(run, worker, model):
     if failed:
         raise ValueError(f"{len(failed)} 页未生成成功，已保存成功页面，可逐页重试")
     if optimized and all(p["status"] == "ready" for p in project.image_deck["pages"]):
-        from app.modules.image_decks.delivery import prepare_delivery
-
-        state = copy.deepcopy(project.image_deck)
-        prepare_delivery(project, state)
-        await _update(run, None, delivery=state["delivery"])
+        await _update(run, None, publish_delivery=True)
     return {"image_deck": True, "generated": len(snapshot["targets"])}
 
 

@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import uuid
 from io import BytesIO
@@ -7,8 +8,6 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from PIL import Image
-from pptx import Presentation
-from pptx.util import Pt
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -322,7 +321,8 @@ async def update_notes(
     return public_deck(project)
 
 
-def export_images(project, format):
+async def export_images(project, format, session):
+    await session.refresh(project, with_for_update=True)
     ensure_image_project(project)
     state = project.image_deck or {}
     if state.get("active_run_id") or state.get("signature") != signature(project):
@@ -344,60 +344,52 @@ def export_images(project, format):
     ):
         raise HTTPException(409, "请先确认当前样张")
     if format == "pptx":
-        from app.modules.image_decks.delivery import cached_pptx
+        from app.modules.image_decks.delivery import ensure_delivery
 
-        cached = cached_pptx(state)
-        if cached is not None:
-            return StreamingResponse(
-                BytesIO(cached),
-                media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                headers={
-                    "Content-Disposition": (
-                        f"attachment; filename*=UTF-8''{quote(project.display_title)}.pptx"
-                    )
-                },
+        state = copy.deepcopy(state)
+        try:
+            payload = await ensure_delivery(
+                session, project, state, require_review=False, origin="manual"
             )
+        except (FileNotFoundError, ValueError) as error:
+            raise HTTPException(422, "PPTX 文件校验失败，请检查页面后重试") from error
+        project.image_deck = state
+        await session.commit()
+        return StreamingResponse(
+            BytesIO(payload),
+            media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename*=UTF-8''{quote(project.display_title)}.pptx"
+                )
+            },
+        )
     images = []
     for page in pages:
         key = media_key_from_url(page.get("url", ""))
         if not key:
             raise HTTPException(422, "页面图片资源不存在")
         try:
-            data = load_image(key)
+            data = await asyncio.to_thread(load_image, key)
             validate_image(data)
         except (FileNotFoundError, ValueError) as error:
             raise HTTPException(422, f"第 {page['position']} 页图片无效") from error
         images.append(data)
     buffer = BytesIO()
-    if format == "pdf":
+
+    def build_pdf():
         converted = [Image.open(BytesIO(data)).convert("RGB") for data in images]
         try:
             converted[0].save(buffer, format="PDF", save_all=True, append_images=converted[1:])
         finally:
             for image in converted:
                 image.close()
-        media_type = "application/pdf"
-    else:
-        ppt = Presentation()
-        ppt.slide_width, ppt.slide_height = Pt(960), Pt(540)
-        for page, data in zip(pages, images, strict=True):
-            slide = ppt.slides.add_slide(ppt.slide_layouts[6])
-            slide.shapes.add_picture(
-                BytesIO(data), 0, 0, width=ppt.slide_width, height=ppt.slide_height
-            )
-            if page.get("speaker_notes"):
-                slide.notes_slide.notes_text_frame.text = without_internal_refs(
-                    page["speaker_notes"]
-                )
-        ppt.save(buffer)
-        reopened = Presentation(BytesIO(buffer.getvalue()))
-        if len(reopened.slides) != len(pages) or any(len(s.shapes) != 1 for s in reopened.slides):
-            raise HTTPException(422, "图片式 PPTX 回读检查失败")
-        media_type = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+    await asyncio.to_thread(build_pdf)
     buffer.seek(0)
     return StreamingResponse(
         buffer,
-        media_type=media_type,
+        media_type="application/pdf",
         headers={
             "Content-Disposition": (
                 f"attachment; filename*=UTF-8''{quote(project.display_title)}.{format}"
@@ -407,5 +399,7 @@ def export_images(project, format):
 
 
 @router.get("/projects/{project_id}/image-deck/export")
-async def export(project: OwnedProject, format: Literal["pptx", "pdf"] = "pptx"):
-    return export_images(project, format)
+async def export(
+    project: OwnedProject, session: SessionDep, format: Literal["pptx", "pdf"] = "pptx"
+):
+    return await export_images(project, format, session)

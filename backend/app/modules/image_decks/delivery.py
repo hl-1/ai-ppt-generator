@@ -1,5 +1,6 @@
 """Build and read back an image PPTX before declaring the complete deck ready."""
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime
 from io import BytesIO
@@ -41,7 +42,7 @@ def cached_pptx(state):
     return data
 
 
-def prepare_delivery(project, state):
+def prepare_delivery(project, state, *, require_review=True):
     if cached_pptx(state) is not None:
         return
     pages = state.get("pages", [])
@@ -68,10 +69,14 @@ def prepare_delivery(project, state):
             ),
             None,
         )
-        if version is None or not version.get("review", {}).get("acceptable"):
+        if require_review and (version is None or not version.get("review", {}).get("acceptable")):
             raise ValueError("图片缺少已通过的版本审核，不能交付")
         image_hashes.append(hashlib.sha256(data).hexdigest())
-        if version.get("sha256") and hashlib.sha256(data).hexdigest() != version["sha256"]:
+        if (
+            version
+            and version.get("sha256")
+            and hashlib.sha256(data).hexdigest() != version["sha256"]
+        ):
             raise ValueError("页面图片与已审核文件不一致")
         slide = ppt.slides.add_slide(ppt.slide_layouts[6])
         slide.shapes.add_picture(
@@ -103,3 +108,54 @@ def prepare_delivery(project, state):
         "pages": len(pages),
         "available_at": datetime.now(UTC).isoformat(),
     }
+
+
+async def ensure_delivery(session, project, state, *, require_review=True, origin="automatic"):
+    from sqlalchemy import select
+
+    from app.infrastructure.storage import get_storage
+    from app.modules.projects.artifact_models import ProjectArtifact
+    from app.modules.projects.artifacts import publish_artifact
+
+    content = manifest(state)
+    record = await session.scalar(
+        select(ProjectArtifact).where(
+            ProjectArtifact.project_id == project.id,
+            ProjectArtifact.format == "pptx",
+            ProjectArtifact.content_fingerprint == content,
+        )
+    )
+    if record:
+        payload = await asyncio.to_thread(get_storage().load, record.storage_key)
+        if hashlib.sha256(payload).hexdigest() != record.sha256:
+            raise ValueError("已归档 PPTX 校验失败")
+    else:
+        if require_review:
+            await asyncio.to_thread(prepare_delivery, project, state)
+        else:
+            await asyncio.to_thread(prepare_delivery, project, state, require_review=False)
+        payload = await asyncio.to_thread(cached_pptx, state)
+        if payload is None:
+            raise ValueError("PPTX 交付文件不存在")
+        record = await publish_artifact(
+            session,
+            project,
+            content,
+            payload,
+            origin=origin,
+            storage_key=state["delivery"]["key"],
+            page_count=len(state["pages"]),
+        )
+        if hashlib.sha256(payload).hexdigest() != record.sha256:
+            payload = await asyncio.to_thread(get_storage().load, record.storage_key)
+            if hashlib.sha256(payload).hexdigest() != record.sha256:
+                raise ValueError("已归档 PPTX 校验失败")
+    state["delivery"] = {
+        "key": record.storage_key,
+        "manifest": content,
+        "sha256": record.sha256,
+        "pages": record.page_count,
+        "available_at": record.created_at.isoformat(),
+        "artifact_id": str(record.id),
+    }
+    return payload

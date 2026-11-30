@@ -31,6 +31,7 @@ from app.modules.knowledge.models import (
     RagRun,
 )
 from app.modules.outlines.models import ProjectOutline
+from app.modules.projects.artifact_models import ProjectArtifact
 from app.modules.projects.models import Project, ProjectSource
 from app.modules.travel.models import TravelResearch
 from app.modules.workbench.models import WorkbenchConversation, WorkbenchTask
@@ -56,6 +57,7 @@ __all__ = [
     "DocumentFile",
     "DocumentRun",
     "Project",
+    "ProjectArtifact",
     "ProjectOutline",
     "ProjectSource",
     "Slide",

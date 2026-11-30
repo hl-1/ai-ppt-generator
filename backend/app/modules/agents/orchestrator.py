@@ -1320,11 +1320,11 @@ async def commit_results(session, project, root, state, by_id, report):
                 or root.input.get("execution_policy") == "fixed-image-v1"
             )
         ):
-            from app.modules.image_decks.delivery import prepare_delivery
+            from app.modules.image_decks.delivery import ensure_delivery
 
             delivery_state = copy.deepcopy(project.image_deck)
             try:
-                prepare_delivery(project, delivery_state)
+                await ensure_delivery(session, project, delivery_state)
             except (ValueError, FileNotFoundError, OSError) as error:
                 await finish_root(
                     session, project, root, "failed", f"页面已保留，交付文件校验失败：{error}"

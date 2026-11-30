@@ -1,9 +1,12 @@
+import asyncio
+import hashlib
 import logging
 from io import BytesIO
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.engine.layout.theme import resolve_project_theme
@@ -16,6 +19,8 @@ from app.modules.decks.quality import build_quality_report, project_to_content_d
 from app.modules.decks.router._shared import SessionDep
 from app.modules.decks.schemas import DeckPublic
 from app.modules.decks.service import load_slides, to_deck_public
+from app.modules.projects.artifact_models import ProjectArtifact
+from app.modules.projects.artifacts import publish_artifact
 from app.modules.projects.router import OwnedProject
 
 logger = logging.getLogger(__name__)
@@ -42,7 +47,8 @@ async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingRe
     if project.generation_method != "native":
         from app.modules.image_decks.router import export_images
 
-        return export_images(project, "pptx")
+        return await export_images(project, "pptx", session)
+    await session.refresh(project, with_for_update=True)
     slides = await load_slides(session, project.id)
     if not slides or any(slide.status != "ready" for slide in slides):
         raise HTTPException(
@@ -62,18 +68,30 @@ async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingRe
 
     deck = project_to_content_deck(project, slides)
     theme = resolve_project_theme(project)
-    cache_key = preview_key(project.user_id, project.id, preview_fingerprint(deck, theme))
+    content_hash = preview_fingerprint(deck, theme)
+    cache_key = preview_key(project.user_id, project.id, content_hash)
     preview_ready = bool(get_settings().preview_soffice) and (
         load_preview_status(cache_key)["status"] == "ready"
     )
     if get_settings().export_require_preview and not preview_ready:
         raise HTTPException(status_code=409, detail="请先生成当前版本的实际 PPTX 预览")
     try:
-        if preview_ready:
+        archived = await session.scalar(
+            select(ProjectArtifact).where(
+                ProjectArtifact.project_id == project.id,
+                ProjectArtifact.format == "pptx",
+                ProjectArtifact.content_fingerprint == content_hash,
+            )
+        )
+        if archived:
+            payload = await asyncio.to_thread(get_storage().load, archived.storage_key)
+            if hashlib.sha256(payload).hexdigest() != archived.sha256:
+                raise ValueError("已归档 PPTX 校验失败")
+        elif preview_ready:
             # 返回与实际预览一致的文件，避免预览后重新渲染造成偏差。
-            payload = get_storage().load(f"{cache_key}/deck.pptx")
+            payload = await asyncio.to_thread(get_storage().load, f"{cache_key}/deck.pptx")
         else:
-            buffer = render_deck_to_pptx(deck, theme=theme)
+            buffer = await asyncio.to_thread(render_deck_to_pptx, deck, theme=theme)
             payload = buffer.getvalue()
     except Exception as error:
         logger.exception("项目 %s 导出渲染失败", project.id)
@@ -100,29 +118,32 @@ async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingRe
             },
         )
 
-    import hashlib
-
     from app.modules.knowledge.capture import capture_ppt
 
-    payload_hash = hashlib.sha256(payload).hexdigest()
-    archive_key = (
-        f"{cache_key}/deck.pptx"
+    record = await publish_artifact(
+        session,
+        project,
+        content_hash,
+        payload,
+        origin="native-export",
+        storage_key=archived.storage_key
+        if archived
+        else f"{cache_key}/deck.pptx"
         if preview_ready
-        else f"knowledge/renditions/{project.user_id}/{project.id}/{payload_hash}.pptx"
+        else None,
+        page_count=len(slides),
     )
-    if not preview_ready:
-        get_storage().save(archive_key, payload)
     await session.run_sync(
         lambda sync: capture_ppt(
             sync.connection(),
             project.id,
             rendition={
-                "storage_key": archive_key,
+                "storage_key": record.storage_key,
                 "filename": f"{project.display_title}.pptx",
                 "details": {
                     "kind": "native_pptx",
                     "verified": True,
-                    "content_fingerprint": preview_fingerprint(deck, theme),
+                    "content_fingerprint": content_hash,
                 },
             },
         )
