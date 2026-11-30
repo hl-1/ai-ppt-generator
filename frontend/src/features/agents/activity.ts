@@ -24,7 +24,7 @@ export const stageLabels: Record<string, string> = {
   outline_proposal: '建议页数与结构', outline_draft: '生成详细大纲',
   content_research: '补充资料', content_baseline: '整理内容与整稿审核',
   content_batch: '编排文案与构图', content_batch_review: '审核分组内容', approved_content: '读取已审核内容',
-  saved_review: '复核已有图片', plan: '确认计划', sample_bundle: '规划代表样张',
+  saved_review: '复核已有图片', auto_text_repair: '自动修复图片文字', plan: '确认计划', sample_bundle: '规划代表样张',
   sample_review: '检查代表样张', evidence: '核对资料', content: '撰写内容',
   content_review: '校验内容来源', design: '编排页面', assets: '准备配图',
   visual_system: '统一视觉方案', visual_plan: '设计页面', image: '生成图片',
@@ -46,6 +46,7 @@ export function statusLabel(status: string, failure?: AgentRun['failure']) {
       tokens: 'Token 预算不足', images: '生图次数达到上限',
       model_calls: '模型调用次数达到上限', tool_calls: '工具调用次数达到上限',
       attempts: '修复次数达到上限', credits_exhausted: '服务商额度不足',
+      review_rejected: '复核未通过', page_review_failed: '页面审核未通过', review_execution_failed: '复核执行中断',
     }
     if (failure?.code && labels[failure.code]) return labels[failure.code]
   }

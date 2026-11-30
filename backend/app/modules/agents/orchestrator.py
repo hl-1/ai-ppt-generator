@@ -183,6 +183,8 @@ async def node(session, root, key, role, stage, data, deps=()):
             logical_key = f"{stage}:{scope}"
             attempts = memory.setdefault("attempts", {}).get(logical_key, 0)
             cap = 2 if stage in {"image", "review_image"} else 3
+            if stage == "review_image" and root.input.get("execution_policy") == "fixed-image-v1":
+                cap = 3  # Initial image, one local text correction, one redraw.
             if attempts >= cap:
                 raise BudgetExhausted("当前阶段达到交付修复上限", code="attempts")
             memory["attempts"][logical_key] = attempts + 1

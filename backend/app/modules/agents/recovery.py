@@ -29,6 +29,19 @@ def retryable_child(root, row):
 def page_review_failure(root, rows):
     """Explain failed review outcomes even though their worker tasks completed."""
     failure = dict(root.state.get("failure", {}))
+    if root.input.get("image_action") == "review":
+        from app.modules.image_decks.review_jobs import saved_review_failure
+
+        return saved_review_failure(
+            root,
+            [
+                r
+                for r in rows
+                if str(r.id) in root.state.get("reviews", {}).values()
+                and r.result
+                and not r.result.get("acceptable")
+            ],
+        )
     if failure.get("code") != "page_review_failed":
         return failure
     by_id = {str(row.id): row for row in rows}
@@ -208,6 +221,45 @@ async def recovery_plan(session, project, root, *, page_id=None):
         return blocked("confirmation_required", "存在结果不确定的生图请求，请先确认是否重发")
     if uncertain:
         failed.extend(r for r in rows if r.id in uncertain and r not in failed)
+    if root.input.get("image_action") == "review" and not failed:
+        from app.modules.image_decks.review_jobs import needs_text_repair
+
+        if page_id:
+            return blocked("not_retryable", "请从复核任务继续自动处理未通过的页面")
+        by_id = {str(r.id): r for r in rows}
+        pending_repairs = [
+            r
+            for r in rows
+            if str(r.id) in root.state.get("reviews", {}).values()
+            and r.status == "completed"
+            and r.result
+            and not r.result.get("acceptable")
+            and r.result.get("source_review", {}).get("acceptable") is True
+            and needs_text_repair(root.state, r.input["page_id"], by_id)
+        ]
+        if pending_repairs:
+            count = len(pending_repairs)
+            if all(
+                usage.get(key, 0) + required <= limits[key]
+                for key, required in {
+                    "model_calls": 5 * count,
+                    "tool_calls": 3 * count,
+                    "tokens": 8192 * count,
+                }.items()
+            ):
+                result.update(
+                    eligible=True,
+                    code="automatic_text_repair",
+                    action="resume",
+                    message="继续原任务，由设计 Agent 自动修复并独立复核，无需重新生图",
+                )
+                return result, rows, limits
+            return blocked("quota_exhausted", "剩余文字处理预算不足，审核意见和原图已保留")
+        if result["failure"].get("code") == "review_rejected":
+            return blocked(
+                "review_rejected",
+                "自动修复未能解决所有问题，请查看具体审核意见；原图及已通过页面已保留",
+            )
     repairable = visual_repair_pages(root, rows)
     if failed or uncertain:
         repairable = []

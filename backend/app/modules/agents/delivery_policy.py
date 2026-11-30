@@ -39,6 +39,7 @@ STAGE_TIMEOUTS = {
     "dependency_review": 60,
     "image": 120,
     "review_image": 60,
+    "auto_text_repair": 60,
 }
 
 
@@ -211,6 +212,7 @@ def call_timeout(run, root):
     cap, reserve = {
         "image": (120, 50),
         "review_image": (30, 20),
+        "auto_text_repair": (60, 50),
         "review": (15, 5),
         "outline_draft": (35, 450),
         "content_baseline": (5, 450),

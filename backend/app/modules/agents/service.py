@@ -66,6 +66,10 @@ def public_run(run: AgentRun) -> RunPublic:
         or any(result.usage.get(kind, 0) > 0 for kind in ("model_calls", "tool_calls", "images"))
     )
     result.failure = run.state.get("failure", {})
+    if run.input.get("image_action") == "review" and run.status == "failed":
+        from app.modules.image_decks.review_jobs import saved_review_failure
+
+        result.failure = saved_review_failure(run)
     result.paused_at = (
         datetime.fromisoformat(run.state["paused_at"]) if run.state.get("paused_at") else None
     )

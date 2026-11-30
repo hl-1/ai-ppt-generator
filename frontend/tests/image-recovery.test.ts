@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { AgentRecovery, AgentRun } from '../src/features/agents/api.ts'
-import { recoveryActionLabel, recoveryError } from '../src/features/image-decks/recovery.ts'
+import { recoveryActionLabel, recoveryError, recoveryTitle } from '../src/features/image-decks/recovery.ts'
+
+test('review rejection retains audit meaning and resumes automatic repair', () => {
+  const run = { input: { image_action: 'review' }, failure: { code: 'review_rejected', page_ids: ['7'] } } as AgentRun
+  const recovery = { eligible: true, code: 'automatic_text_repair', action: 'resume' } as AgentRecovery
+  assert.equal(recoveryTitle(run, recovery), '部分图片复核未通过，审核意见已保留')
+  assert.equal(recoveryError(run), '1 页审核未通过，请查看具体审核意见。')
+  assert.equal(recoveryActionLabel(run, recovery), '继续自动修复与复核')
+  assert.equal(recoveryActionLabel(run, { ...recovery, code: 'inputs_changed', eligible: false, action: 'restart' }), '重新复核图片')
+})
 
 test('legacy invalid output shows the recorded validation reason', () => {
   const run = {

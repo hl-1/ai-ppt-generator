@@ -1,7 +1,8 @@
 import type { AgentRecovery, AgentRun } from '../agents/api'
 
 export function recoveryTitle(run: AgentRun, recovery?: AgentRecovery) {
-  if (run.input.image_action === 'review') return '图片复核中断，已有图片已保留'
+  if (run.input.image_action === 'review') return (recovery?.failure?.code ?? run.failure?.code) === 'review_rejected'
+    ? '部分图片复核未通过，审核意见已保留' : '图片复核中断，已有图片已保留'
   const sample = run.input.image_action === 'sample'
   if (recovery?.no_images_generated ?? (run.usage?.image_completed ?? run.usage?.images) === 0) {
     return sample ? '样张准备中断，尚未生成图片' : '生成准备中断，尚未生成图片'
@@ -11,6 +12,9 @@ export function recoveryTitle(run: AgentRun, recovery?: AgentRecovery) {
 
 export function recoveryActionLabel(run: AgentRun, recovery: AgentRecovery) {
   const sample = run.input.image_action === 'sample'
+  if (recovery.code === 'automatic_text_repair' && recovery.action === 'resume' && recovery.eligible) return '继续自动修复与复核'
+  if (run.input.image_action === 'review') return recovery.action === 'restart' ? '重新复核图片'
+    : recovery.action === 'resume' && recovery.eligible ? '继续复核' : '查看审核意见'
   if (recovery.image_budget?.additional_images) return '追加额度并修复'
   if (recovery.code === 'visual_repair' && recovery.eligible) return '继续修复图片'
   if (recovery.action === 'resume' && recovery.eligible) return sample ? '继续生成样张' : '继续生成'
@@ -19,7 +23,7 @@ export function recoveryActionLabel(run: AgentRun, recovery: AgentRecovery) {
 }
 
 export function recoveryError(run: AgentRun) {
-  if (run.failure?.code === 'page_review_failed' && run.failure.page_ids?.length) {
+  if (['page_review_failed', 'review_rejected'].includes(run.failure?.code ?? '') && run.failure.page_ids?.length) {
     return `${run.failure.page_ids.length} 页审核未通过，请查看具体审核意见。`
   }
   const completed = run.usage?.image_completed

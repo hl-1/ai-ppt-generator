@@ -92,6 +92,13 @@ async def require_tool(run, name):
 
 
 async def perform(run, root, refs, worker):
+    if run.stage == "auto_text_repair":
+        from app.modules.image_decks.auto_text_repair import repair_candidate
+
+        result = await repair_candidate(run, root, chat_for(root, worker))
+        if root.input.get("image_action") != "review" and result.get("repaired"):
+            return "image", result["candidate"]
+        return "text_repair", result
     cached = await planning_cache.lookup(run, root, refs)
     if cached is not None:
         return cached
@@ -169,7 +176,9 @@ async def _perform(run, root, refs, worker):
         from app.modules.image_decks.review_tools import build_saved_review_tool
 
         await require_tool(run, "review_saved_slide")
-        version = root.input["saved_candidates"][sid]["version"]
+        version = (
+            run.input.get("repair_candidate") or root.input["saved_candidates"][sid]["version"]
+        )
         design = (
             root.input.get("saved_design")
             or root.input.get("design_plan")
@@ -638,9 +647,17 @@ async def projection(session, project, root, run, kind, result):
     sid = run.input.get("page_id")
     page = next((p for p in state["pages"] if p["id"] == sid), None)
     if kind == "saved_review":
-        version = next(v for v in page["versions"] if v["id"] == result["version_id"])
-        if page.get("url") != version["url"]:
+        original = root.input["saved_candidates"][sid]["version"]
+        candidate = run.input.get("repair_candidate")
+        if page.get("url") != original["url"]:
             raise ValueError("当前图片版本已变化，不能写入过期审核结果")
+        version = candidate or next(v for v in page["versions"] if v["id"] == result["version_id"])
+        if candidate and result["acceptable"]:
+            page["versions"].append(copy.deepcopy(candidate))
+            version = page["versions"][-1]
+            page.update(selected_version=version["id"], url=version["url"])
+            if state.get("approved_sample_version") == original["id"]:
+                state["approved_sample_version"] = version["id"]
         version["review"] = result["visual_review"]
         version["source_review"] = result["source_review"]
         page.update(
@@ -722,6 +739,8 @@ async def projection(session, project, root, run, kind, result):
             speaker_notes=result["speaker_notes"],
             stage="image",
         )
+    elif kind == "image" and run.stage == "auto_text_repair":
+        pass
     elif kind == "image":
         existing = next((v for v in page.get("versions", []) if v["id"] == result["id"]), None)
         if existing:
@@ -733,7 +752,21 @@ async def projection(session, project, root, run, kind, result):
         else:
             page["versions"] = [*page.get("versions", []), result]
         page.update(url=result["url"], stage="reviewing", status="generating")
+    elif kind == "text_repair":
+        # Candidates stay private until an independent reviewer accepts their pixels.
+        pass
     elif kind == "visual_review":
+        if run.input.get("repair_candidate"):
+            original = run.input["repair_original"]
+            if page.get("url") != original["url"]:
+                raise ValueError("当前图片版本已变化，不能写入过期修复结果")
+            if result["acceptable"]:
+                page["versions"].append(copy.deepcopy(run.input["repair_candidate"]))
+            else:
+                page.update(status="pending", stage="repairing", error="；".join(result["issues"]))
+                state["revision"] = state.get("revision", 0) + 1
+                project.image_deck = state
+                return
         version = next(v for v in page["versions"] if v["id"] == result["version_id"])
         version["review"] = result
         if result["acceptable"]:

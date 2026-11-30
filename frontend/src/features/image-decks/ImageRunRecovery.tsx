@@ -14,6 +14,6 @@ export function ImageRunRecovery({ run, recovery, error, onShowDetails }: {
     {recoveryError(run) && <p className="break-words text-xs text-ink-muted">{recoveryError(run)}</p>}
     {error && <p role="alert" className="text-negative">{error}</p>}
     {onShowDetails && <button type="button" className="font-medium text-accent hover:underline"
-      onClick={onShowDetails}>{recovery?.failure?.repairable_page_ids?.length ? '查看审核意见并修复' : recovery?.code === 'needs_changes' ? '查看原因并调整' : '查看中断原因'}</button>}
+      onClick={onShowDetails}>{recovery?.failure?.repairable_page_ids?.length ? '查看审核意见并修复' : run.input.image_action === 'review' ? '查看审核意见' : recovery?.code === 'needs_changes' ? '查看原因并调整' : '查看中断原因'}</button>}
   </section>
 }

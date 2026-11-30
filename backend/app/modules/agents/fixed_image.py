@@ -115,9 +115,8 @@ async def advance(session, project, root, state, children, now):
             data["page_id"] = ids[0]
         if stage == "review_image":
             data["image_run_id"] = state["image"][ids[0]]
-        child = await node(
-            session, root, key, CAPABILITIES[stage][0], stage, data, [p.id for p in parents]
-        )
+        role = "design" if stage == "auto_text_repair" else CAPABILITIES[stage][0]
+        child = await node(session, root, key, role, stage, data, [p.id for p in parents])
         by_key[key], by_id[str(child.id)] = child, child
         children.append(child)
         return child
@@ -302,6 +301,41 @@ async def advance(session, project, root, state, children, now):
                 redraw = False
             if redraw:
                 if state["fixed_failures"].get(sid) in VISUAL_FAILURES:
+                    continue
+                repairs = state.setdefault("local_text_repairs", {})
+                repair = by_id.get(repairs.get(sid))
+                if repair is None:
+                    repair = await ensure(
+                        "auto_text_repair",
+                        f"fixed:text-repair:{sid}",
+                        [sid],
+                        [image, review],
+                        extra={
+                            "original": image.result,
+                            "review": review.result,
+                            "local_round": image.input.get("local_round", 0),
+                        },
+                    )
+                    repairs[sid] = str(repair.id)
+                if not done(repair):
+                    continue
+                if (
+                    repair.result.get("id")
+                    and image.result["id"] == repair.input["original"]["id"]
+                ):
+                    # Review the exact repair artifact before changing the displayed page.
+                    state["image"][sid] = str(repair.id)
+                    repaired_review = await ensure(
+                        "review_image",
+                        f"fixed:visual-review:{repair.id}",
+                        [sid],
+                        [repair, visual],
+                        extra={
+                            "repair_candidate": repair.result,
+                            "repair_original": repair.input["original"],
+                        },
+                    )
+                    state["reviews"][sid] = str(repaired_review.id)
                     continue
                 current_round = image.input.get("local_round", 0)
                 # Delivery has a shared deadline and a two-call stage cap. Interactive

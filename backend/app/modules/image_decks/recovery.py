@@ -29,6 +29,58 @@ def _repair_lineage(page, version, repairs, allow_edits=False):
     """Bind a cleaned image to frozen repair inputs, including older cleanup passes."""
     checkpoint = page.get("local_repair_result", {})
     method = version.get("repair", {}).get("method")
+    if method == "automatic-text-repair-v1":
+        job = next(
+            (
+                job
+                for job in repairs
+                if job.stage == "auto_text_repair"
+                and job.input.get("page_id") == page["id"]
+                and ((job.result or {}).get("candidate") or job.result or {}).get("id")
+                == version["id"]
+            ),
+            None,
+        )
+        if not job:
+            return None
+        candidate = (job.result or {}).get("candidate") or job.result
+        original = job.input["original"]
+        if (
+            any(
+                candidate.get(k) != version.get(k)
+                for k in (
+                    "id",
+                    "url",
+                    "sha256",
+                    "width",
+                    "height",
+                    "prompt",
+                    "visible_text",
+                    "repair",
+                )
+            )
+            or version["repair"].get("original_version") != original["id"]
+            or version["repair"].get("outside_pixels_unchanged") is not True
+            or not version.get("review", {}).get("acceptable")
+            or not (version.get("source_review") or {}).get("acceptable")
+        ):
+            return None
+        key = media_key_from_url(version["url"])
+        if not key or _image_digest(key) != version["sha256"]:
+            return None
+        parent = (
+            _repair_lineage(page, original, [r for r in repairs if r.id != job.id], allow_edits)
+            if original.get("repair")
+            else None
+        )
+        if original.get("repair") and not parent:
+            return None
+        return {
+            "original": parent["original"] if parent else original,
+            "versions": (parent["versions"] if parent else {original["id"]}) | {version["id"]},
+            "run_id": str(job.id),
+            "review_erase_regions": None,
+        }
     if method == "local-citation-removal-v2":
         if checkpoint.get("version_id") != version["id"] or checkpoint.get("error"):
             return None
@@ -194,6 +246,19 @@ async def saved_candidates(session, project, state, targets, sample_version, *, 
             .order_by(AgentRun.created_at.desc())
         )
     ).all()
+    producer = aliased(AgentRun)
+    repairs = list(repairs) + list(
+        await session.scalars(
+            select(AgentRun)
+            .join(producer, producer.id == AgentRun.root_run_id)
+            .where(
+                AgentRun.project_id == project.id,
+                AgentRun.stage == "auto_text_repair",
+                AgentRun.status == "completed",
+                producer.input["signature"].astext == state["signature"],
+            )
+        )
+    )
     selected = {}
     for page in state["pages"]:
         if page["id"] not in targets and page["id"] != state.get("sample_id"):

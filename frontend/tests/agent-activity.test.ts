@@ -11,6 +11,8 @@ test('timeouts, task budgets and provider credits have distinct status labels', 
   assert.equal(statusLabel('failed', { code: 'credits_exhausted', message: '额度不足' }), '服务商额度不足')
   assert.equal(statusLabel('budget_exhausted'), '任务预算达到上限')
   assert.equal(statusLabel('completed', timeout), '已完成')
+  assert.equal(statusLabel('failed', { code: 'review_rejected' }), '复核未通过')
+  assert.equal(statusLabel('failed', { code: 'review_execution_failed' }), '复核执行中断')
   const events = [{ seq: 1, type: 'skill_loaded' }, { seq: 2, type: 'budget_exhausted' }]
   assert.equal(skillExecutionStatus(events, 'budget_exhausted', undefined, timeout), '执行超时')
 })

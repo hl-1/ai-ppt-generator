@@ -1721,9 +1721,10 @@ async def test_review_action_preserves_images_even_when_review_fails(client, mon
         children = (
             await session.scalars(select(AgentRun).where(AgentRun.root_run_id == done.id))
         ).all()
-        assert len(children) == target_count
+        assert len(children) == target_count + (1 if mode == "visual_error" else 0)
         assert all(
-            child.stage == "saved_review" and child.status == "completed" for child in children
+            child.stage in {"saved_review", "auto_text_repair"} and child.status == "completed"
+            for child in children
         )
     source_checks = []
     for name, messages in model.calls:

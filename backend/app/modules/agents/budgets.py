@@ -293,6 +293,11 @@ async def reserve(run, kind, tokens=0):
                 for scope in run.input.get("page_ids") or ["shared"]:
                     logical = f"{run.stage}:{scope}"
                     cap = 2 if run.stage in {"image", "review_image"} else 3
+                    if (
+                        run.stage == "review_image"
+                        and root.input.get("execution_policy") == "fixed-image-v1"
+                    ):
+                        cap = 3
                     if attempts.get(logical, 0) >= cap:
                         raise BudgetExhausted("当前阶段达到交付调用上限", code="attempts")
                     attempts[logical] = attempts.get(logical, 0) + 1

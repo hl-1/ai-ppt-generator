@@ -2,7 +2,7 @@ import type { AgentRecovery, AgentRun } from '@/features/agents/api'
 import { Button } from '@/components/ui/Button'
 import { ConversationProcessPanel as Dialog } from '@/components/ConversationTasks'
 import { ImageRunRecovery } from './ImageRunRecovery'
-import { recoveryError, recoveryTitle } from './recovery'
+import { recoveryActionLabel, recoveryError, recoveryTitle } from './recovery'
 
 export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, onRepairPage, onExtendBudget, continuing, continueDisabled, onEditOutline, editing, editDisabled, error }: {
   run: AgentRun
@@ -25,7 +25,7 @@ export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, onR
   const pageDetails = recovery?.failure?.page_details ?? []
   const budget = recovery?.image_budget
   const additionalImages = budget?.additional_images ?? 0
-  return <Dialog title={repairable.length || additionalImages ? '图片审核与修复' : needsChanges ? '调整后继续生成' : '任务中断原因'}
+  return <Dialog title={run.input.image_action === 'review' || repairable.length || additionalImages ? '图片审核与修复' : needsChanges ? '调整后继续生成' : '任务中断原因'}
     description={recoveryTitle(run, recovery)} onClose={onClose}
     footer={<>
       <Button variant="ghost" onClick={onClose}>关闭</Button>
@@ -35,13 +35,13 @@ export function ImageRunRecoveryDialog({ run, recovery, onClose, onContinue, onR
       </Button>}
       {!additionalImages && (canResume || recovery?.code === 'quota_exhausted' || !recovery) && <Button
         disabled={continueDisabled || !canResume} onClick={onContinue}>
-        {continuing ? '正在继续…' : recovery?.code === 'visual_repair' ? '修复全部失败页面' : '继续生成'}
+        {continuing ? '正在继续…' : recovery ? recoveryActionLabel(run, recovery) : '继续生成'}
       </Button>}
       {needsChanges && <Button disabled={editDisabled} onClick={onEditOutline}>
         {editing ? '正在返回大纲…' : '修改大纲'}
       </Button>}
       {canRestart && <Button disabled={continueDisabled} onClick={() => { onClose(); onContinue() }}>
-        重试生成
+        {recovery ? recoveryActionLabel(run, recovery) : '重试生成'}
       </Button>}
     </>}>
     <div className="space-y-4 text-sm leading-6">

@@ -25,8 +25,16 @@ def build_saved_review_tool(run, root, chat, image, design):
         raise ValueError("已有图片复核工具只允许审核 Agent 在复核任务中调用")
     page_id = run.input["page_id"]
     frozen = root.input.get("saved_candidates", {}).get(page_id, {}).get("version")
-    if not frozen or any(
-        frozen.get(key) != image.get(key)
+    bound = run.input.get("repair_candidate") or frozen
+    if run.input.get("repair_candidate") and (
+        not frozen
+        or image.get("repair", {}).get("method") != "automatic-text-repair-v1"
+        or image["repair"].get("original_version") != frozen["id"]
+        or image.get("visible_text") != frozen.get("visible_text")
+    ):
+        raise ValueError("修复候选与原图或已审核文案不一致")
+    if not bound or any(
+        bound.get(key) != image.get(key)
         for key in ("id", "url", "sha256", "prompt", "visible_text")
     ):
         raise ValueError("待复核图片与本次任务冻结的版本不一致")
